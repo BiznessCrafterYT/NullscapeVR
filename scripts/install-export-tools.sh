@@ -17,5 +17,16 @@ unzip -q "$editor" -d "$RUNNER_TEMP"
 unzip -p "$templates" templates/android_debug.apk > "$dest/android_debug.apk"
 ln -s "$RUNNER_TEMP/Godot_v$version-stable_linux.x86_64" "$RUNNER_TEMP/godot"
 echo "$RUNNER_TEMP" >> "$GITHUB_PATH"
-sdkmanager 'platform-tools' 'platforms;android-36' 'build-tools;36.0.0'
-printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\n' "${ANDROID_SDK_ROOT:-$ANDROID_HOME}" "$JAVA_HOME" > "$HOME/.config/godot/editor_settings-4.7.tres"
+sdk="$RUNNER_TEMP/nullscape-android-sdk"
+mkdir -p "$sdk/build-tools" "$sdk/platforms"
+mkdir -p "$work/android-tools"
+curl -fsSL --retry 3 https://dl.google.com/android/repository/build-tools_r36_linux.zip -o build-tools.zip
+curl -fsSL --retry 3 https://dl.google.com/android/repository/platform-36_r02.zip -o platform.zip
+curl -fsSL --retry 3 https://dl.google.com/android/repository/platform-tools-latest-linux.zip -o platform-tools.zip
+unzip -q build-tools.zip -d "$work/android-tools"
+mv "$work/android-tools/android-16" "$sdk/build-tools/36.0.0"
+unzip -q platform.zip -d "$sdk/platforms"
+unzip -q platform-tools.zip -d "$sdk"
+printf 'ANDROID_SDK_ROOT=%s\n' "$sdk" >> "$GITHUB_ENV"
+java_home="$(dirname "$(dirname "$(readlink -f "$(command -v java)")")")"
+printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\n' "$sdk" "$java_home" > "$HOME/.config/godot/editor_settings-4.7.tres"
