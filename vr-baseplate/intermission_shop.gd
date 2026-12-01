@@ -101,6 +101,11 @@ func open_stage() -> void :
 	var stage: Dictionary = stages[stage_index]
 	options.clear()
 	match stage.kind:
+		&"chaos":
+			var pool: Array = stage.pool.duplicate()
+			pool.shuffle()
+			for option in pool.slice(0, 3):
+				options.append(option)
 		&"shop":
 			upgrade_queue.assign(eligible_choices(stage))
 			if selections.get(&"curse") == &"nothing":
@@ -120,9 +125,17 @@ func open_stage() -> void :
 
 
 func eligible_choices(stage: Dictionary) -> Array:
-	var has_bell: bool = stage.get("has_bell", false) or selections.get(&"enemy") == &"bell"
-	var husks:= int(stage.get("husks", 0)) + int(selections.get(&"enemy") == &"husk")
-	return stage.pool.filter( func(option): return (not option.get("requires_mart",false) or stage.get("has_mart",false) or selections.get(&"enemy") == &"mart") and (has_bell or not option.get("requires_bell", false)) and husks >= option.get("min_husks", 0))
+	var chaos_pick: Dictionary = selections.get(&"chaos", {})
+	var chaos_enemy: StringName = chaos_pick.get("id", &"") if chaos_pick.get("category") == &"enemy" else &""
+	var normal_enemy: StringName = selections.get(&"enemy", &"")
+	var has_bell: bool = stage.get("has_bell", false) or &"bell" in [normal_enemy, chaos_enemy]
+	var has_mart: bool = stage.get("has_mart", false) or &"mart" in [normal_enemy, chaos_enemy]
+	var husks := int(stage.get("husks", 0)) + int(normal_enemy == &"husk") + int(chaos_enemy == &"husk")
+	return stage.pool.filter(func(option):
+		return option.id != chaos_pick.get("id") \
+			and (has_mart or not option.get("requires_mart", false)) \
+			and (has_bell or not option.get("requires_bell", false)) \
+			and husks >= option.get("min_husks", 0))
 
 
 func roll_choices(pool: Array, previous_ids: Array = []) -> void :
@@ -194,15 +207,15 @@ func select(index: int) -> void :
 	if complete or confirming or index < 0 or index >= options.size():
 		return
 	var option:= options[index]
-	if option.is_empty() or option.get("cost", 0) > balance:
+	if option.is_empty() or (balance >= 0 and option.get("cost", 0) > balance):
 		return
 	var kind: StringName = stages[stage_index].kind
 	if kind == &"shop" and option.id != &"continue":
 		upgrade_requested.emit(option.id)
 		return
 	if kind != &"shop":
-		selections[kind] = option.id
-		option_picked.emit(kind)
+		selections[kind] = option if kind == &"chaos" else option.id
+		option_picked.emit(option.get("category", kind))
 	confirming = true
 	for slot in options.size():
 		if slot != index:
@@ -236,13 +249,13 @@ func refresh() -> void :
 		reroll_button.visible = show_reroll
 		reroll_button.disabled = not enabled_reroll
 		reroll_button.text = reroll_text
-	stage_label.text = "%s  •  %d Golden Gihs" % [stage.title, balance]
+	stage_label.text = "%s  •  %s Golden Gihs" % [stage.title, "∞" if balance < 0 else str(balance)]
 	if desktop_stage:
 		desktop_stage.text = stage_label.text
 	for index in 3:
 		var option: Dictionary = options[index] if index < options.size() else {}
 		var cost: int = option.get("cost", 0)
-		var enabled:= not confirming and not option.is_empty() and cost <= balance
+		var enabled:= not confirming and not option.is_empty() and (balance < 0 or cost <= balance)
 		var text: String = option.get("title", "")
 		if not option.is_empty():
 			text += "\n" + option.get("detail", "")

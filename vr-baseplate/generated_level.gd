@@ -31,12 +31,15 @@ var trih_glow := ShaderMaterial.new()
 var first_level := false
 var gih_tile_count := 6
 var scattered := false
+const CHAOS := preload("res://chaos_altar.gd")
 const ECHO := preload("res://echo_altar.gd")
 const PURGATORY := preload("res://purgatory_altar.gd")
 var echo_allowed := false
 var purgatory_allowed := false
 var purgatory: PURGATORY
 var altar_count := 0
+var chaos_spawn := false
+var forced_altar := ""
 var altars: Array[CHANCE_ALTAR] = []
 var route_tiles: Array[Node3D] = []
 var intermission_choices: Dictionary = {}
@@ -80,13 +83,28 @@ func _ready() -> void:
 	gih_mesh.size = Vector3.ONE * GIH_SIZE
 	$Spawn.position = Vector3(0, (3.0 - WALK_Y) * TILE_FOOT.y, 0)
 	generate()
-	var altar_order := altars.duplicate() if echo_allowed else []
+	var altar_order := altars.duplicate()
 	altar_order.shuffle()
+	if not altar_order.is_empty() and (chaos_spawn or forced_altar == "Chaos"):
+		var chaos_pillar: CHANCE_ALTAR = altar_order.pop_back()
+		chaos_pillar.set_script(CHAOS)
+		chaos_pillar.setup()
+	if not altar_order.is_empty() and forced_altar in ["Chance", "Echo", "Purgatory"]:
+		var forced: CHANCE_ALTAR = altar_order.pop_back()
+		if forced_altar == "Echo":
+			forced.set_script(ECHO)
+			forced.setup()
+		elif forced_altar == "Purgatory":
+			forced.set_script(PURGATORY)
+			purgatory = forced
+			purgatory.setup()
 	for altar in altar_order:
-		var weight_total := 6 if purgatory_allowed and not purgatory else 3
-		var roll := randi_range(1,weight_total)
-		if roll == 1: continue
-		if roll <= 3:
+		var echo_weight := 2 if echo_allowed else 0
+		var purgatory_weight := 3 if purgatory_allowed and not purgatory else 0
+		var roll := randi_range(1, 1 + echo_weight + purgatory_weight)
+		if roll == 1:
+			continue
+		if roll <= 1 + echo_weight:
 			altar.set_script(ECHO)
 			altar.setup()
 		else:
@@ -166,7 +184,9 @@ func build_routes(plan: Array[bool], safe_layout: bool) -> bool:
 		lane_sizes[lane_order[i % LANES.size()]] += 1
 
 	var altar_by_lane := [0, 0, 0, 0]
-	for i in altar_count:
+	var normal_slots := maxi(altar_count, 1) if forced_altar in ["Chance", "Echo", "Purgatory"] else altar_count
+	var extra_chaos_slot := int(chaos_spawn or forced_altar == "Chaos")
+	for i in normal_slots + extra_chaos_slot:
 		altar_by_lane[lane_order[i % LANES.size()]] += 1
 	for lane in LANES.size():
 		lane_sizes[lane] += altar_by_lane[lane]

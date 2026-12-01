@@ -9,6 +9,7 @@ const SPRINGER_JUMP_SPEED_SCALE:= 1.75
 const SPRINGER_JUMP_COOLDOWN_SCALE:= 0.5
 const SHIELD_COLORS:= [Color.CYAN, Color("#be62ff"), Color.GREEN, Color.YELLOW, Color.WHITE]
 var altar_button_held:= false
+const CHAOS := preload("res://chaos_altar.gd")
 const ECHO := preload("res://echo_altar.gd")
 var previous_altar: StringName = &""
 const PURGATORY := preload("res://purgatory_altar.gd")
@@ -111,7 +112,13 @@ var concussion_curse:= false
 var concussion_remaining:= 0.0
 var concussion_stars: MeshInstance3D
 var concussion_material: ShaderMaterial
-var odds_curse: StringName = &""
+var odds_curse: Dictionary = {}
+var chaos_pending: StringName = &""
+var infinite_gihconomy := false
+const DEBUG_ALTARS := ["None", "Chance", "Purgatory", "Echo", "Chaos"]
+var debug_altar := 0
+var debug_level := 1
+var forced_altar := ""
 var jackpot_curse:= false
 var more_trihs:= 0
 var bigger_trihs:= false
@@ -324,7 +331,8 @@ func _physics_process(delta: float) -> void :
 	b_held = b_pressed
 	var left:= hands[0]
 	var x_pressed:= left.is_button_pressed(&"ax_button")
-	var aimed_boost:= x_pressed and not x_held and booster_upgrades.has(&"shark_tail")
+	var wish_pressed := x_pressed and not x_held and nearby_altar is CHAOS and not menu_panel.visible
+	var aimed_boost:= x_pressed and not x_held and not wish_pressed and booster_upgrades.has(&"shark_tail")
 	x_held = x_pressed
 	var menu_pressed:= left.is_button_pressed(&"menu_button")
 	var menu_edge:= menu_pressed and not menu_held
@@ -341,6 +349,7 @@ func _physics_process(delta: float) -> void :
 			classes_open = false
 			menu_row = 0
 			menu_axis_held = 0
+			debug_level = level_number
 			refresh_menu()
 	if menu_panel.visible:
 		update_player_menu(left.get_vector2(&"primary"), quick_drop)
@@ -359,7 +368,7 @@ func _physics_process(delta: float) -> void :
 			if death_black_remaining > 0.0:
 				return
 		var y_pressed:= left.is_button_pressed(&"by_button")
-		update_altar(delta, y_pressed and not altar_button_held and not menu_panel.visible)
+		update_altar(delta, y_pressed and not altar_button_held and not menu_panel.visible, wish_pressed)
 		altar_button_held = y_pressed
 		update_level(delta)
 	else:
@@ -379,7 +388,7 @@ func update_player_menu(stick: Vector2, confirm: bool) -> void :
 			if classes_open:
 				class_cursor = clampi(class_cursor + (-1 if axis > 0 else 1), 0, MENU_CLASSES.size() - 1)
 			else:
-				menu_row = clampi(menu_row + (-1 if axis > 0 else 1), 0, 3)
+				menu_row = clampi(menu_row + (-1 if axis > 0 else 1), 0, 5)
 		elif absi(axis) == 1 and not classes_open:
 			if menu_row == 0:
 				set_alternate_colors(axis > 0)
@@ -388,6 +397,10 @@ func update_player_menu(stick: Vector2, confirm: bool) -> void :
 				stop_bell_ring_flash()
 				if in_level and is_instance_valid(geometry):
 					apply_bell_visuals()
+			elif menu_row == 4:
+				debug_altar = posmod(debug_altar + axis, DEBUG_ALTARS.size())
+			elif menu_row == 5:
+				debug_level = clampi(debug_level + axis, 1, maxi(level_number, 60))
 		menu_axis_held = axis
 	if confirm and menu_row == 2:
 		if classes_open:
@@ -395,8 +408,7 @@ func update_player_menu(stick: Vector2, confirm: bool) -> void :
 		else:
 			class_cursor = MENU_CLASSES.find(selected_class)
 		classes_open = not classes_open
-	if confirm and menu_row == 3:
-		menu_panel.hide()
+	if confirm and menu_row >= 3:
 		run_debug_action()
 	refresh_menu()
 
@@ -413,8 +425,16 @@ func refresh_menu() -> void :
 			menu_panel.text += "\n    %s%s%s" % [
 				"› " if i == class_cursor else "", MENU_CLASSES[i], " ✓" if MENU_CLASSES[i] == selected_class else ""]
 
-	var debug:= "Debug: Skip Level" if in_level else "Debug: Add 100 Golden Gihs"
-	menu_panel.text += "\n%s%s" % ["› " if menu_row == 3 else "", debug]
+	var debug_options := [
+		"Infinite Gihconomy   " + ("On" if infinite_gihconomy else "Off"),
+		"Force an Altar   ‹ %s ›" % DEBUG_ALTARS[debug_altar],
+		"Skip to Level   ‹ %d ›" % debug_level,
+	]
+	for index in debug_options.size():
+		menu_panel.text += "\n%s%s" % ["› " if menu_row == index + 3 else "", debug_options[index]]
+	if menu_row == 4 and not forced_altar.is_empty():
+		menu_panel.text += "\nQueued altar: " + forced_altar
+
 
 func set_alternate_colors(enabled: bool) -> void :
 	alternate_colors = enabled
@@ -425,12 +445,27 @@ func set_alternate_colors(enabled: bool) -> void :
 
 
 func run_debug_action() -> void :
-	if in_level:
-		advance_level()
-	else:
-		golden_gihs += 100
-		intermission_shop.set_balance(golden_gihs)
-		refresh_wrists()
+	match menu_row:
+		3:
+			infinite_gihconomy = not infinite_gihconomy
+			if is_instance_valid(intermission_shop):
+				intermission_shop.set_balance(shop_balance())
+			refresh_wrists()
+		4:
+			forced_altar = "" if debug_altar == 0 else DEBUG_ALTARS[debug_altar]
+		5:
+			menu_panel.hide()
+			var target := debug_level
+			if target != level_number:
+				if target > level_number:
+					for upcoming in range(level_number + 1, target + 1):
+						if upcoming % 5 == 0: rerolls[&"enemy"] += 1
+						if upcoming % 7 == 0: rerolls[&"curse"] += 1
+				level_number = target
+				next_gih_tile_count = first_level_tiles
+				for upcoming in range(2, target + 1):
+					next_gih_tile_count = next_tile_count(next_gih_tile_count, upcoming)
+				return_to_intermission()
 
 
 func recover_intermission_hands() -> void :
@@ -482,6 +517,10 @@ func available_enemies(ignore_caps := false, ignore_level := false) -> Array[Dic
 
 func intermission_stages() -> Array[Dictionary]:
 	var stages: Array[Dictionary] = []
+	if not chaos_pending.is_empty():
+		var pool := chaos_pool(chaos_pending == &"wish")
+		if not pool.is_empty():
+			stages.append({"kind": &"chaos", "title": "Chaos Shop · Free Upgrade" if chaos_pending == &"wish" else "Chaos Shop", "pool": pool})
 	if level_number == 1 or level_number % 2 == 0:
 		var enemies:= available_enemies()
 		if enemies.is_empty() and enemy_counts[&"random"] < RANDOM_ENEMY_CAP:
@@ -504,18 +543,44 @@ func intermission_stages() -> Array[Dictionary]:
 		if not upgrades.is_empty():
 			stages.append({"kind": &"shop", "title": "Upgrade Shop", "pool": upgrades, "has_bell": enemy_counts[&"bell"] > 0, "has_mart": enemy_counts[&"mart"] > 0,"husks": enemy_counts[&"husk"]})
 	if greater:
-		var offers := []
-		if not malfunction:
-			offers.append({"id": &"malfunction","title":"Malfunction","icon":preload("res://operator/voidbound/Malfunction_Icon.png")})
-		for id in [&"void_implosions",&"trap_card",&"mania"]:
-			if level_number >= (10 if id == &"void_implosions" else 20) and not greater_owned.has(id):
-				offers.append({"id":id,"title":String(id).capitalize(),"icon":GREATER_CURSE_ICONS[id]})
+		var offers := greater_pool()
 		if not offers.is_empty():
 			stages.append({"kind": &"greater","title":"Choose Greater Curse","pool":offers})
 	return stages
 
 
-func normal_pool() -> Array[Dictionary]:
+func greater_pool(ignore_level := false) -> Array[Dictionary]:
+	var offers: Array[Dictionary] = []
+	if not malfunction:
+		offers.append({"id": &"malfunction", "title": "Malfunction", "icon": preload("res://operator/voidbound/Malfunction_Icon.png")})
+	for id in [&"void_implosions", &"trap_card", &"mania"]:
+		if (ignore_level or level_number >= (10 if id == &"void_implosions" else 20)) and not greater_owned.has(id):
+			offers.append({"id": id, "title": String(id).capitalize(), "icon": GREATER_CURSE_ICONS[id]})
+	return offers
+
+
+func chaos_pool(wished: bool) -> Array[Dictionary]:
+	var pool: Array[Dictionary] = []
+	if wished:
+		for id: StringName in [&"paycheck", &"business", &"gift_magnet", &"shield", &"barrier"] + MOVEMENT_UPGRADES.keys() + BOOSTER_UPGRADES.keys():
+			var offer := base_offer(id, true)
+			if not offer.is_empty():
+				offer.cost = 0
+				offer.category = &"upgrade"
+				pool.append(offer)
+		return pool
+	var enemies := available_enemies(true, true)
+	enemies = enemies.filter(func(o): return enemy_counts[o.id] < o.cap)
+	if enemy_counts[&"random"] < RANDOM_ENEMY_CAP:
+		enemies.append({"id": &"random", "title": "???", "icon": preload("res://icons/Random.png")})
+	for group in [[&"enemy", enemies], [&"curse", normal_pool(true)], [&"greater", greater_pool(true)]]:
+		for option: Dictionary in group[1]:
+			option.category = group[0]
+			pool.append(option)
+	return pool
+
+
+func normal_pool(chaos := false) -> Array[Dictionary]:
 	var curses: Array[Dictionary] = []
 	if not more_ringing:
 		curses.append({"id": &"more_ringing", "title": "More Ringing", 
@@ -529,22 +594,25 @@ func normal_pool() -> Array[Dictionary]:
 		curses.append({"id": &"mighty_gong", "title": "Mighty Gong", 
 			"detail": "Bell grows and blasts before teleporting", 
 			"requires_bell": true, "icon": preload("res://icons/MightyGong.png")})
-	if not lower_gravity and not higher_gravity:
+	if not lower_gravity and (chaos or not higher_gravity):
 		curses.append({"id": &"lower_gravity", "title": "Lower Gravity", "detail": "−14% player gravity", 
 			"icon": preload("res://icons/LowerGravity.png")})
-	if not higher_gravity and not lower_gravity:
+	if not higher_gravity and (chaos or not lower_gravity):
 		curses.append({"id": &"higher_gravity", "title": "Higher Gravity", "detail": "+20% player gravity", 
 			"icon": preload("res://icons/HigherGravity.png")})
-	if level_number >= 5 and odds_curse.is_empty():
-		curses.append({"id": &"tweaked_odds", "title": "Tweaked Odds", "icon": preload("res://icons/TweakedOdds.png")})
-		curses.append({"id": &"high_roller", "title": "High Roller", "icon": preload("res://icons/HighRoller.png")})
-	if level_number >= 5 and more_trihs < 2:
+	for offer in [
+		{"id": &"tweaked_odds", "title": "Tweaked Odds", "icon": preload("res://icons/TweakedOdds.png")},
+		{"id": &"high_roller", "title": "High Roller", "icon": preload("res://icons/HighRoller.png")},
+	]:
+		if (chaos and not odds_curse.has(offer.id)) or (level_number >= 5 and odds_curse.is_empty()):
+			curses.append(offer)
+	if (chaos or level_number >= 5) and more_trihs < 2:
 		curses.append({"id": &"more_trihs", "title": "More Trihs", "detail": "Doubles the number of Trihs", 
 			"icon": preload("res://icons/MoreTrihs.png")})
-	if level_number >= 5 and not bigger_trihs:
+	if (chaos or level_number >= 5) and not bigger_trihs:
 		curses.append({"id": &"bigger_trihs", "title": "Bigger Trihs", "detail": "Trihs are 30% bigger", 
 			"icon": preload("res://icons/BiggerTrihs.jpg")})
-	if level_number >= 10 and not odds_curse.is_empty() and not jackpot_curse:
+	if (chaos or (level_number >= 10 and not odds_curse.is_empty())) and not jackpot_curse:
 		curses.append({"id": &"jackpot", "title": "Jackpot", "detail": "Roll the Altar of Chance at the start of each level", 
 			"icon": preload("res://icons/Jackpot.png")})
 	for offer in [
@@ -552,7 +620,7 @@ func normal_pool() -> Array[Dictionary]:
 		{"id": &"further_husk", "title": "Further Husk", "min_husks": 1, "icon": preload("res://husk/Farther_Husk.png")}, 
 		{"id": &"taller_husk", "title": "Taller Husk", "min_husks": 1, "icon": preload("res://husk/Taller_Husk.png")}, 
 		{"id": &"husk_express", "title": "Husk Express", "min_husks": 2, "icon": preload("res://husk/Husk_Express.png")}]:
-		if offer.id in [&"closer_husk", &"further_husk"] and (husk_curses.has(&"closer_husk") or husk_curses.has(&"further_husk")):
+		if not chaos and offer.id in [&"closer_husk", &"further_husk"] and (husk_curses.has(&"closer_husk") or husk_curses.has(&"further_husk")):
 			continue
 		if not husk_curses.has(offer.id):
 			curses.append(offer)
@@ -562,7 +630,7 @@ func normal_pool() -> Array[Dictionary]:
 		{"id":&"savory_ring","title":"Savory Ring","level":8,"icon":preload("res://icons/Savory_Ring.png")},
 		{"id":&"nothing","title":"Nothing?","level":8,"icon":preload("res://icons/Nothing.png")},
 		{"id":&"bigger_marts","title":"Bigger Marts","level":1,"requires_mart":true,"icon":preload("res://icons/Bigger_Marts.png")}]:
-		if level_number >= offer.level and (offer.id == &"bigger_marts" or not normal_stacks.has(offer.id)):
+		if (chaos or level_number >= offer.level) and (offer.id == &"bigger_marts" or not normal_stacks.has(offer.id)):
 			curses.append(offer)
 	return curses
 
@@ -573,24 +641,24 @@ func upgrade_offer(id: StringName) -> Dictionary:
 		offer.cost = roundi(offer.cost * 0.85)
 	return offer
 
-func base_offer(id: StringName) -> Dictionary:
-	if id == &"shield" and level_number >= 15 and not shield_upgrade:
+func base_offer(id: StringName, ignore_requirements := false) -> Dictionary:
+	if id == &"shield" and (ignore_requirements or level_number >= 15) and not shield_upgrade:
 		return {"id":id,"title":"Shield","cost":2000}
-	if id == &"barrier" and level_number >= 10 and barrier_stacks < 2:
+	if id == &"barrier" and (ignore_requirements or level_number >= 10) and barrier_stacks < 2:
 		return {"id":id,"title":"Subspacial Barrier","icon":preload("res://icons/Subspacial_Barrier.png"),"cost":500 if barrier_stacks == 0 else 1250}
 
 	if BOOSTER_UPGRADES.has(id):
-		if id == &"enhancing_thew" and not (booster_upgrades.has(&"ninja_belt") and booster_upgrades.has(&"matrix_tetrahedron")):
+		if not ignore_requirements and id == &"enhancing_thew" and not (booster_upgrades.has(&"ninja_belt") and booster_upgrades.has(&"matrix_tetrahedron")):
 			return {}
-		if id == &"pocket_bell" and (double_jump_purchase_level < 0 or double_jump_purchase_level >= level_number):
+		if not ignore_requirements and id == &"pocket_bell" and (double_jump_purchase_level < 0 or double_jump_purchase_level >= level_number):
 			return {}
 		var upgrade: Dictionary = BOOSTER_UPGRADES[id]
-		if level_number >= upgrade.level and not booster_upgrades.has(id):
+		if (ignore_requirements or level_number >= upgrade.level) and not booster_upgrades.has(id):
 			return {"id": id, "title": upgrade.title, "cost": upgrade.cost, "detail": upgrade.detail, "requires_bell": upgrade.get("requires_bell", false)}
 		return {}
 	if MOVEMENT_UPGRADES.has(id):
 		var upgrade: Dictionary = MOVEMENT_UPGRADES[id]
-		if level_number >= upgrade.level and movement_upgrade_stacks.get(id, 0) < upgrade.cap:
+		if (ignore_requirements or level_number >= upgrade.level) and movement_upgrade_stacks.get(id, 0) < upgrade.cap:
 			return {"id": id, "title": upgrade.title, "cost": upgrade.cost, 
 				"detail": "+%d%% Movement Strength" % upgrade.bonus}
 		return {}
@@ -603,7 +671,7 @@ func base_offer(id: StringName) -> Dictionary:
 				return {"id": id, "title": "Business License", "detail": "+0.25× Golden Gihs", 
 					"cost": 75 * (business_stacks + 1)}
 		&"gift_magnet":
-			if level_number >= 15 and gift_magnet_stacks < 3:
+			if (ignore_requirements or level_number >= 15) and gift_magnet_stacks < 3:
 				return {"id": id, "title": "Gift Magnet", "detail": "+0.5× base pull range", 
 					"cost": 1250 + 500 * gift_magnet_stacks}
 	return {}
@@ -611,10 +679,17 @@ func base_offer(id: StringName) -> Dictionary:
 
 func buy_upgrade(id: StringName) -> void :
 	var offer:= upgrade_offer(id)
-	if offer.get("requires_bell", false) and enemy_counts[&"bell"] == 0 and intermission_shop.selections.get(&"enemy") != &"bell":
+	if offer.get("requires_bell", false) and enemy_counts[&"bell"] == 0 and intermission_shop.selections.get(&"enemy") != &"bell" and intermission_shop.selections.get(&"chaos", {}).get("id") != &"bell":
 		return
 	if offer.is_empty() or not spend_golden_gihs(offer.cost):
 		return
+	grant_upgrade(id)
+	$SoundEffects.play_cue(&"pick_upgrade")
+	intermission_shop.replace_upgrade(id, shop_balance())
+	refresh_wrists()
+
+
+func grant_upgrade(id: StringName) -> void:
 	match id:
 		&"shield": shield_upgrade = true
 		&"barrier": barrier_stacks += 1
@@ -636,9 +711,6 @@ func buy_upgrade(id: StringName) -> void :
 		_:
 			movement_upgrade_stacks[id] = movement_upgrade_stacks.get(id, 0) + 1
 			apply_jump_upgrades()
-	$SoundEffects.play_cue(&"pick_upgrade")
-	intermission_shop.replace_upgrade(id, golden_gihs)
-	refresh_wrists()
 
 
 func play_shop_pick(kind: StringName) -> void :
@@ -647,6 +719,7 @@ func play_shop_pick(kind: StringName) -> void :
 		&"curse": $SoundEffects.play_cue(&"pick_curse")
 		&"greater": $SoundEffects.play_cue(&"pick_greater")
 		&"delusion": $SoundEffects.play_cue(&"pick_delusion")
+		&"upgrade": $SoundEffects.play_cue(&"pick_upgrade")
 
 
 func cleanse_booster_debuffs() -> void :
@@ -681,6 +754,14 @@ func spend_reroll(kind: StringName) -> void :
 
 func finish_intermission(selections: Dictionary) -> void :
 	level_selections = selections.duplicate()
+	chaos_pending = &""
+	var chaos_pick: Dictionary = selections.get(&"chaos", {})
+	if not chaos_pick.is_empty():
+		match chaos_pick.category:
+			&"enemy": enemy_counts[chaos_pick.id] += 1
+			&"curse": apply_curse(chaos_pick.id)
+			&"greater": apply_greater(chaos_pick.id)
+			&"upgrade": grant_upgrade(chaos_pick.id)
 	enter_level()
 
 
@@ -700,6 +781,9 @@ func enter_level() -> void :
 	geometry.echo_allowed = level_number >= ECHO.FIRST_LEVEL
 	geometry.purgatory_allowed = level_number >= PURGATORY.FIRST_LEVEL and level_number > purgatory_blocked_through
 	geometry.altar_count = CHANCE_ALTAR.slots_for_level(level_number)
+	geometry.chaos_spawn = level_number >= CHAOS.FIRST_LEVEL and randf() < CHAOS.SPAWN_CHANCE
+	geometry.forced_altar = forced_altar
+	forced_altar = ""
 	geometry.focus_gih_glow = level_number >= 25
 	geometry.first_level = level_number == 1
 	geometry.alternate_colors = alternate_colors
@@ -708,10 +792,7 @@ func enter_level() -> void :
 	if enemy_counts.has(choice):
 		enemy_counts[choice] += 1
 	var greater: StringName = level_selections.get(&"greater",&"")
-	if greater in [&"trap_card",&"void_implosions",&"mania"] and not greater_owned.has(greater):
-		greater_owned[greater] = true
-		if greater == &"trap_card":
-			enemy_counts[&"random"] += 3
+	apply_greater(greater)
 	apply_curse(level_selections.get(&"curse",&""))
 	if greater_owned.has(&"mania"):
 		roll_mania()
@@ -746,7 +827,6 @@ func enter_level() -> void :
 		head.position = Vector3(9, 11, 15)
 		head.look_at(Vector3.ZERO)
 	await get_tree().create_timer(1.0, false).timeout
-	malfunction = malfunction or level_selections.get(&"greater") == &"malfunction"
 	spawn_level_enemies()
 	if jackpot_curse:
 		var spawn: Node3D = geometry.get_node("Spawn")
@@ -754,6 +834,15 @@ func enter_level() -> void :
 	$Music.play_level(level_number)
 	$SoundEffects.play_cue(&"level_start")
 	level_starting = false
+
+
+func apply_greater(id: StringName) -> void:
+	if id == &"malfunction":
+		malfunction = true
+	elif id in [&"trap_card", &"void_implosions", &"mania"] and not greater_owned.has(id):
+		greater_owned[id] = true
+		if id == &"trap_card":
+			enemy_counts[&"random"] += 3
 
 
 func apply_curse(curse: StringName) -> void:
@@ -774,7 +863,7 @@ func apply_curse(curse: StringName) -> void:
 	if curse == &"mighty_gong":
 		mighty_gong = true
 	if curse in [&"tweaked_odds", &"high_roller"]:
-		odds_curse = curse
+		odds_curse[curse] = true
 	elif curse == &"jackpot":
 		jackpot_curse = true
 	lower_gravity = lower_gravity or curse == &"lower_gravity"
@@ -1091,7 +1180,7 @@ func chance_effects() -> Array[StringName]:
 	return effects
 
 
-func update_altar(delta: float, pressed: bool) -> void :
+func update_altar(delta: float, pressed: bool, wished := false) -> void :
 	shield_invincibility = maxf(0.0, shield_invincibility - delta)
 	var previous:= nearby_altar
 	nearby_altar = null
@@ -1101,8 +1190,13 @@ func update_altar(delta: float, pressed: bool) -> void :
 		if altar.can_activate() and distance <= best:
 			best = distance
 			nearby_altar = altar
-	if pressed and nearby_altar:
+	if wished and nearby_altar is CHAOS:
+		activate_chaos(nearby_altar, true)
+	elif pressed and nearby_altar:
 		var altar:= nearby_altar
+		if altar is CHAOS:
+			activate_chaos(altar)
+			return
 		if altar is ECHO:
 			activate_echo(altar)
 			return
@@ -1115,6 +1209,18 @@ func update_altar(delta: float, pressed: bool) -> void :
 		roll_chance("Altar of Chance", altar.global_position, altar.get_parent())
 	elif nearby_altar != previous:
 		refresh_wrists()
+
+
+func activate_chaos(altar: CHAOS, wished := false) -> void:
+	altar.consume()
+	nearby_altar = null
+	chaos_pending = &"wish" if wished else &"chaos"
+	# Keep the previous echoable altar as Echo's target.
+	$SoundEffects.play_cue(&"altar_activate")
+	altar_popup.text = "Next intermission: Chaos Shop" + (" · Free upgrade" if wished else "")
+	altar_result_time = ALTAR_POPUP_SECONDS
+	altar_popup.show()
+	refresh_wrists()
 
 
 func roll_chance(title: String, origin: Vector3, source_tile: Node3D = null, wished := false) -> void :
@@ -1220,7 +1326,7 @@ func make_intermission(lobby:= false, game_over:= false) -> void :
 	make_plate()
 	intermission_shop = INTERMISSION_SHOP.new()
 	geometry.add_child(intermission_shop)
-	intermission_shop.setup(stages, golden_gihs, rerolls, desktop_preview)
+	intermission_shop.setup(stages, shop_balance(), rerolls, desktop_preview)
 	intermission_shop.upgrade_requested.connect(buy_upgrade)
 	intermission_shop.rerolled.connect(spend_reroll)
 	intermission_shop.option_picked.connect(play_shop_pick)
@@ -1283,9 +1389,13 @@ func advance_level() -> void :
 		rerolls[&"enemy"] += 1
 	if level_number % 7 == 0:
 		rerolls[&"curse"] += 1
-	var extra:= 3 if (first_level_tiles == 5 and level_number <= 3) or (first_level_tiles == 6 and level_number == 2) else 2
-	next_gih_tile_count = ceili((next_gih_tile_count + extra) * 11.0 / 10.0)
+	next_gih_tile_count = next_tile_count(next_gih_tile_count, level_number)
 	return_to_intermission()
+
+
+func next_tile_count(previous: int, upcoming: int) -> int:
+	var extra := 3 if (first_level_tiles == 5 and upcoming <= 3) or (first_level_tiles == 6 and upcoming == 2) else 2
+	return ceili((previous + extra) * 11.0 / 10.0)
 
 
 func check_void() -> bool:
@@ -1365,6 +1475,8 @@ func start_death_audio(cue: StringName) -> void :
 
 
 func reset_after_death() -> void :
+	chaos_pending = &""
+	forced_altar = ""
 	previous_altar = &""
 	purgatory_blocked_through = 0
 	temporary_backup.clear()
@@ -1378,7 +1490,7 @@ func reset_after_death() -> void :
 	more_ringing = false
 	mighty_gong = false
 	concussion_curse = false
-	odds_curse = &""
+	odds_curse.clear()
 	jackpot_curse = false
 	more_trihs = 0
 	bigger_trihs = false
@@ -1657,20 +1769,25 @@ func add_golden_gihs(amount: int) -> void :
 
 
 func spend_golden_gihs(cost: int) -> bool:
-	if in_level or cost < 0 or cost > golden_gihs:
+	if in_level or cost < 0 or (not infinite_gihconomy and cost > golden_gihs):
 		return false
-	golden_gihs -= cost
+	if not infinite_gihconomy:
+		golden_gihs -= cost
 	refresh_wrists()
 	return true
 
 
+func shop_balance() -> int:
+	return -1 if infinite_gihconomy else golden_gihs
+
+
 func refresh_wrists() -> void :
-	var readout:= "Golden Gihs  %d\nMultiplier  %s×" % [golden_gihs, str(golden_multiplier)]
+	var readout:= "Golden Gihs  %s\nMultiplier  %s×" % ["∞" if infinite_gihconomy else str(golden_gihs), str(golden_multiplier)]
 	if in_level:
 		readout = "Gihs  %d/%d\n" % [geometry.total, geometry.required_gihs] + readout
 	if nearby_altar and nearby_altar.can_activate():
 		var title: String = nearby_altar.target_label(previous_altar) if nearby_altar is ECHO else nearby_altar.wrist_name()
-		readout += "\n" + title + " · Y to activate"
+		readout += "\n" + title + (" · Y to activate · X to Wish" if nearby_altar is CHAOS else " · Y to activate")
 	gih_wrist.text = readout
 
 
