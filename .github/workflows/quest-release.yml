@@ -1,0 +1,64 @@
+name: Build and publish Quest APK
+on:
+  push:
+    branches: [main]
+    paths: ['vr-baseplate/**', 'scripts/**', '.github/workflows/quest-release.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: nullscape-quest-release
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Allocate next version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          python3 scripts/next-version.py "$latest" >> "$GITHUB_OUTPUT"
+      - name: Install Godot and Android tools
+        run: bash scripts/install-export-tools.sh
+      - name: Build with the existing signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.NULLSCAPE_KEYSTORE_B64 }}
+          VR_DEBUG_KEYSTORE: ${{ runner.temp }}/nullscape.keystore
+        run: |
+          set -euo pipefail
+          if [[ -z "$KEYSTORE_B64" ]]; then
+            echo "::error::Set the NULLSCAPE_KEYSTORE_B64 Actions secret to the existing signing keystore."
+            exit 1
+          fi
+          umask 077
+          trap 'rm -f "$VR_DEBUG_KEYSTORE"' EXIT
+          printf '%s' "$KEYSTORE_B64" | base64 --decode > "$VR_DEBUG_KEYSTORE"
+          unset KEYSTORE_B64
+          bash vr-baseplate/build-apk.sh "$GITHUB_WORKSPACE/dist/NullscapeVR.apk"
+      - name: Verify and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          badging="$("$sdk/build-tools/36.0.0/aapt" dump badging dist/NullscapeVR.apk)"
+          grep -F "package: name='com.biz.vrbaseplate' versionCode='$VERSION_CODE' versionName='$VERSION'" <<< "$badging"
+          gh release create "$TAG" dist/NullscapeVR.apk --target "$GITHUB_SHA" \
+            --title "NullscapeVR $TAG" --generate-notes --latest
+          gh release view "$TAG" --json isDraft,assets \
+            --jq 'if (.isDraft | not) and any(.assets[]; .name == "NullscapeVR.apk" and .size > 0) then .assets[].url else error("Published APK missing") end'

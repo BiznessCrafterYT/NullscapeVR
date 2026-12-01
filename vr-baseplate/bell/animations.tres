@@ -1,0 +1,360 @@
+[gd_resource type="SpriteFrames" load_steps=62 format=3]
+
+[ext_resource type="Texture2D" path="res://bell/idle.png" id="1_idle"]
+[ext_resource type="Texture2D" path="res://bell/ring.png" id="2_ring"]
+
+[sub_resource type="AtlasTexture" id="idle_0"]
+atlas = ExtResource("1_idle")
+region = Rect2(0, 0, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_1"]
+atlas = ExtResource("1_idle")
+region = Rect2(200, 0, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_2"]
+atlas = ExtResource("1_idle")
+region = Rect2(400, 0, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_3"]
+atlas = ExtResource("1_idle")
+region = Rect2(600, 0, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_4"]
+atlas = ExtResource("1_idle")
+region = Rect2(800, 0, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_5"]
+atlas = ExtResource("1_idle")
+region = Rect2(1000, 0, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_6"]
+atlas = ExtResource("1_idle")
+region = Rect2(1200, 0, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_7"]
+atlas = ExtResource("1_idle")
+region = Rect2(0, 200, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_8"]
+atlas = ExtResource("1_idle")
+region = Rect2(200, 200, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_9"]
+atlas = ExtResource("1_idle")
+region = Rect2(400, 200, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_10"]
+atlas = ExtResource("1_idle")
+region = Rect2(600, 200, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_11"]
+atlas = ExtResource("1_idle")
+region = Rect2(800, 200, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_12"]
+atlas = ExtResource("1_idle")
+region = Rect2(1000, 200, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_13"]
+atlas = ExtResource("1_idle")
+region = Rect2(1200, 200, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_14"]
+atlas = ExtResource("1_idle")
+region = Rect2(0, 400, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_15"]
+atlas = ExtResource("1_idle")
+region = Rect2(200, 400, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_16"]
+atlas = ExtResource("1_idle")
+region = Rect2(400, 400, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_17"]
+atlas = ExtResource("1_idle")
+region = Rect2(600, 400, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_18"]
+atlas = ExtResource("1_idle")
+region = Rect2(800, 400, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_19"]
+atlas = ExtResource("1_idle")
+region = Rect2(1000, 400, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_20"]
+atlas = ExtResource("1_idle")
+region = Rect2(1200, 400, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_21"]
+atlas = ExtResource("1_idle")
+region = Rect2(0, 600, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_22"]
+atlas = ExtResource("1_idle")
+region = Rect2(200, 600, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_23"]
+atlas = ExtResource("1_idle")
+region = Rect2(400, 600, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_24"]
+atlas = ExtResource("1_idle")
+region = Rect2(600, 600, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_25"]
+atlas = ExtResource("1_idle")
+region = Rect2(800, 600, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_26"]
+atlas = ExtResource("1_idle")
+region = Rect2(1000, 600, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_27"]
+atlas = ExtResource("1_idle")
+region = Rect2(1200, 600, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_28"]
+atlas = ExtResource("1_idle")
+region = Rect2(0, 800, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_29"]
+atlas = ExtResource("1_idle")
+region = Rect2(200, 800, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_30"]
+atlas = ExtResource("1_idle")
+region = Rect2(400, 800, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_31"]
+atlas = ExtResource("1_idle")
+region = Rect2(600, 800, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_32"]
+atlas = ExtResource("1_idle")
+region = Rect2(800, 800, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_33"]
+atlas = ExtResource("1_idle")
+region = Rect2(1000, 800, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="idle_34"]
+atlas = ExtResource("1_idle")
+region = Rect2(1200, 800, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="ring_0"]
+atlas = ExtResource("2_ring")
+region = Rect2(0, 0, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="ring_1"]
+atlas = ExtResource("2_ring")
+region = Rect2(200, 0, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="ring_2"]
+atlas = ExtResource("2_ring")
+region = Rect2(400, 0, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="ring_3"]
+atlas = ExtResource("2_ring")
+region = Rect2(600, 0, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="ring_4"]
+atlas = ExtResource("2_ring")
+region = Rect2(800, 0, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="ring_5"]
+atlas = ExtResource("2_ring")
+region = Rect2(1000, 0, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="ring_6"]
+atlas = ExtResource("2_ring")
+region = Rect2(1200, 0, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="ring_7"]
+atlas = ExtResource("2_ring")
+region = Rect2(0, 200, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="ring_8"]
+atlas = ExtResource("2_ring")
+region = Rect2(200, 200, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="ring_9"]
+atlas = ExtResource("2_ring")
+region = Rect2(400, 200, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="ring_10"]
+atlas = ExtResource("2_ring")
+region = Rect2(600, 200, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="ring_11"]
+atlas = ExtResource("2_ring")
+region = Rect2(800, 200, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="ring_12"]
+atlas = ExtResource("2_ring")
+region = Rect2(1000, 200, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="ring_13"]
+atlas = ExtResource("2_ring")
+region = Rect2(1200, 200, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="ring_14"]
+atlas = ExtResource("2_ring")
+region = Rect2(0, 400, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="ring_15"]
+atlas = ExtResource("2_ring")
+region = Rect2(200, 400, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="ring_16"]
+atlas = ExtResource("2_ring")
+region = Rect2(400, 400, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="ring_17"]
+atlas = ExtResource("2_ring")
+region = Rect2(600, 400, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="ring_18"]
+atlas = ExtResource("2_ring")
+region = Rect2(800, 400, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="ring_19"]
+atlas = ExtResource("2_ring")
+region = Rect2(1000, 400, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="ring_20"]
+atlas = ExtResource("2_ring")
+region = Rect2(1200, 400, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="ring_21"]
+atlas = ExtResource("2_ring")
+region = Rect2(0, 600, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="ring_22"]
+atlas = ExtResource("2_ring")
+region = Rect2(200, 600, 200, 200)
+filter_clip = true
+
+[sub_resource type="AtlasTexture" id="ring_23"]
+atlas = ExtResource("2_ring")
+region = Rect2(400, 600, 200, 200)
+filter_clip = true
+
+[resource]
+animations = [{"frames": [{"duration": 0.7, "texture": SubResource("idle_0")},
+{"duration": 0.7, "texture": SubResource("idle_1")},
+{"duration": 0.7, "texture": SubResource("idle_2")},
+{"duration": 0.7, "texture": SubResource("idle_3")},
+{"duration": 0.7, "texture": SubResource("idle_4")},
+{"duration": 0.7, "texture": SubResource("idle_5")},
+{"duration": 0.7, "texture": SubResource("idle_6")},
+{"duration": 0.7, "texture": SubResource("idle_7")},
+{"duration": 0.7, "texture": SubResource("idle_8")},
+{"duration": 0.7, "texture": SubResource("idle_9")},
+{"duration": 0.7, "texture": SubResource("idle_10")},
+{"duration": 0.7, "texture": SubResource("idle_11")},
+{"duration": 0.7, "texture": SubResource("idle_12")},
+{"duration": 0.7, "texture": SubResource("idle_13")},
+{"duration": 0.7, "texture": SubResource("idle_14")},
+{"duration": 0.7, "texture": SubResource("idle_15")},
+{"duration": 0.7, "texture": SubResource("idle_16")},
+{"duration": 0.7, "texture": SubResource("idle_17")},
+{"duration": 0.7, "texture": SubResource("idle_18")},
+{"duration": 0.7, "texture": SubResource("idle_19")},
+{"duration": 0.7, "texture": SubResource("idle_20")},
+{"duration": 0.7, "texture": SubResource("idle_21")},
+{"duration": 0.7, "texture": SubResource("idle_22")},
+{"duration": 0.7, "texture": SubResource("idle_23")},
+{"duration": 0.7, "texture": SubResource("idle_24")},
+{"duration": 0.7, "texture": SubResource("idle_25")},
+{"duration": 0.7, "texture": SubResource("idle_26")},
+{"duration": 0.7, "texture": SubResource("idle_27")},
+{"duration": 0.7, "texture": SubResource("idle_28")},
+{"duration": 0.7, "texture": SubResource("idle_29")},
+{"duration": 0.7, "texture": SubResource("idle_30")},
+{"duration": 0.7, "texture": SubResource("idle_31")},
+{"duration": 0.7, "texture": SubResource("idle_32")},
+{"duration": 1.0, "texture": SubResource("idle_33")},
+{"duration": 1.0, "texture": SubResource("idle_34")}], "loop": true, "name": &"idle", "speed": 10.0},
+{"frames": [{"duration": 1.0, "texture": SubResource("ring_0")},
+{"duration": 0.7, "texture": SubResource("ring_1")},
+{"duration": 0.7, "texture": SubResource("ring_2")},
+{"duration": 0.7, "texture": SubResource("ring_3")},
+{"duration": 0.7, "texture": SubResource("ring_4")},
+{"duration": 0.7, "texture": SubResource("ring_5")},
+{"duration": 0.7, "texture": SubResource("ring_6")},
+{"duration": 0.7, "texture": SubResource("ring_7")},
+{"duration": 0.7, "texture": SubResource("ring_8")},
+{"duration": 0.7, "texture": SubResource("ring_9")},
+{"duration": 0.7, "texture": SubResource("ring_10")},
+{"duration": 0.7, "texture": SubResource("ring_11")},
+{"duration": 0.7, "texture": SubResource("ring_12")},
+{"duration": 0.7, "texture": SubResource("ring_13")},
+{"duration": 0.7, "texture": SubResource("ring_14")},
+{"duration": 0.7, "texture": SubResource("ring_15")},
+{"duration": 0.7, "texture": SubResource("ring_16")},
+{"duration": 0.7, "texture": SubResource("ring_17")},
+{"duration": 0.7, "texture": SubResource("ring_18")},
+{"duration": 0.7, "texture": SubResource("ring_19")},
+{"duration": 0.7, "texture": SubResource("ring_20")},
+{"duration": 0.7, "texture": SubResource("ring_21")},
+{"duration": 0.7, "texture": SubResource("ring_22")},
+{"duration": 0.7, "texture": SubResource("ring_23")}], "loop": false, "name": &"ring", "speed": 10.0}]

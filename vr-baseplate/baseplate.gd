@@ -1,0 +1,1834 @@
+extends Node3D
+
+const PLATE_HALF_SIZE:= 10.0
+const LEVEL:= preload("res://level.tscn")
+const INTERMISSION_SHOP:= preload("res://intermission_shop.gd")
+const CHANCE_ALTAR:= preload("res://chance_altar.gd")
+const FLESH_MIN_LEVEL:= 5
+const SPRINGER_JUMP_SPEED_SCALE:= 1.75
+const SPRINGER_JUMP_COOLDOWN_SCALE:= 0.5
+const SHIELD_COLORS:= [Color.CYAN, Color("#be62ff"), Color.GREEN, Color.YELLOW, Color.WHITE]
+var altar_button_held:= false
+const ECHO := preload("res://echo_altar.gd")
+var previous_altar: StringName = &""
+const PURGATORY := preload("res://purgatory_altar.gd")
+var purgatory_blocked_through := 0
+var nearby_altar: CHANCE_ALTAR
+var altar_popup: Label3D
+const ALTAR_POPUP_SECONDS:= 6.0
+var altar_result_time:= 0.0
+const GREATER_CURSE_ICONS := {
+	&"mania": preload("res://icons/Mania.png"),
+	&"trap_card": preload("res://icons/Trap_Card.png"),
+	&"void_implosions": preload("res://icons/Void_Implosions.png"),
+}
+var greater_owned := {}
+var barrier_stacks := 0
+var barrier_hits := 0
+var shield_upgrade := false
+var temporary_backup := {}
+var mania_bar := Label3D.new()
+var normal_stacks := {}
+var savory_since := -1
+var spawn_center := Vector3.ZERO
+var spawn_angle := 0.0
+var spawn_pad: StaticBody3D
+var pad_idle := 0.0
+var last_pose := PackedVector3Array()
+const VOID_FIELDS := preload("res://void_implosions.gd")
+var fields: VOID_FIELDS
+const NORMAL_STATE := [&"normal_stacks",&"savory_since",&"husk_curses",&"more_trihs",&"bigger_trihs",&"more_ringing",&"mighty_gong",&"concussion_curse",&"lower_gravity",&"higher_gravity",&"odds_curse",&"jackpot_curse"]
+var shields:= 0
+var shield_invincibility:= 0.0
+var shield_shells: Array[MeshInstance3D] = []
+var shield_material:= StandardMaterial3D.new()
+var mart_and_springer:= false
+const OPERATOR:= preload("res://operator/encounter.gd")
+const OPERATOR_MIN_LEVEL:= 5
+const OPERATOR_DEATH_SECONDS:= 0.5
+const OPERATOR_BUTTONS:= [&"trigger_click", &"grip_click", &"primary_click", &"secondary_click", 
+	&"menu_button", &"select_button", &"ax_button", &"by_button"]
+var operator_encounter: OPERATOR
+var operator_death:= false
+var malfunction:= false
+var photosensitivity_mode:= false
+var operator_transition_seconds:= OPERATOR_DEATH_SECONDS
+
+const FLESH:= preload("res://flesh/enemy.gd")
+const INFECTION:= preload("res://flesh/infection.gd")
+var flesh_enemies: Array[FLESH] = []
+var infection: INFECTION
+const TELEFRAGGER:= preload("res://telefragger.gd")
+const MART:= preload("res://mart_enemy.gd")
+const BELL:= preload("res://bell_enemy.gd")
+const INITIAL_GOLDEN_MULTIPLIER:= 1
+const HAND_SIZE:= Vector3.ONE * 0.1
+var body_depth:= 0.55
+var calibration_time:= 0.0
+var reach_integral:= 0.0
+
+@onready var port = $Rig
+@onready var base_jump_multiplier: float = port.jump_multiplier
+@onready var base_max_jump_speed: float = port.max_jump_speed
+@onready var rig: CharacterBody3D = $Rig / Player
+@onready var tracking_origin: XROrigin3D = $Rig / Player / XROrigin3D
+@onready var head: XRCamera3D = $Rig / Player / XROrigin3D / Head
+@onready var hands: Array[XRController3D] = [tracking_origin.get_node("LeftHand"), tracking_origin.get_node("RightHand")]
+@onready var hand_visuals: Array[MeshInstance3D] = [
+	$Rig / LeftHandFollower / CollisionShape3D / MeshInstance3D, 
+	$Rig / RightHandFollower / CollisionShape3D / MeshInstance3D]
+var xr: OpenXRInterface
+var a_held:= false
+var b_held:= false
+var x_held:= false
+var cleanse_cooldown:= 0.0
+const CLEANSE_COOLDOWN:= 30.0
+const HOURGLASS_CLEANSE_COOLDOWN:= 15.0
+var double_jump_purchase_level:= -1
+const BOOSTER_UPGRADES:= {
+	&"matrix_tetrahedron": {"title": "Matrix Tetrahedron", "level": 15, "cost": 2000, "detail": "No effect yet"}, 
+	&"enhancing_thew": {"title": "Enhancing Thew", "level": 23, "cost": 2250, "detail": "Hold boost to charge for up to 1.20 s"}, 
+	&"grace_wings": {"title": "Grace Wings", "level": 8, "cost": 200, "detail": "Hold both sticks tilted to steer with your headset"}, 
+	&"double_jump": {"title": "Double Jump", "level": 5, "cost": 150, "detail": "Grip in midair to create a moving surface"}, 
+	&"pocket_bell": {"title": "Pocket Bell", "level": 5, "cost": 300, "detail": "+1 air jump", "requires_bell": true}, 
+	&"ninja_belt": {"title": "Ninja Belt", "level": 13, "cost": 500, "detail": "Quick Drop cleanses debuffs · 30 s cooldown"}, 
+	&"shark_tail": {"title": "Shark Tail", "level": 15, "cost": 1000, "detail": "X aims your boost in 3D"}, 
+	&"miniature_hourglass": {"title": "Miniature Hourglass", "level": 20, "cost": 3000, "detail": "Spend remaining air jumps for a second boost"}, 
+}
+var booster_upgrades:= {}
+var height_calibrated:= false
+var geometry: Node3D
+const ENEMY_CAP:= 4
+const RANDOM_ENEMY_CAP:= 45
+const HUSK:= preload("res://husk/trail.gd")
+var husk: HUSK
+var husk_curses:= {}
+var enemy_counts:= {&"bell": 0, &"mart": 0, &"telefragger": 0, &"flesh": 0, &"husk": 0, &"operator": 0, &"random": 0}
+var more_ringing:= false
+var mighty_gong:= false
+const CONCUSSION_SECONDS:= 7.0
+var concussion_curse:= false
+var concussion_remaining:= 0.0
+var concussion_stars: MeshInstance3D
+var concussion_material: ShaderMaterial
+var odds_curse: StringName = &""
+var jackpot_curse:= false
+var more_trihs:= 0
+var bigger_trihs:= false
+var lower_gravity:= false
+var higher_gravity:= false
+var telefraggers: Array[TELEFRAGGER] = []
+var marts: Array[MART] = []
+var arms_up:= false
+var wing_recoverable_speed:= 0.0
+var just_raised:= false
+var overtuned_bells:= 0
+var view_effect:= preload("res://view_effect.gd").new()
+var redwash:= 0.0
+var redwash_target:= 0.0
+var redwash_start:= 0.0
+var redwash_elapsed:= 0.2
+const BELL_RAGDOLL_SECONDS:= 0.75
+const DEATH_BLACK_SECONDS:= 1.0
+var death_black_remaining:= 0.0
+var death_fade_duration:= 0.25
+var death_fade_in_elapsed:= 0.0
+var death_fade_out_remaining:= 0.0
+var level_starting:= false
+var bell_death_elapsed:= -1.0
+var death_quad: MeshInstance3D
+var bell_ring_strength:= 0.0
+var bell_ring_fade: Tween
+var bells: Array[BELL] = []
+var desktop_preview:= false
+var intermission_shop: Node3D
+var level_selections: Dictionary = {}
+var in_level:= false
+var level_number:= 1
+var first_level_tiles:= randi_range(5, 7)
+@export_range(0.0, 10.0, 0.05, "or_greater") var collection_radius:= 1.0
+var next_gih_tile_count:= first_level_tiles
+var paycheck_stacks:= 1
+var business_stacks:= 0
+const MOVEMENT_UPGRADES:= {
+	&"weight_band": {"title": "Weight Band", "cost": 80, "cap": 3, "level": 1, "bonus": 10}, 
+	&"adrenaline": {"title": "Adrenaline", "cost": 50, "cap": 1, "level": 1, "bonus": 20}, 
+	&"tough_glove": {"title": "Tough Glove", "cost": 1250, "cap": 1, "level": 15, "bonus": 50}, 
+}
+var movement_upgrade_stacks: Dictionary = {}
+var gift_magnet_stacks:= 0
+var rerolls:= {&"enemy": 2, &"curse": 3}
+var alternate_colors:= false
+var menu_held:= false
+var menu_axis_held:= 0
+var menu_row:= 0
+var classes_open:= false
+const MENU_CLASSES:= ["Booster"]
+var class_cursor:= 0
+var selected_class:= "Booster"
+var menu_panel: Label3D
+var update_prompt := preload("res://update_check.gd").new()
+var golden_gihs:= 0
+var golden_multiplier:= float(INITIAL_GOLDEN_MULTIPLIER)
+var golden_remainder:= 0.0
+var gih_wrist:= Label3D.new()
+
+
+func _ready() -> void :
+	port.air_jump_used.connect(on_air_jump_used)
+	make_environment()
+	setup_death_black()
+	setup_concussion_stars()
+	shield_material.cull_mode = BaseMaterial3D.CULL_FRONT
+	shield_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	shield_material.emission_enabled = true
+	menu_panel = Label3D.new()
+	menu_panel.font_size = 52
+	menu_panel.pixel_size = 0.0014
+	menu_panel.outline_size = 12
+	menu_panel.no_depth_test = true
+	menu_panel.render_priority = 120
+	menu_panel.position = Vector3(0, 0.03, -1.0)
+	head.add_child(menu_panel)
+	mania_bar.position = Vector3(0,0.34,-1.1)
+	mania_bar.pixel_size = 0.0007
+	mania_bar.font_size = 38
+	mania_bar.no_depth_test = true
+	head.add_child(mania_bar)
+	mania_bar.hide()
+	menu_panel.hide()
+	altar_popup = Label3D.new()
+	altar_popup.font_size = 48
+	altar_popup.pixel_size = 0.0012
+	altar_popup.outline_size = 12
+	altar_popup.no_depth_test = true
+	altar_popup.render_priority = 119
+	altar_popup.position = Vector3(0.0, -0.23, -1.0)
+	head.add_child(altar_popup)
+	altar_popup.hide()
+	for i in hands.size():
+		hand_visuals[i].material_override = material([Color("#6be3dc"), Color("#ffca71")][i])
+		hand_visuals[i].hide()
+		var shell:= MeshInstance3D.new()
+		shell.mesh = hand_visuals[i].mesh
+		shell.scale = Vector3.ONE * 1.14
+		shell.material_override = shield_material
+		shell.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		hand_visuals[i].add_child(shell)
+		shell.hide()
+		shield_shells.append(shell)
+	gih_wrist.font_size = 40
+	gih_wrist.pixel_size = 0.00085
+	gih_wrist.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	gih_wrist.modulate = Color("#ffe49b")
+	gih_wrist.hide()
+	add_child(gih_wrist)
+
+	xr = XRServer.find_interface("OpenXR") as OpenXRInterface
+	if xr and xr.is_initialized():
+		get_viewport().use_xr = true
+		xr.session_visible.connect(sync_headset_rate)
+		xr.refresh_rate_changed.connect(apply_headset_rate)
+		sync_headset_rate()
+		DisplayServer.window_set_vsync_mode(DisplayServer.VSYNC_DISABLED)
+	else:
+		head.position = Vector3(0, 1.65, 3.0)
+		head.rotation_degrees.x = -18
+		var notice:= Label.new()
+		notice.text = "Desktop preview · Open on a headset for arm movement"
+		notice.position = Vector2(20, 20)
+		add_child(notice)
+		desktop_preview = true
+	make_intermission(true)
+	head.add_child(update_prompt)
+	if not desktop_preview:
+		update_prompt.check(str(ProjectSettings.get_setting("application/config/version")))
+		menu_panel.text = "Reach both hands straight up\nand hold them there briefly."
+		menu_panel.show()
+
+
+func sync_headset_rate() -> void :
+	apply_headset_rate(xr.get_display_refresh_rate())
+
+
+func apply_headset_rate(rate: float) -> void :
+	if rate >= 60.0 and rate <= 144.0:
+		Engine.physics_ticks_per_second = roundi(rate)
+
+
+func _physics_process(delta: float) -> void :
+	if death_black_remaining > 0.0:
+		death_fade_in_elapsed += delta
+		var screen:= death_quad.material_override as ShaderMaterial
+		if operator_death:
+			var fade_in:= death_fade_duration if photosensitivity_mode else 0.0
+			var progress:= maxf(0.0, death_fade_in_elapsed - fade_in)
+			var flash_end:= fade_in + operator_transition_seconds
+			if fade_in > 0.0:
+				screen.set_shader_parameter("opacity", minf(1.0, death_fade_in_elapsed / fade_in))
+			screen.set_shader_parameter("operator_flash", 1.0 - minf(1.0, progress / operator_transition_seconds))
+			if death_fade_in_elapsed >= flash_end - 1e-06 and death_fade_in_elapsed - delta < flash_end - 1e-06:
+				death_black_remaining += $SoundEffects.play_death_quote() + DEATH_BLACK_SECONDS
+		else:
+			screen.set_shader_parameter("opacity", minf(1.0, death_fade_in_elapsed / death_fade_duration))
+		death_black_remaining = maxf(0.0, death_black_remaining - delta)
+		if death_black_remaining == 0.0:
+			reset_after_death()
+			death_fade_out_remaining = death_fade_duration
+			death_quad.material_override.set_shader_parameter("opacity", 1.0)
+		return
+	if death_fade_out_remaining > 0.0:
+		death_fade_out_remaining = maxf(0.0, death_fade_out_remaining - delta)
+		death_quad.material_override.set_shader_parameter("opacity", death_fade_out_remaining / death_fade_duration)
+		if death_fade_out_remaining == 0.0:
+			death_quad.hide()
+	if level_starting:
+		return
+	if not get_viewport().use_xr:
+		return
+
+	if not height_calibrated:
+		var head_tracker:= XRServer.get_tracker(&"head") as XRPositionalTracker
+		var head_pose:= head_tracker.get_pose(&"default") if head_tracker else null
+		var valid:= head_pose != null and head_pose.has_tracking_data and head_pose.tracking_confidence != XRPose.XR_TRACKING_CONFIDENCE_NONE
+		var reach:= 0.0
+		for controller in hands:
+			var pose:= controller.get_pose()
+			var rise:= controller.global_position.y - head.global_position.y
+			valid = valid and controller.get_is_active() and pose != null and pose.has_tracking_data and pose.tracking_confidence != XRPose.XR_TRACKING_CONFIDENCE_NONE and rise >= 0.12
+			reach += rise * 0.5
+		if not valid:
+			calibration_time = 0.0
+			reach_integral = 0.0
+			return
+		reach_integral += reach * delta
+		calibration_time += delta
+		if calibration_time < 0.8:
+			return
+		body_depth = maxf(0.25, reach_integral / calibration_time)
+		var capsule:= port.player_collision.shape as CapsuleShape3D
+		capsule.height = body_depth + 0.05
+		port.collider_center_depth = body_depth - capsule.height * 0.5
+		tracking_origin.position.y = body_depth - head.position.y
+		height_calibrated = true
+		menu_panel.hide()
+		place_player(geometry.get_node("Spawn").global_position if in_level else Vector3.ZERO)
+	if bell_death_elapsed >= 0.0:
+		step_bell_death(delta)
+		return
+	var b_pressed:= hands[1].is_button_pressed(&"by_button")
+	var a_pressed:= hands[1].is_button_pressed(&"ax_button")
+	var quick_drop:= a_pressed and not a_held
+	var forward_boost:= b_pressed and not b_held
+	a_held = a_pressed
+	b_held = b_pressed
+	var left:= hands[0]
+	var x_pressed:= left.is_button_pressed(&"ax_button")
+	var aimed_boost:= x_pressed and not x_held and booster_upgrades.has(&"shark_tail")
+	x_held = x_pressed
+	var menu_pressed:= left.is_button_pressed(&"menu_button")
+	var menu_edge:= menu_pressed and not menu_held
+	menu_held = menu_pressed
+	update_prompt.visible = not in_level and not update_prompt.download_url.is_empty()
+	if update_prompt.visible:
+		menu_panel.hide()
+		update_prompt.handle_choice(left.get_vector2(&"primary"), quick_drop)
+		quick_drop = false
+		menu_edge = false
+	if menu_edge:
+		menu_panel.visible = not menu_panel.visible
+		if menu_panel.visible:
+			classes_open = false
+			menu_row = 0
+			menu_axis_held = 0
+			refresh_menu()
+	if menu_panel.visible:
+		update_player_menu(left.get_vector2(&"primary"), quick_drop)
+		quick_drop = false
+	update_tracking(delta)
+	var abilities_enabled:= not infection or infection.severity < 2
+	cleanse_cooldown = maxf(0.0, cleanse_cooldown - delta)
+	if not in_level:
+		recover_intermission_hands()
+	port.step(delta, quick_drop and abilities_enabled, (forward_boost or aimed_boost) and abilities_enabled, aimed_boost, abilities_enabled, booster_upgrades.has(&"enhancing_thew"), b_pressed, x_pressed, concussion_remaining <= 0.0)
+	if port.quick_dropped:
+		cleanse_booster_debuffs()
+	if in_level:
+		if is_instance_valid(operator_encounter):
+			update_operator(delta)
+			if death_black_remaining > 0.0:
+				return
+		var y_pressed:= left.is_button_pressed(&"by_button")
+		update_altar(delta, y_pressed and not altar_button_held and not menu_panel.visible)
+		altar_button_held = y_pressed
+		update_level(delta)
+	else:
+		altar_button_held = left.is_button_pressed(&"by_button")
+		recover_intermission_hands()
+		update_intermission()
+
+
+func update_player_menu(stick: Vector2, confirm: bool) -> void :
+	var axis:= 0
+	if absf(stick.x) > absf(stick.y) and absf(stick.x) >= 0.55:
+		axis = 1 if stick.x > 0 else -1
+	elif absf(stick.y) >= 0.55:
+		axis = 2 if stick.y > 0 else -2
+	if axis != menu_axis_held:
+		if absi(axis) == 2:
+			if classes_open:
+				class_cursor = clampi(class_cursor + (-1 if axis > 0 else 1), 0, MENU_CLASSES.size() - 1)
+			else:
+				menu_row = clampi(menu_row + (-1 if axis > 0 else 1), 0, 3)
+		elif absi(axis) == 1 and not classes_open:
+			if menu_row == 0:
+				set_alternate_colors(axis > 0)
+			elif menu_row == 1:
+				photosensitivity_mode = axis > 0
+				stop_bell_ring_flash()
+				if in_level and is_instance_valid(geometry):
+					apply_bell_visuals()
+		menu_axis_held = axis
+	if confirm and menu_row == 2:
+		if classes_open:
+			selected_class = MENU_CLASSES[class_cursor]
+		else:
+			class_cursor = MENU_CLASSES.find(selected_class)
+		classes_open = not classes_open
+	if confirm and menu_row == 3:
+		menu_panel.hide()
+		run_debug_action()
+	refresh_menu()
+
+
+func refresh_menu() -> void :
+	var colors:= "Alternate Colors   ‹ %s ›" % ("On" if alternate_colors else "Off")
+	var classes:= "Classes   " + ("▴" if classes_open else "▾")
+	var photosensitivity:= "Photosensitivity Mode   ‹ %s ›" % ("On" if photosensitivity_mode else "Off")
+	menu_panel.text = "Options\n\n%s%s\n%s%s\n%s%s" % [
+		"› " if menu_row == 0 else "", colors, "› " if menu_row == 1 else "", photosensitivity, 
+		"› " if menu_row == 2 else "", classes]
+	if classes_open:
+		for i in MENU_CLASSES.size():
+			menu_panel.text += "\n    %s%s%s" % [
+				"› " if i == class_cursor else "", MENU_CLASSES[i], " ✓" if MENU_CLASSES[i] == selected_class else ""]
+
+	var debug:= "Debug: Skip Level" if in_level else "Debug: Add 100 Golden Gihs"
+	menu_panel.text += "\n%s%s" % ["› " if menu_row == 3 else "", debug]
+
+func set_alternate_colors(enabled: bool) -> void :
+	alternate_colors = enabled
+	if in_level and is_instance_valid(geometry):
+		geometry.alternate_colors = enabled
+		geometry.update_pickup_colors()
+		apply_bell_visuals()
+
+
+func run_debug_action() -> void :
+	if in_level:
+		advance_level()
+	else:
+		golden_gihs += 100
+		intermission_shop.set_balance(golden_gihs)
+		refresh_wrists()
+
+
+func recover_intermission_hands() -> void :
+	if head.global_position.y <= 0.0:
+		return
+	for index in hands.size():
+		var follower: CharacterBody3D = port.left_hand_follower if index == 0 else port.right_hand_follower
+		var position:= follower.global_position
+		if absf(position.x) <= PLATE_HALF_SIZE and absf(position.z) <= PLATE_HALF_SIZE and position.y < 0.0:
+			position.y = HAND_SIZE.y * 0.5 + 0.002
+			follower.global_position = position
+			follower.reset_physics_interpolation()
+
+
+func update_intermission() -> void :
+	if head.global_position.y - body_depth < -2.0:
+		place_player(Vector3.ZERO)
+		return
+
+	var hand_boxes: Array[AABB] = []
+	for hand in hand_visuals:
+		if hand.visible:
+			hand_boxes.append(AABB(hand.global_position - HAND_SIZE * 0.5, HAND_SIZE))
+	var feet:= head.global_position - Vector3.UP * body_depth
+	intermission_shop.update_pads(hand_boxes, feet)
+
+
+func available_enemies(ignore_caps := false, ignore_level := false) -> Array[Dictionary]:
+	var enemies: Array[Dictionary] = []
+	for enemy in [
+		{"id": &"bell", "title": "Bell", "detail": "Ringing it launches you", 
+			"icon": preload("res://bell/Bell.png"), "min_level": 1, "cap": ENEMY_CAP}, 
+		{"id": &"flesh", "title": "Flesh", "detail": "Infects nearby tiles", 
+			"icon": preload("res://flesh/icon.png"), "min_level": FLESH_MIN_LEVEL, "cap": 2}, 
+		{"id": &"telefragger", "title": "Telefragger", "detail": "Teleports ahead of you", 
+			"icon": preload("res://telefragger/icon.png"), "min_level": 8, "cap": 2}, 
+		{"id": &"husk", "title": "Husk", "detail": "Follows your hand trail", "icon": preload("res://husk/Husk_Icon.png"), "min_level": 1, "cap": ENEMY_CAP}, 
+		{"id": &"operator", "title": "Operator", "detail": "Release every button and hold still to dismiss him", 
+			"icon": preload("res://operator/Operator.png"), "min_level": OPERATOR_MIN_LEVEL, "cap": 1}, 
+		{"id": &"mart", "title": "Mart", "detail": "The Waterimp", 
+			"icon": preload("res://mart/Mart.png"), "min_level": 1, "cap": ENEMY_CAP}, 
+	]:
+		var random_capped: bool = enemy_counts[&"random"] >= RANDOM_ENEMY_CAP
+		var eligible: bool = enemy.id == &"mart" if random_capped else enemy_counts[enemy.id] < enemy.cap
+		if (ignore_level or level_number >= enemy.min_level) and (eligible or ignore_caps):
+			enemies.append(enemy)
+	return enemies
+
+
+func intermission_stages() -> Array[Dictionary]:
+	var stages: Array[Dictionary] = []
+	if level_number == 1 or level_number % 2 == 0:
+		var enemies:= available_enemies()
+		if enemies.is_empty() and enemy_counts[&"random"] < RANDOM_ENEMY_CAP:
+			enemies.append({"id": &"random", "title": "???", "detail": "Random enemy each level", 
+				"icon": preload("res://icons/Random.png")})
+		if not enemies.is_empty():
+			stages.append({"kind": &"enemy", "title": "Choose Enemy", "pool": enemies})
+	var greater:= level_number == 10 or (level_number >= 20 and level_number % 5 == 0)
+	if level_number % 2 == 0 and not greater:
+		var curses := normal_pool()
+		if not curses.is_empty():
+			stages.append({"kind": &"curse", "title": "Choose Curse", "pool": curses, 
+				"has_bell": enemy_counts[&"bell"] > 0, "has_mart": enemy_counts[&"mart"] > 0,"husks": enemy_counts[&"husk"]})
+	if level_number % 10 in [0, 3, 5, 8]:
+		var upgrades: Array[Dictionary] = []
+		for id: StringName in [&"paycheck", &"business", &"gift_magnet",&"shield",&"barrier"] + MOVEMENT_UPGRADES.keys() + BOOSTER_UPGRADES.keys():
+			var offer:= upgrade_offer(id)
+			if not offer.is_empty():
+				upgrades.append(offer)
+		if not upgrades.is_empty():
+			stages.append({"kind": &"shop", "title": "Upgrade Shop", "pool": upgrades, "has_bell": enemy_counts[&"bell"] > 0, "has_mart": enemy_counts[&"mart"] > 0,"husks": enemy_counts[&"husk"]})
+	if greater:
+		var offers := []
+		if not malfunction:
+			offers.append({"id": &"malfunction","title":"Malfunction","icon":preload("res://operator/voidbound/Malfunction_Icon.png")})
+		for id in [&"void_implosions",&"trap_card",&"mania"]:
+			if level_number >= (10 if id == &"void_implosions" else 20) and not greater_owned.has(id):
+				offers.append({"id":id,"title":String(id).capitalize(),"icon":GREATER_CURSE_ICONS[id]})
+		if not offers.is_empty():
+			stages.append({"kind": &"greater","title":"Choose Greater Curse","pool":offers})
+	return stages
+
+
+func normal_pool() -> Array[Dictionary]:
+	var curses: Array[Dictionary] = []
+	if not more_ringing:
+		curses.append({"id": &"more_ringing", "title": "More Ringing", 
+			"detail": "Enemies ring Bell · 25% shorter cooldown", 
+			"requires_bell": true, "icon": preload("res://icons/MoreRinging.png")})
+	if not concussion_curse:
+		curses.append({"id": &"concussion", "title": "Concussion", 
+			"detail": "Bell blocks Double Jump and Grace Wings for 7 seconds", 
+			"requires_bell": true, "icon": preload("res://icons/Concussion.png")})
+	if not mighty_gong:
+		curses.append({"id": &"mighty_gong", "title": "Mighty Gong", 
+			"detail": "Bell grows and blasts before teleporting", 
+			"requires_bell": true, "icon": preload("res://icons/MightyGong.png")})
+	if not lower_gravity and not higher_gravity:
+		curses.append({"id": &"lower_gravity", "title": "Lower Gravity", "detail": "−14% player gravity", 
+			"icon": preload("res://icons/LowerGravity.png")})
+	if not higher_gravity and not lower_gravity:
+		curses.append({"id": &"higher_gravity", "title": "Higher Gravity", "detail": "+20% player gravity", 
+			"icon": preload("res://icons/HigherGravity.png")})
+	if level_number >= 5 and odds_curse.is_empty():
+		curses.append({"id": &"tweaked_odds", "title": "Tweaked Odds", "icon": preload("res://icons/TweakedOdds.png")})
+		curses.append({"id": &"high_roller", "title": "High Roller", "icon": preload("res://icons/HighRoller.png")})
+	if level_number >= 5 and more_trihs < 2:
+		curses.append({"id": &"more_trihs", "title": "More Trihs", "detail": "Doubles the number of Trihs", 
+			"icon": preload("res://icons/MoreTrihs.png")})
+	if level_number >= 5 and not bigger_trihs:
+		curses.append({"id": &"bigger_trihs", "title": "Bigger Trihs", "detail": "Trihs are 30% bigger", 
+			"icon": preload("res://icons/BiggerTrihs.jpg")})
+	if level_number >= 10 and not odds_curse.is_empty() and not jackpot_curse:
+		curses.append({"id": &"jackpot", "title": "Jackpot", "detail": "Roll the Altar of Chance at the start of each level", 
+			"icon": preload("res://icons/Jackpot.png")})
+	for offer in [
+		{"id": &"closer_husk", "title": "Closer Husk", "min_husks": 1, "icon": preload("res://husk/Closer_Husk.png")}, 
+		{"id": &"further_husk", "title": "Further Husk", "min_husks": 1, "icon": preload("res://husk/Farther_Husk.png")}, 
+		{"id": &"taller_husk", "title": "Taller Husk", "min_husks": 1, "icon": preload("res://husk/Taller_Husk.png")}, 
+		{"id": &"husk_express", "title": "Husk Express", "min_husks": 2, "icon": preload("res://husk/Husk_Express.png")}]:
+		if offer.id in [&"closer_husk", &"further_husk"] and (husk_curses.has(&"closer_husk") or husk_curses.has(&"further_husk")):
+			continue
+		if not husk_curses.has(offer.id):
+			curses.append(offer)
+	for offer in [
+		{"id":&"random_spawn","title":"Random Spawn","level":5,"icon":preload("res://icons/Random_Spawn.png")},
+		{"id":&"scattered_gihs","title":"Scattered Gihs","level":1,"icon":preload("res://icons/Scattered_Gihs.png")},
+		{"id":&"savory_ring","title":"Savory Ring","level":8,"icon":preload("res://icons/Savory_Ring.png")},
+		{"id":&"nothing","title":"Nothing?","level":8,"icon":preload("res://icons/Nothing.png")},
+		{"id":&"bigger_marts","title":"Bigger Marts","level":1,"requires_mart":true,"icon":preload("res://icons/Bigger_Marts.png")}]:
+		if level_number >= offer.level and (offer.id == &"bigger_marts" or not normal_stacks.has(offer.id)):
+			curses.append(offer)
+	return curses
+
+
+func upgrade_offer(id: StringName) -> Dictionary:
+	var offer := base_offer(id)
+	if offer.has("cost") and (normal_stacks.has(&"nothing") or (is_instance_valid(intermission_shop) and intermission_shop.selections.get(&"curse") == &"nothing")):
+		offer.cost = roundi(offer.cost * 0.85)
+	return offer
+
+func base_offer(id: StringName) -> Dictionary:
+	if id == &"shield" and level_number >= 15 and not shield_upgrade:
+		return {"id":id,"title":"Shield","cost":2000}
+	if id == &"barrier" and level_number >= 10 and barrier_stacks < 2:
+		return {"id":id,"title":"Subspacial Barrier","icon":preload("res://icons/Subspacial_Barrier.png"),"cost":500 if barrier_stacks == 0 else 1250}
+
+	if BOOSTER_UPGRADES.has(id):
+		if id == &"enhancing_thew" and not (booster_upgrades.has(&"ninja_belt") and booster_upgrades.has(&"matrix_tetrahedron")):
+			return {}
+		if id == &"pocket_bell" and (double_jump_purchase_level < 0 or double_jump_purchase_level >= level_number):
+			return {}
+		var upgrade: Dictionary = BOOSTER_UPGRADES[id]
+		if level_number >= upgrade.level and not booster_upgrades.has(id):
+			return {"id": id, "title": upgrade.title, "cost": upgrade.cost, "detail": upgrade.detail, "requires_bell": upgrade.get("requires_bell", false)}
+		return {}
+	if MOVEMENT_UPGRADES.has(id):
+		var upgrade: Dictionary = MOVEMENT_UPGRADES[id]
+		if level_number >= upgrade.level and movement_upgrade_stacks.get(id, 0) < upgrade.cap:
+			return {"id": id, "title": upgrade.title, "cost": upgrade.cost, 
+				"detail": "+%d%% Movement Strength" % upgrade.bonus}
+		return {}
+	match id:
+		&"paycheck":
+			if paycheck_stacks < 5:
+				return {"id": id, "title": "Paycheck", "detail": "+50 Gihs per clear", "cost": 55}
+		&"business":
+			if business_stacks < 2:
+				return {"id": id, "title": "Business License", "detail": "+0.25× Golden Gihs", 
+					"cost": 75 * (business_stacks + 1)}
+		&"gift_magnet":
+			if level_number >= 15 and gift_magnet_stacks < 3:
+				return {"id": id, "title": "Gift Magnet", "detail": "+0.5× base pull range", 
+					"cost": 1250 + 500 * gift_magnet_stacks}
+	return {}
+
+
+func buy_upgrade(id: StringName) -> void :
+	var offer:= upgrade_offer(id)
+	if offer.get("requires_bell", false) and enemy_counts[&"bell"] == 0 and intermission_shop.selections.get(&"enemy") != &"bell":
+		return
+	if offer.is_empty() or not spend_golden_gihs(offer.cost):
+		return
+	match id:
+		&"shield": shield_upgrade = true
+		&"barrier": barrier_stacks += 1
+		&"ninja_belt", &"shark_tail", &"miniature_hourglass", &"double_jump", &"pocket_bell", &"grace_wings", &"matrix_tetrahedron", &"enhancing_thew":
+			booster_upgrades[id] = true
+			if id == &"miniature_hourglass":
+				port.hourglass_equipped = true
+			if id == &"double_jump":
+				double_jump_purchase_level = level_number
+			if id in [&"double_jump", &"pocket_bell"]:
+				port.max_air_jumps += 1
+		&"paycheck":
+			paycheck_stacks += 1
+		&"business":
+			business_stacks += 1
+			golden_multiplier += 0.25
+		&"gift_magnet":
+			gift_magnet_stacks += 1
+		_:
+			movement_upgrade_stacks[id] = movement_upgrade_stacks.get(id, 0) + 1
+			apply_jump_upgrades()
+	$SoundEffects.play_cue(&"pick_upgrade")
+	intermission_shop.replace_upgrade(id, golden_gihs)
+	refresh_wrists()
+
+
+func play_shop_pick(kind: StringName) -> void :
+	match kind:
+		&"enemy": $SoundEffects.play_cue(&"pick_enemy")
+		&"curse": $SoundEffects.play_cue(&"pick_curse")
+		&"greater": $SoundEffects.play_cue(&"pick_greater")
+		&"delusion": $SoundEffects.play_cue(&"pick_delusion")
+
+
+func cleanse_booster_debuffs() -> void :
+	if cleanse_cooldown > 0.0 or not booster_upgrades.has(&"ninja_belt"):
+		return
+	if infection and infection.severity >= 2:
+		return
+	var cleansed:= overtuned_bells > 0 or concussion_remaining > 0.0
+	concussion_remaining = 0.0
+	for bell in bells:
+		bell.clear_overtuned()
+	if infection and infection.clear_player():
+		apply_jump_upgrades()
+		cleansed = true
+	if cleansed:
+		cleanse_cooldown = HOURGLASS_CLEANSE_COOLDOWN if port.hourglass_equipped else CLEANSE_COOLDOWN
+
+
+func apply_jump_upgrades() -> void :
+	var strength:= 1.0
+	for id in movement_upgrade_stacks:
+		strength += MOVEMENT_UPGRADES[id].bonus * movement_upgrade_stacks[id] / 100.0
+	if infection and infection.severity > 0:
+		strength *= 0.9
+	port.jump_multiplier = base_jump_multiplier * strength
+	port.max_jump_speed = base_max_jump_speed * strength
+
+
+func spend_reroll(kind: StringName) -> void :
+	rerolls[kind] -= 1
+
+
+func finish_intermission(selections: Dictionary) -> void :
+	level_selections = selections.duplicate()
+	enter_level()
+
+
+func enter_level() -> void :
+	if in_level:
+		return
+	in_level = true
+	level_starting = true
+	menu_panel.hide()
+	$Music.stop()
+	discard_geometry()
+
+	await get_tree().process_frame
+	await get_tree().process_frame
+	geometry = LEVEL.instantiate()
+	geometry.gih_tile_count = next_gih_tile_count
+	geometry.echo_allowed = level_number >= ECHO.FIRST_LEVEL
+	geometry.purgatory_allowed = level_number >= PURGATORY.FIRST_LEVEL and level_number > purgatory_blocked_through
+	geometry.altar_count = CHANCE_ALTAR.slots_for_level(level_number)
+	geometry.focus_gih_glow = level_number >= 25
+	geometry.first_level = level_number == 1
+	geometry.alternate_colors = alternate_colors
+	geometry.intermission_choices = level_selections.duplicate()
+	var choice: StringName = level_selections.get(&"enemy", &"placeholder")
+	if enemy_counts.has(choice):
+		enemy_counts[choice] += 1
+	var greater: StringName = level_selections.get(&"greater",&"")
+	if greater in [&"trap_card",&"void_implosions",&"mania"] and not greater_owned.has(greater):
+		greater_owned[greater] = true
+		if greater == &"trap_card":
+			enemy_counts[&"random"] += 3
+	apply_curse(level_selections.get(&"curse",&""))
+	if greater_owned.has(&"mania"):
+		roll_mania()
+	geometry.scattered = normal_stacks.has(&"scattered_gihs")
+	barrier_hits = barrier_stacks
+	shields = int(shield_upgrade)
+	update_shield_visuals()
+	if savory_since >= 0:
+		golden_multiplier += 0.15 + 0.05 * floori((level_number - savory_since) / 5.0)
+	geometry.trih_multiplier = (1 << more_trihs) if level_number >= 5 else 0
+	geometry.trih_scale = 1.3 if bigger_trihs else 1.0
+	add_child(geometry)
+	geometry.gihs_changed.connect(on_gihs_changed)
+	geometry.golden_gihs_collected.connect(add_golden_gihs)
+	geometry.all_golden_gihs_collected.connect($SoundEffects.play_cue.bind(&"all_gold"))
+	geometry.beacon_opened.connect($SoundEffects.start_beacon)
+	port.gravity_scale = 1.0 - (0.14 if lower_gravity else 0.0) + (0.2 if higher_gravity else 0.0)
+	spawn_center = geometry.get_node("Spawn").global_position
+	spawn_angle = 0.0
+	if normal_stacks.has(&"random_spawn") and not geometry.pickups.is_empty():
+		spawn_center = geometry.safe_gih_location()
+		spawn_angle = randf() * TAU
+		make_spawn_pad()
+		place_player(spawn_center + Vector3.UP * 0.20)
+	else:
+		reset_level_spawn()
+	if savory_since >= 0:
+		geometry.beacon_opened.connect(on_savory_collapse, CONNECT_ONE_SHOT)
+	refresh_wrists()
+	if desktop_preview:
+		rig.position = Vector3.ZERO
+		head.position = Vector3(9, 11, 15)
+		head.look_at(Vector3.ZERO)
+	await get_tree().create_timer(1.0, false).timeout
+	malfunction = malfunction or level_selections.get(&"greater") == &"malfunction"
+	spawn_level_enemies()
+	if jackpot_curse:
+		var spawn: Node3D = geometry.get_node("Spawn")
+		roll_chance("Jackpot", spawn.global_position)
+	$Music.play_level(level_number)
+	$SoundEffects.play_cue(&"level_start")
+	level_starting = false
+
+
+func apply_curse(curse: StringName) -> void:
+	if curse in [&"random_spawn",&"scattered_gihs",&"savory_ring",&"nothing",&"bigger_marts"]:
+		normal_stacks[curse] = normal_stacks.get(curse,0) + 1
+		if curse == &"savory_ring":
+			savory_since = level_number
+	if curse in [&"closer_husk", &"further_husk", &"taller_husk", &"husk_express"]:
+		husk_curses[curse] = true
+	if curse == &"more_trihs":
+		more_trihs = mini(more_trihs + 1, 2)
+	elif curse == &"bigger_trihs":
+		bigger_trihs = true
+	if curse == &"more_ringing":
+		more_ringing = true
+	if curse == &"concussion":
+		concussion_curse = true
+	if curse == &"mighty_gong":
+		mighty_gong = true
+	if curse in [&"tweaked_odds", &"high_roller"]:
+		odds_curse = curse
+	elif curse == &"jackpot":
+		jackpot_curse = true
+	lower_gravity = lower_gravity or curse == &"lower_gravity"
+	higher_gravity = higher_gravity or curse == &"higher_gravity"
+
+
+func roll_mania() -> void:
+	for key in NORMAL_STATE:
+		var value = get(key)
+		temporary_backup[key] = value.duplicate() if value is Dictionary else value
+	var rolled := []
+	var names := PackedStringArray()
+	for i in 2:
+		var pool := normal_pool().filter(func(o): return o.id not in rolled and (not o.get("requires_bell",false) or enemy_counts[&"bell"] > 0) and (not o.get("requires_mart",false) or enemy_counts[&"mart"] > 0) and enemy_counts[&"husk"] >= o.get("min_husks",0))
+		if pool.is_empty(): break
+		var option: Dictionary = pool.pick_random()
+		apply_curse(option.id)
+		rolled.append(option.id)
+		names.append(option.title)
+	mania_bar.text = "Mania   " + "  •  ".join(names)
+	mania_bar.visible = not names.is_empty()
+
+func spend_barrier() -> bool:
+	if barrier_hits == 0: return false
+	barrier_hits -= 1
+	return true
+
+func spawn_point(slot: int) -> Vector3:
+	var dist := 12.0
+	if normal_stacks.has(&"random_spawn"):
+		dist *= randf_range(0.8,2.5)
+	return geometry.to_local(spawn_center) + Vector3.UP * 2 + Vector3.FORWARD.rotated(Vector3.UP,spawn_angle + TAU*slot/8.0)*dist
+
+func temporary_enemies(count: int) -> void:
+	var slots := range(8)
+	slots.shuffle()
+	for i in count:
+		var pool := available_enemies(true,true)
+		pool = pool.filter(func(o): return o.id != &"cadence" and (o.id != &"operator" or not is_instance_valid(operator_encounter)))
+		if pool.is_empty(): return
+		spawn_enemy(pool.pick_random().id,spawn_point(slots[i%8]))
+
+func on_savory_collapse(_position: Vector3) -> void:
+	spawn_budgeted_enemies(floori(level_number / 3.0))
+
+func spawn_budgeted_enemies(points: int) -> void:
+	var pool := available_enemies(true)
+	var slots := range(8)
+	slots.shuffle()
+	var spawned := 0
+	while points >= 2:
+		var affordable := pool.filter(func(o): return maxi(2,o.min_level) <= points and (o.id != &"operator" or not is_instance_valid(operator_encounter)))
+		if affordable.is_empty(): break
+		var pick: Dictionary = affordable.pick_random()
+		points -= maxi(2,pick.min_level)
+		spawn_enemy(pick.id,spawn_point(slots[spawned % 8]))
+		spawned += 1
+
+func activate_purgatory(altar: PURGATORY, echoed := false, wished := false) -> void:
+	if not in_level or not is_instance_valid(altar) or altar != geometry.purgatory: return
+	if not echoed and not altar.can_activate(): return
+	var greed := echoed or altar.phase == PURGATORY.Phase.GREED
+	if not echoed:
+		previous_altar = &"Greed"
+		altar.consume()
+		nearby_altar = null
+	$SoundEffects.play_cue(&"altar_activate")
+	if greed:
+		altar_popup.text = apply_greed(wished)
+	else:
+		purgatory_blocked_through = level_number + 3
+		altar_popup.text = "Purgatory delayed for three levels"
+	altar_result_time = ALTAR_POPUP_SECONDS
+	altar_popup.show()
+	refresh_wrists()
+
+func apply_greed(wished: bool) -> String:
+	golden_multiplier = (golden_multiplier + 0.75) * 1.5
+	if not wished:
+		spawn_budgeted_enemies(floori(level_number * 1.5))
+	return PURGATORY.GREED_MESSAGE
+
+func activate_echo(altar: ECHO, wished := false) -> void:
+	if not in_level or not altar.can_activate() or not geometry.altars.has(altar): return
+	var target := previous_altar
+	altar.consume()
+	nearby_altar = null
+	previous_altar = &"Echo"
+	if target == &"Chance":
+		roll_chance("Altar of Echo (Chance)", altar.global_position, altar.get_parent(), wished)
+		return
+	$SoundEffects.play_cue(&"altar_activate")
+	match target:
+		&"Greed": altar_popup.text = apply_greed(wished)
+		&"Echo": altar_popup.text = "Infinite Feedback Loop"
+		_: altar_popup.text = "No previous altar"
+	altar_result_time = ALTAR_POPUP_SECONDS
+	altar_popup.show()
+	refresh_wrists()
+
+func make_spawn_pad() -> void:
+	spawn_pad = StaticBody3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(1.1,0.08,1.1)
+	var collision := CollisionShape3D.new()
+	collision.shape = box
+	spawn_pad.add_child(collision)
+	var visual := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = box.size
+	visual.mesh = mesh
+	spawn_pad.add_child(visual)
+	geometry.add_child(spawn_pad)
+	spawn_pad.global_position = spawn_center + Vector3.UP*0.16
+	last_pose.clear()
+	pad_idle = 0.0
+
+func update_spawn_pad(delta: float) -> void:
+	if not is_instance_valid(spawn_pad): return
+	var pose := PackedVector3Array([head.global_position,hands[0].global_position,hands[1].global_position])
+	if last_pose.is_empty() or pose[0].distance_to(last_pose[0]) > 0.025 or pose[1].distance_to(last_pose[1]) > 0.035 or pose[2].distance_to(last_pose[2]) > 0.035:
+		last_pose = pose
+		pad_idle = 0
+	else:
+		pad_idle += delta
+	if pad_idle >= 30 or port.hands_on_floor():
+		spawn_pad.queue_free()
+		spawn_pad = null
+
+func spawn_level_enemies() -> void :
+	var bell_count: int = enemy_counts[&"bell"]
+	var mart_count: int = enemy_counts[&"mart"]
+	var flesh_count: int = enemy_counts[&"flesh"]
+	var tele_count: int = enemy_counts[&"telefragger"]
+	var husk_count: int = enemy_counts[&"husk"]
+	var has_operator: bool = malfunction or enemy_counts[&"operator"] > 0
+	for i in enemy_counts[&"random"]:
+		match randi_range(0, 5 if level_number >= OPERATOR_MIN_LEVEL and not has_operator else 4):
+			0: bell_count += 1
+			1: mart_count += 1
+			2: tele_count += 1
+			3: flesh_count += 1
+			4: husk_count += 1
+			5: has_operator = true
+	if greater_owned.has(&"trap_card"):
+		var counts := [bell_count,mart_count,flesh_count,tele_count,husk_count]
+		var eligible := []
+		for i in counts.size():
+			if counts[i] > 0: eligible.append(i)
+		eligible.shuffle()
+		for i in eligible.slice(0,3): counts[i] = floori(counts[i] * 1.5)
+		bell_count = counts[0]
+		mart_count = counts[1]
+		flesh_count = counts[2]
+		tele_count = counts[3]
+		husk_count = counts[4]
+	mart_count += normal_stacks.get(&"bigger_marts",0)
+	for i in husk_count:
+		spawn_enemy(&"husk", Vector3.ZERO)
+	if has_operator:
+		spawn_enemy(&"operator", Vector3.ZERO)
+	var starts: Array[Vector3] = []
+	var slots:= range(8)
+	while starts.size() < flesh_count + tele_count + mart_count:
+		slots.shuffle()
+		for slot in slots:
+			var direction:= Vector3.FORWARD.rotated(Vector3.UP, TAU * slot / 8.0)
+			starts.append(spawn_point(slot))
+	for i in flesh_count:
+		spawn_enemy(&"flesh", starts.pop_front())
+	for i in tele_count:
+		spawn_enemy(&"telefragger", starts.pop_front())
+	for i in bell_count:
+		var stagger:= i * (BELL.ACTIVE_SECONDS * (0.75 if more_ringing else 1.0) + BELL.TELEGRAPH_SECONDS) / bell_count
+		spawn_enemy(&"bell", Vector3.ZERO, stagger)
+	for i in mart_count:
+		spawn_enemy(&"mart", starts.pop_front())
+
+
+	if normal_stacks.has(&"nothing"):
+		temporary_enemies(mini(8,floori(level_number/5.0)))
+
+
+func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0) -> void :
+	match kind:
+		&"husk":
+			if husk == null:
+				husk = HUSK.new()
+				husk.base_height = body_depth
+				husk.spacing = 0.6 if husk_curses.has(&"closer_husk") else (1.6 if husk_curses.has(&"further_husk") else 1.2)
+				husk.express = husk_curses.has(&"husk_express")
+				var loop:= preload("res://husk/Husk_Loop.ogg") as AudioStreamOggVorbis
+				if husk_curses.has(&"taller_husk"):
+					husk.height_scale = 2.0 + int(level_number >= 10) + int(level_number >= 25) + int(level_number >= 50)
+					loop = preload("res://husk/Taller_Husk_lvl50+.ogg") if level_number >= 50 else preload("res://husk/Taller_Husk_Loop.ogg")
+				husk.loop_stream = loop.duplicate()
+				husk.loop_stream.set("loop", true)
+				geometry.add_child(husk)
+			husk.add_husk()
+		&"operator":
+			if is_instance_valid(operator_encounter):
+				return
+			operator_encounter = OPERATOR.new()
+			operator_encounter.voidbound = malfunction
+			geometry.add_child(operator_encounter)
+			operator_encounter.appeared.connect(on_operator_appeared)
+			operator_encounter.survived.connect(on_operator_survived)
+			operator_encounter.failed.connect(on_operator_failed)
+			operator_encounter.attack_warned.connect($SoundEffects.play_cue.bind(&"vbo_attacking"))
+			operator_encounter.attack_survived.connect($SoundEffects.play_cue.bind(&"vbo_success"))
+			operator_encounter.beat.connect(on_operator_beat)
+		&"flesh":
+			ensure_infection()
+			var enemy:= FLESH.new()
+			enemy.position = at
+			geometry.add_child(enemy)
+			flesh_enemies.append(enemy)
+		&"telefragger":
+			var enemy:= TELEFRAGGER.new()
+			enemy.position = at
+			geometry.add_child(enemy)
+			telefraggers.append(enemy)
+		&"bell":
+			var bell:= BELL.new()
+			if normal_stacks.has(&"random_spawn"):
+				bell.first_location = geometry.to_global(spawn_point(randi()%8))
+			bell.mighty_gong = mighty_gong
+			bell.gong_shockwave.connect(apply_gong_shockwave.bind(bell))
+			bell.teleport_cooldown = BELL.ACTIVE_SECONDS * (0.75 if more_ringing else 1.0)
+			bell.phase_remaining = bell_delay
+			geometry.add_child(bell)
+			bell.overtuned_changed.connect(update_overtuned)
+			bells.append(bell)
+		&"mart":
+			var mart:= MART.new()
+			mart.bigger_stacks = normal_stacks.get(&"bigger_marts",0)
+			mart.position = at
+			mart.speed_multiplier = 2.0 if mart_and_springer else 1.0
+			geometry.add_child(mart)
+			geometry.beacon_opened.connect(mart.open_beacon)
+			if geometry.beacon_open:
+				mart.open_beacon(geometry.get_node("Spawn").global_position)
+			marts.append(mart)
+
+
+func update_operator(delta: float) -> void :
+
+	var positions:= PackedVector3Array([head.position, hands[0].position, hands[1].position])
+	var pressed:= false
+	for controller in hands:
+		for button in OPERATOR_BUTTONS:
+			pressed = pressed or controller.is_button_pressed(button)
+		pressed = pressed or controller.get_float(&"trigger") > 0.1 or controller.get_float(&"grip") > 0.1
+		pressed = pressed or controller.get_vector2(&"primary").length_squared() > 0.04
+		pressed = pressed or controller.get_vector2(&"secondary").length_squared() > 0.04
+	var tracked:= hand_visuals[0].visible and hand_visuals[1].visible
+	operator_encounter.advance(delta, positions, pressed, tracked)
+
+
+func on_operator_beat(number: int) -> void :
+	if number % 4 == 1:
+		$SoundEffects.play_cue(&"vbo_ticking")
+
+
+func on_operator_appeared() -> void :
+	if malfunction:
+		$SoundEffects.play_cue(&"vbo_spawn")
+		$SoundEffects.play_cue(&"vbo_ticking")
+		return
+	$SoundEffects.play_cue(&"operator_spawn")
+	$SoundEffects.play_cue(&"operator_ticking")
+
+
+func on_operator_survived() -> void :
+	if malfunction:
+		$SoundEffects.players[&"vbo_ticking"].stop()
+		$SoundEffects.play_cue(&"vbo_cleared")
+		return
+	$SoundEffects.players[&"operator_spawn"].stop()
+	$SoundEffects.players[&"operator_ticking"].stop()
+	$SoundEffects.play_cue(&"operator_success")
+
+
+func on_operator_failed() -> void :
+	end_run(&"vbo_fail" if malfunction else &"operator_fail", false, true)
+
+
+func ensure_infection() -> void :
+	if infection == null:
+		infection = INFECTION.new()
+		geometry.add_child(infection)
+
+
+func altar_enemy_position(index: int, count: int) -> Vector3:
+	if normal_stacks.has(&"random_spawn"): return spawn_point(index%8)
+	var spawn: Vector3 = geometry.get_node("Spawn").position
+	return spawn + Vector3.UP * 2.0 + Vector3.FORWARD.rotated(Vector3.UP, TAU * index / count) * 12.0
+
+
+func altar_enemy_pool() -> Array[Dictionary]:
+	return available_enemies().filter( func(enemy): return enemy.id != &"operator" or not is_instance_valid(operator_encounter))
+
+
+func chance_effects() -> Array[StringName]:
+	var effects: Array[StringName] = [&"yield_50", &"yield_75", &"yield_minus", &"martpocalypse", &"shield", &"mart_and_springer"]
+	if not flesh_enemies.is_empty():
+		effects.append(&"flesh_begone")
+	if level_number >= FLESH_MIN_LEVEL:
+		effects.append(&"all_flesh")
+	if not altar_enemy_pool().is_empty():
+		effects.append(&"random_enemies")
+	if not geometry.trihs.is_empty():
+		effects.append(&"no_trihs")
+	return effects
+
+
+func update_altar(delta: float, pressed: bool) -> void :
+	shield_invincibility = maxf(0.0, shield_invincibility - delta)
+	var previous:= nearby_altar
+	nearby_altar = null
+	var best:= CHANCE_ALTAR.ACTIVATION_RADIUS ** 2
+	for altar: CHANCE_ALTAR in geometry.altars:
+		var distance:= head.global_position.distance_squared_to(altar.global_position + Vector3.UP * 0.6)
+		if altar.can_activate() and distance <= best:
+			best = distance
+			nearby_altar = altar
+	if pressed and nearby_altar:
+		var altar:= nearby_altar
+		if altar is ECHO:
+			activate_echo(altar)
+			return
+		if altar is PURGATORY:
+			activate_purgatory(altar)
+			return
+		altar.consume()
+		nearby_altar = null
+		previous_altar = &"Chance"
+		roll_chance("Altar of Chance", altar.global_position, altar.get_parent())
+	elif nearby_altar != previous:
+		refresh_wrists()
+
+
+func roll_chance(title: String, origin: Vector3, source_tile: Node3D = null, wished := false) -> void :
+	$SoundEffects.play_cue(&"altar_activate")
+	var effect: StringName = chance_effects().pick_random()
+	var negative := effect in [&"yield_minus",&"all_flesh",&"martpocalypse",&"random_enemies",&"mart_and_springer"]
+	var result := "Wish negated the effect" if wished and negative else apply_chance_effect(effect, origin, source_tile)
+	altar_popup.text = title + "\n" + result
+	altar_result_time = ALTAR_POPUP_SECONDS
+	altar_popup.show()
+	refresh_wrists()
+
+
+func apply_chance_effect(effect: StringName, origin: Vector3, source_tile: Node3D = null) -> String:
+	match effect:
+		&"no_trihs":
+			geometry.remove_all_trihs()
+			return "No Trihs"
+		&"yield_50":
+			golden_multiplier += 0.5
+			return "+0.50× Gih Yield"
+		&"yield_75":
+			golden_multiplier += 0.75
+			return "+0.75× Gih Yield"
+		&"yield_minus":
+			golden_multiplier = maxf(0.0, golden_multiplier - 0.25)
+			return "−0.25× Gih Yield"
+		&"flesh_begone":
+			var enemy: Node3D = flesh_enemies.pop_back()
+			enemy.queue_free()
+			infection.cleanse_all_tiles()
+			return "Flesh BEGONE"
+		&"all_flesh":
+			ensure_infection()
+			var tiles: Array = geometry.route_tiles.duplicate()
+			tiles.erase(source_tile)
+			tiles.sort_custom( func(a, b): return a.global_position.distance_squared_to(origin) < b.global_position.distance_squared_to(origin))
+			if source_tile != null:
+				tiles.push_front(source_tile)
+			for i in ceili(tiles.size() * 0.5):
+				infection.infect_tile(tiles[i], 1, 1.5 if level_number >= 28 else 1.0)
+			spawn_enemy(&"flesh", geometry.to_local(origin) + Vector3.UP * 2.0)
+			return "Oops, all Flesh!"
+		&"martpocalypse":
+			for i in 6:
+				spawn_enemy(&"mart", altar_enemy_position(i, 6))
+			return "Martpocalypse"
+		&"random_enemies":
+			var spawned:= 0
+			for i in 2:
+				var pool:= altar_enemy_pool()
+				if pool.is_empty():
+					break
+				spawn_enemy(pool.pick_random().id, altar_enemy_position(i, 2))
+				spawned += 1
+			return "2 Random Enemies" if spawned == 2 else "1 Random Enemy"
+		&"shield":
+			shields += 1
+			update_shield_visuals()
+			return "Extra Shield for You"
+		&"mart_and_springer":
+			mart_and_springer = true
+			for mart in marts:
+				mart.speed_multiplier = 2.0
+
+			return "Mart and Springer"
+	return ""
+
+
+func update_shield_visuals() -> void :
+	if shields > 0:
+		var color: Color = SHIELD_COLORS[mini(shields, 5) - 1]
+		shield_material.albedo_color = color
+		shield_material.emission = color
+	for shell in shield_shells:
+		shell.visible = shields > 0
+
+
+func shield_blocks_hit() -> bool:
+	if shield_invincibility > 0.0:
+		return true
+	if shields == 0:
+		return false
+	shields -= 1
+	shield_invincibility = 0.5
+	update_shield_visuals()
+	return true
+
+
+func make_intermission(lobby:= false, game_over:= false) -> void :
+	var stages:= intermission_stages()
+	if stages.is_empty():
+		enter_level()
+		return
+	if game_over:
+		$Music.play_game_over()
+	elif lobby:
+		$Music.play_lobby()
+	else:
+		$Music.play_intermission(level_number)
+	geometry = Node3D.new()
+	add_child(geometry)
+	make_plate()
+	intermission_shop = INTERMISSION_SHOP.new()
+	geometry.add_child(intermission_shop)
+	intermission_shop.setup(stages, golden_gihs, rerolls, desktop_preview)
+	intermission_shop.upgrade_requested.connect(buy_upgrade)
+	intermission_shop.rerolled.connect(spend_reroll)
+	intermission_shop.option_picked.connect(play_shop_pick)
+	intermission_shop.finished.connect(finish_intermission)
+	if desktop_preview:
+		rig.position = Vector3.ZERO
+		head.position = Vector3(0, 1.65, 3.0)
+		head.rotation_degrees = Vector3(-18, 0, 0)
+	else:
+		place_player(Vector3.ZERO)
+	refresh_wrists()
+
+
+func discard_geometry() -> void :
+	for key in temporary_backup:
+		set(key,temporary_backup[key])
+	temporary_backup.clear()
+	port.gravity_scale = 1.0 - (0.14 if lower_gravity else 0.0) + (0.2 if higher_gravity else 0.0)
+	mania_bar.hide()
+	fields = null
+	spawn_pad = null
+	husk = null
+	operator_encounter = null
+	nearby_altar = null
+	altar_result_time = 0.0
+	golden_multiplier = float(INITIAL_GOLDEN_MULTIPLIER) + business_stacks * 0.25
+	mart_and_springer = false
+	shields = 0
+	update_shield_visuals()
+	shield_invincibility = 0.0
+	concussion_remaining = 0.0
+	marts.clear()
+	flesh_enemies.clear()
+	infection = null
+	apply_jump_upgrades()
+	telefraggers.clear()
+	bells.clear()
+	overtuned_bells = 0
+	stop_bell_ring_flash()
+	$SoundEffects.overtuned_loop.stop()
+	$SoundEffects.players[&"overtuned_clear"].stop()
+	if is_instance_valid(geometry):
+		geometry.hide()
+		geometry.queue_free()
+	geometry = null
+	intermission_shop = null
+
+
+func try_beacon(player_position: Vector3) -> void :
+	if not in_level or not geometry.beacon_contains(player_position):
+		return
+	$SoundEffects.play_cue(&"beacon_enter")
+	golden_gihs += 50 * paycheck_stacks
+	advance_level()
+
+
+func advance_level() -> void :
+	level_number += 1
+	if level_number % 5 == 0:
+		rerolls[&"enemy"] += 1
+	if level_number % 7 == 0:
+		rerolls[&"curse"] += 1
+	var extra:= 3 if (first_level_tiles == 5 and level_number <= 3) or (first_level_tiles == 6 and level_number == 2) else 2
+	next_gih_tile_count = ceili((next_gih_tile_count + extra) * 11.0 / 10.0)
+	return_to_intermission()
+
+
+func check_void() -> bool:
+	if not in_level or not geometry.is_below_void(head.global_position - Vector3.UP * body_depth):
+		return false
+	end_run(&"player_death")
+	return true
+
+
+func setup_death_black() -> void :
+	death_quad = MeshInstance3D.new()
+	death_quad.mesh = QuadMesh.new()
+	var screen:= ShaderMaterial.new()
+	screen.shader = preload("res://death_screen.gdshader")
+	screen.set_shader_parameter("portrait", preload("res://icons/DeathPortrait.png"))
+	screen.set_shader_parameter("operator_killing", OPERATOR.KILLING)
+	screen.render_priority = 127
+	death_quad.material_override = screen
+	death_quad.extra_cull_margin = 4.0
+	death_quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	death_quad.position.z = -0.5
+	head.add_child(death_quad)
+	death_quad.hide()
+
+
+func start_bell_death() -> void :
+	bell_death_elapsed = 0.0
+	start_death_audio(&"bell_death")
+	stop_bell_ring_flash()
+	apply_bell_visuals()
+	rig.velocity.y += 2.0
+
+
+func step_bell_death(delta: float) -> void :
+	bell_death_elapsed += delta
+	if bell_death_elapsed < BELL_RAGDOLL_SECONDS:
+		rig.velocity += Vector3.DOWN * 9.8 * port.gravity_scale * delta
+		port.player_collision.global_position = head.global_position - Vector3.UP * port.collider_center_depth
+		rig.move_and_slide()
+		for i in hand_visuals.size():
+			var hand:= hand_visuals[i]
+			var rest:= head.global_position - Vector3.UP * 0.36 + head.global_basis.x * (i * 2 - 1) * 0.22
+			hand.global_position = hand.global_position.lerp(rest, 1.0 - exp(-10.0 * delta))
+		return
+	bell_death_elapsed = -1.0
+	end_run(&"", true)
+
+
+func end_run(death_cue: StringName, bell_death:= false, operator_flash:= false) -> void :
+	if death_black_remaining > 0.0:
+		return
+	if not bell_death:
+		start_death_audio(death_cue)
+	menu_panel.hide()
+	concussion_stars.hide()
+	death_fade_duration = 0.25 if bell_death else 0.125
+	operator_death = operator_flash
+	var voidbound_death:= death_cue == &"vbo_fail"
+	operator_transition_seconds = 1.5 if voidbound_death else OPERATOR_DEATH_SECONDS
+	death_black_remaining = operator_transition_seconds + (death_fade_duration if photosensitivity_mode else 0.0) if operator_flash else $SoundEffects.play_death_quote() + DEATH_BLACK_SECONDS
+	death_quad.material_override.set_shader_parameter("operator_killing", OPERATOR.VBO_KILLING if voidbound_death else OPERATOR.KILLING)
+	death_quad.material_override.set_shader_parameter("operator_color", Color("#301934") if voidbound_death else Color(0.4, 0.0, 0.018).linear_to_srgb())
+	death_quad.material_override.set_shader_parameter("operator_flash", float(operator_flash))
+	death_fade_in_elapsed = 0.0
+	death_fade_out_remaining = 0.0
+	death_quad.material_override.set_shader_parameter("opacity", float(operator_flash and not photosensitivity_mode))
+	death_quad.show()
+
+
+func start_death_audio(cue: StringName) -> void :
+	$Music.stop()
+	$SoundEffects.stop_gameplay_audio($SoundEffects)
+	if is_instance_valid(geometry):
+		$SoundEffects.stop_gameplay_audio(geometry)
+	if cue != &"":
+		$SoundEffects.play_cue(cue)
+
+
+func reset_after_death() -> void :
+	previous_altar = &""
+	purgatory_blocked_through = 0
+	temporary_backup.clear()
+	normal_stacks.clear()
+	greater_owned.clear()
+	barrier_stacks = 0
+	shield_upgrade = false
+	savory_since = -1
+	husk_curses.clear()
+	malfunction = false
+	more_ringing = false
+	mighty_gong = false
+	concussion_curse = false
+	odds_curse = &""
+	jackpot_curse = false
+	more_trihs = 0
+	bigger_trihs = false
+	lower_gravity = false
+	higher_gravity = false
+	port.gravity_scale = 1.0
+	level_number = 1
+	for kind in enemy_counts:
+		enemy_counts[kind] = 0
+	first_level_tiles = randi_range(5, 7)
+	next_gih_tile_count = first_level_tiles
+	paycheck_stacks = 1
+	business_stacks = 0
+	gift_magnet_stacks = 0
+	movement_upgrade_stacks.clear()
+	booster_upgrades.clear()
+	port.hourglass_equipped = false
+	port.max_air_jumps = 0
+	double_jump_purchase_level = -1
+	cleanse_cooldown = 0.0
+	apply_jump_upgrades()
+	rerolls = {&"enemy": 2, &"curse": 3}
+	golden_gihs = 0
+	golden_multiplier = float(INITIAL_GOLDEN_MULTIPLIER)
+	golden_remainder = 0.0
+	return_to_intermission(true)
+
+
+func return_to_intermission(game_over:= false) -> void :
+	$SoundEffects.stop_beacon()
+	in_level = false
+	port.reset_motion()
+	level_selections.clear()
+	discard_geometry()
+	make_intermission(false, game_over)
+
+
+func reset_level_spawn() -> void :
+	place_player(geometry.get_node("Spawn").position)
+
+
+func place_player(destination: Vector3) -> void :
+	rig.global_position += destination + Vector3.UP * (body_depth + 0.002) - head.global_position
+	port.reset_motion()
+	port.recharge_air_abilities()
+	port.ground_jump_speed = 0.0
+	port.ground_jump_up = 0.0
+	wing_recoverable_speed = 0.0
+
+
+func update_tracking(delta: float) -> void :
+	var raised_hands:= 0
+	for index in hands.size():
+		var hand:= hands[index]
+		var pose_data:= hand.get_pose()
+		hand_visuals[index].visible = hand.get_is_active() and pose_data != null and pose_data.tracking_confidence != XRPose.XR_TRACKING_CONFIDENCE_NONE
+		if hand_visuals[index].visible:
+			if hand.global_position.y > head.global_position.y:
+				raised_hands += 1
+	just_raised = not arms_up and raised_hands == hands.size()
+	arms_up = raised_hands == hands.size()
+	update_wing_momentum(delta)
+	update_gih_wrist()
+
+
+func update_wing_momentum(delta: float) -> void :
+	var horizontal:= Vector2(rig.velocity.x, rig.velocity.z)
+	var speed:= horizontal.length()
+	var decay:= pow(0.5, delta)
+	var wings:= booster_upgrades.has(&"grace_wings")
+	var grounded: bool = port.has_ground_contact()
+	if grounded:
+		wing_recoverable_speed = 0.0
+	var wing_pose:= wings and concussion_remaining <= 0.0 and not grounded and wing_sticks_active(hands[0].get_vector2(&"primary"), hands[1].get_vector2(&"primary"))
+	if wing_pose:
+		var look:= - head.global_basis.z
+		var facing:= Vector2(look.x, look.z).normalized()
+		var restored:= minf(wing_recoverable_speed, speed * (1.0 / decay - 1.0))
+		wing_recoverable_speed -= restored
+		if speed > 0.0 and not facing.is_zero_approx():
+			var angle:= horizontal.angle_to(facing)
+			var rate:= deg_to_rad(110.0 + 15.0 * absf(angle) / PI)
+			horizontal = horizontal.rotated(clampf(angle, - rate * delta, rate * delta))
+			horizontal = horizontal.normalized() * (speed + restored)
+	elif arms_up:
+		if wings and not grounded:
+			wing_recoverable_speed += speed * (1.0 - decay)
+		horizontal *= decay
+	rig.velocity.x = horizontal.x
+	rig.velocity.z = horizontal.y
+
+
+func wing_sticks_active(left: Vector2, right: Vector2) -> bool:
+	return left.length_squared() >= 0.25 and right.length_squared() >= 0.25
+
+
+func update_level(delta: float) -> void :
+	if check_void():
+		return
+
+	var probes:= PackedVector3Array([head.global_position])
+	var feet:= head.global_position - Vector3.UP * body_depth
+	var waist:= feet.lerp(head.global_position, 0.5)
+	probes.append(waist)
+	probes.append(feet)
+	var hand_probes:= PackedVector3Array()
+	for hand in hand_visuals:
+		if hand.visible:
+			hand_probes.append(hand.global_position)
+	var body_probes:= probes.duplicate()
+	probes.append_array(hand_probes)
+	if husk and husk.advance(delta, head.global_position, hand_visuals[0].global_position, hand_visuals[1].global_position, probes) and not shield_blocks_hit():
+		end_run(&"husk_death")
+		return
+	update_spawn_pad(delta)
+	if greater_owned.has(&"void_implosions") and geometry.required_gihs > 0 and geometry.total * 10 >= geometry.required_gihs * 9:
+		if fields == null:
+			fields = VOID_FIELDS.new()
+			geometry.add_child(fields)
+		for hit in fields.step(delta,head.global_position):
+			if not spend_barrier():
+				end_run(&"")
+				return
+	for hit in geometry.trigger_trihs(body_probes, hand_probes):
+		if not spend_barrier() and not shield_blocks_hit():
+			end_run(&"trih_explosion")
+			return
+		$SoundEffects.play_cue(&"trih_explosion")
+	if infection:
+		for enemy in flesh_enemies:
+			enemy.global_position = enemy.global_position.move_toward(waist, 2.0 * delta)
+		var old_rank:= infection.severity
+		infection.advance(delta, level_number, flesh_enemies, probes)
+		if infection.severity != old_rank:
+			apply_jump_upgrades()
+	for enemy in telefraggers:
+		enemy.advance(delta, waist, - head.global_basis.z, rig.velocity.length())
+		for probe in probes:
+			if enemy.global_position.distance_squared_to(probe) <= TELEFRAGGER.RADIUS ** 2 and not shield_blocks_hit():
+				end_run(&"player_death")
+				return
+	if not marts.is_empty() and update_marts(delta, waist, probes) and not shield_blocks_hit():
+		end_run(&"mart_death")
+		return
+	for bell in bells:
+		bell.advance(delta, feet, rig.velocity, - head.global_basis.z)
+		if bell_death_elapsed >= 0.0:
+			return
+		var contact:= bell.player_contact(probes, overtuned_bells > 0)
+		if infection and contact != BELL.Contact.NONE:
+			infection.cleanse(bell.global_position + Vector3.UP * bell.sprite_height(), BELL.GONG_RADIUS)
+		match contact:
+			BELL.Contact.FATAL:
+				if not shield_blocks_hit():
+					start_bell_death()
+					return
+			BELL.Contact.RING:
+				apply_concussion_from_bell()
+				if infection and infection.clear_player():
+					apply_jump_upgrades()
+				flash_bell_ring()
+				var incoming_velocity: Vector3 = rig.velocity
+				incoming_velocity.y = maxf(incoming_velocity.y, -25.0)
+				port.reset_motion()
+				rig.velocity = incoming_velocity + Vector3.UP * BELL.LAUNCH_SPEED
+				geometry.collect_in_bounds(bell.gift_bounds())
+	if more_ringing:
+		for bell in bells:
+			if bell.enemy_contact(enemy_touches_bell(bell)):
+				if infection:
+					infection.cleanse(bell.global_position + Vector3.UP * bell.sprite_height(), BELL.GONG_RADIUS)
+				flash_bell_ring()
+				geometry.collect_in_bounds(bell.gift_bounds())
+	geometry.collect_near(body_probes, hand_probes, collection_radius, delta, 0.5 * gift_magnet_stacks)
+	apply_bell_visuals()
+	try_beacon(waist)
+
+
+func apply_gong_shockwave(origin: Vector3, bell: Node3D) -> void :
+	if infection:
+		infection.cleanse(origin, BELL.GONG_RADIUS)
+
+	var offset:= head.global_position - Vector3.UP * (body_depth * 0.5) - origin
+	if offset.length_squared() > BELL.GONG_RADIUS * BELL.GONG_RADIUS:
+		return
+	match bell.apply_ring_status(false, overtuned_bells > 0):
+		BELL.Contact.FATAL:
+			if not shield_blocks_hit():
+				start_bell_death()
+		BELL.Contact.RING:
+			apply_concussion_from_bell()
+			flash_bell_ring()
+			var grounded: bool = port.has_ground_contact()
+			var direction:= (offset + Vector3.UP if grounded else offset).normalized()
+			var incoming:= rig.velocity
+			port.reset_motion()
+			rig.velocity = incoming + direction * BELL.GONG_PUSH_SPEED
+			port.hand_release_time = 0.12
+
+
+func enemy_touches_bell(bell: Node3D) -> bool:
+	if not bell.active:
+		return false
+	var bounds: AABB = bell.gift_bounds()
+	for enemy in flesh_enemies:
+		var nearest:= enemy.global_position.clamp(bounds.position, bounds.end)
+		if nearest.distance_squared_to(enemy.global_position) <= FLESH.RADIUS ** 2:
+			return true
+	for enemy in telefraggers:
+		var nearest:= enemy.global_position.clamp(bounds.position, bounds.end)
+		if enemy.global_position.distance_squared_to(nearest) <= TELEFRAGGER.RADIUS ** 2:
+			return true
+	for mart in marts:
+		var point:= mart.global_position
+		var nearest:= point.clamp(bounds.position, bounds.end)
+		if point.distance_squared_to(nearest) <= mart.radius() * mart.radius():
+			return true
+	for other in bells:
+		if other != bell and other.active and bounds.intersects(other.gift_bounds()):
+			return true
+	return false
+
+
+func update_marts(delta: float, target: Vector3, probes: PackedVector3Array) -> bool:
+	for mart in marts:
+		mart.advance(delta, target, rig.is_on_floor(), arms_up, just_raised)
+	for i in range(marts.size() - 1, -1, -1):
+		var current:= marts[i]
+		for j in range(i):
+			var other:= marts[j]
+			if current.global_position.distance_to(other.global_position) > current.radius() + other.radius():
+				continue
+			var winner:= current if current.size > other.size else other
+			var loser:= other if winner == current else current
+			if winner.size >= winner.max_size():
+				continue
+			winner.grow()
+			marts.erase(loser)
+			loser.hide()
+			loser.queue_free()
+			break
+	for mart in marts:
+		for probe in probes:
+			if mart.global_position.distance_to(probe) <= mart.radius():
+				return true
+	return false
+
+
+func update_gih_wrist() -> void :
+	var wrist:= gih_wrist
+	const index:= 1
+	wrist.hide()
+	if not hand_visuals[index].visible:
+		return
+	var hand:= hand_visuals[index]
+	wrist.global_position = hand.global_position + Vector3.UP * 0.1
+	var to_wrist:= wrist.global_position - head.global_position
+	if not to_wrist.is_zero_approx():
+		wrist.global_basis = head.global_basis
+	var forward:= - head.global_transform.basis.z.normalized()
+	wrist.visible = to_wrist.length_squared() < 1.21 and forward.dot(to_wrist.normalized()) > 0.92
+
+
+func on_gihs_changed(_total: int) -> void :
+	$SoundEffects.play_cue(&"gih")
+	refresh_wrists()
+
+
+func add_golden_gihs(amount: int) -> void :
+	$SoundEffects.play_cue(&"golden_gih")
+	golden_remainder += amount * golden_multiplier
+	var earned:= floori(golden_remainder)
+	golden_remainder -= earned
+	golden_gihs += earned
+	refresh_wrists()
+
+
+func spend_golden_gihs(cost: int) -> bool:
+	if in_level or cost < 0 or cost > golden_gihs:
+		return false
+	golden_gihs -= cost
+	refresh_wrists()
+	return true
+
+
+func refresh_wrists() -> void :
+	var readout:= "Golden Gihs  %d\nMultiplier  %s×" % [golden_gihs, str(golden_multiplier)]
+	if in_level:
+		readout = "Gihs  %d/%d\n" % [geometry.total, geometry.required_gihs] + readout
+	if nearby_altar and nearby_altar.can_activate():
+		var title: String = nearby_altar.target_label(previous_altar) if nearby_altar is ECHO else nearby_altar.wrist_name()
+		readout += "\n" + title + " · Y to activate"
+	gih_wrist.text = readout
+
+
+func on_air_jump_used(charges_before: int) -> void :
+	if charges_before == 1 and booster_upgrades.has(&"pocket_bell"):
+		flash_bell_ring(0.25)
+
+
+func flash_bell_ring(strength:= 1.0) -> void :
+	if strength < bell_ring_strength:
+		return
+	stop_bell_ring_flash()
+	bell_ring_strength = strength
+	bell_ring_fade = create_tween()
+	if photosensitivity_mode:
+		bell_ring_fade.tween_interval(0.8)
+	bell_ring_fade.tween_property(self, "bell_ring_strength", 0.0, 0.2 if photosensitivity_mode else 0.75)
+
+
+func stop_bell_ring_flash() -> void :
+	if bell_ring_fade:
+		bell_ring_fade.kill()
+	bell_ring_strength = 0.0
+
+
+func overtuned_whitening(remaining: float) -> float:
+	if remaining <= 2.0:
+		return 0.1 * clampf(remaining / 2.0, 0.0, 1.0)
+	return lerpf(0.1, 0.2, clampf((remaining - 2.0) / 18.0, 0.0, 1.0))
+
+
+func apply_bell_visuals() -> void :
+	var remaining:= 0.0
+	for bell in bells:
+		remaining = maxf(remaining, bell.overtuned_remaining)
+	geometry.apply_bell_visuals(0.0 if photosensitivity_mode else bell_ring_strength, overtuned_whitening(remaining))
+
+
+func setup_concussion_stars() -> void :
+	concussion_material = ShaderMaterial.new()
+	concussion_material.shader = preload("res://concussion_stars.gdshader")
+	concussion_material.render_priority = 115
+	concussion_stars = MeshInstance3D.new()
+	concussion_stars.mesh = QuadMesh.new()
+	concussion_stars.material_override = concussion_material
+	concussion_stars.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	concussion_stars.extra_cull_margin = 4.0
+	concussion_stars.position.z = -1.0
+	head.add_child(concussion_stars)
+	concussion_stars.hide()
+
+
+func apply_concussion_from_bell() -> void :
+	if not concussion_curse:
+		return
+	if concussion_remaining <= 0.0:
+		concussion_material.set_shader_parameter("left_count", randi_range(2, 5))
+	concussion_remaining = CONCUSSION_SECONDS
+	port.patch_hand = -1
+
+
+func _process(delta: float) -> void :
+	if is_instance_valid(operator_encounter):
+		operator_encounter.place_sprite(hand_visuals[0].global_position, head.global_basis, Engine.get_process_frames())
+	altar_result_time = maxf(0.0, altar_result_time - delta)
+	altar_popup.visible = altar_result_time > 0.0 and bell_death_elapsed < 0.0 and death_black_remaining <= 0.0
+	concussion_remaining = maxf(0.0, concussion_remaining - delta)
+	concussion_stars.visible = concussion_remaining > 0.0 and bell_death_elapsed < 0.0 and death_black_remaining <= 0.0
+	if concussion_stars.visible:
+		concussion_material.set_shader_parameter("phase", (CONCUSSION_SECONDS - concussion_remaining) * 2.2)
+		concussion_material.set_shader_parameter("stereo", get_viewport().use_xr)
+	var target:= 0.0
+	if infection:
+		match infection.severity:
+			1: target = 0.1
+			2: target = 0.15
+	if target != redwash_target:
+		redwash_start = redwash
+		redwash_target = target
+		redwash_elapsed = 0.0
+	redwash_elapsed = minf(0.2, redwash_elapsed + delta)
+	redwash = lerpf(redwash_start, redwash_target, redwash_elapsed / 0.2)
+	view_effect.intensity = Vector3(0.0 if photosensitivity_mode else bell_ring_strength, redwash, bell_ring_strength if photosensitivity_mode else 0.0)
+	view_effect.yellowwash = 0.15 if fields and fields.inside else 0.0
+	view_effect.enabled = death_black_remaining <= 0.0 and (bell_ring_strength > 0.0 or redwash > 0.0 or view_effect.yellowwash > 0.0)
+
+
+func update_overtuned(enabled: bool) -> void :
+	overtuned_bells += 1 if enabled else -1
+	if enabled and overtuned_bells == 1:
+		$SoundEffects.players[&"overtuned_clear"].stop()
+		$SoundEffects.overtuned_loop.play()
+	elif not enabled and overtuned_bells == 0:
+		$SoundEffects.overtuned_loop.stop()
+		$SoundEffects.play_cue(&"overtuned_clear")
+
+
+func make_environment() -> void :
+	var world:= WorldEnvironment.new()
+	world.environment = Environment.new()
+	world.compositor = Compositor.new()
+	world.compositor.compositor_effects = [view_effect]
+	var gradient:= ProceduralSkyMaterial.new()
+	gradient.sky_top_color = Color("#040927")
+	gradient.sky_horizon_color = Color("#214b9a")
+	gradient.ground_horizon_color = gradient.sky_horizon_color
+	gradient.ground_bottom_color = Color("#020518")
+	gradient.sun_angle_max = 0.0
+	var sky:= Sky.new()
+	sky.sky_material = gradient
+	world.environment.sky = sky
+	world.environment.background_mode = Environment.BG_SKY
+	world.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	world.environment.ambient_light_color = Color("#c8deef")
+	world.environment.ambient_light_energy = 0.75
+	add_child(world)
+
+	var sun:= DirectionalLight3D.new()
+	sun.rotation_degrees = Vector3(-55, -25, 0)
+	sun.light_energy = 0.8
+	add_child(sun)
+
+
+func make_plate() -> void :
+	var floor_material:= material(Color("#31495e"))
+	var grid_material:= material(Color("#4b657a"))
+	var edge_material:= material(Color("#d29b59"))
+	var floor_size:= Vector3(2 * PLATE_HALF_SIZE, 0.2, 2 * PLATE_HALF_SIZE)
+	var floor_center:= Vector3(0, -0.1, 0)
+	box(floor_size, floor_center, floor_material)
+	var floor_body:= StaticBody3D.new()
+	floor_body.position = floor_center
+	var collision:= CollisionShape3D.new()
+	var shape:= BoxShape3D.new()
+	shape.size = floor_size
+	collision.shape = shape
+	floor_body.add_child(collision)
+	geometry.add_child(floor_body)
+	for line in range(-9, 10):
+		box(Vector3(0.018, 0.004, 20), Vector3(line, 0.002, 0), grid_material)
+		box(Vector3(20, 0.004, 0.018), Vector3(0, 0.002, line), grid_material)
+	for side in [-9.95, 9.95]:
+		box(Vector3(0.1, 0.008, 20), Vector3(side, 0.004, 0), edge_material)
+		box(Vector3(20, 0.008, 0.1), Vector3(0, 0.004, side), edge_material)
+
+
+func material(color: Color) -> StandardMaterial3D:
+	var surface:= StandardMaterial3D.new()
+	surface.albedo_color = color
+	surface.roughness = 0.9
+	return surface
+
+
+func box(size: Vector3, center: Vector3, surface: StandardMaterial3D) -> void :
+	var mesh:= BoxMesh.new()
+	mesh.size = size
+	var instance:= MeshInstance3D.new()
+	instance.mesh = mesh
+	instance.material_override = surface
+	instance.position = center
+	geometry.add_child(instance)

@@ -1,0 +1,19 @@
+[gd_scene load_steps=5 format=3]
+
+[ext_resource type="Script" path="res://baseplate.gd" id="1"]
+[ext_resource type="Script" path="res://music_director.gd" id="2"]
+[ext_resource type="Script" path="res://sound_effects.gd" id="3"]
+
+[ext_resource type="PackedScene" path="res://gorilla/player_container.tscn" id="4"]
+
+[node name="Baseplate" type="Node3D"]
+script = ExtResource("1")
+
+[node name="Rig" parent="." instance=ExtResource("4")]
+
+[node name="Music" type="AudioStreamPlayer" parent="."]
+volume_db = -12.0
+script = ExtResource("2")
+
+[node name="SoundEffects" type="Node3D" parent="."]
+script = ExtResource("3")

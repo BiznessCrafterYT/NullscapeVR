@@ -1,0 +1,182 @@
+extends Node3D
+
+const GRID := preload("res://chunk_grid.gd")
+const APPLY := preload("res://flesh/Flesh_Effect_Apply.ogg")
+const HEAVY := preload("res://flesh/Heavy_fleshed.ogg")
+const END := preload("res://flesh/Flesh_Effect_End.ogg")
+const ICE := [preload("res://flesh/Flesh_-_ice1.ogg"), preload("res://flesh/Flesh_-_ice2.ogg"), preload("res://flesh/Flesh_-_ice3.ogg")]
+var tiles := {}
+var pending := {}
+var immune_until := {}
+var severity := 0
+var remaining := 0.0
+var immunity := 0.0
+var clock := 0.0
+var spread_at := 0.0
+var shape := SphereShape3D.new()
+var query := PhysicsShapeQueryParameters3D.new()
+var infected_material := ShaderMaterial.new()
+
+func _ready() -> void:
+	query.shape = shape
+	query.collision_mask = 1
+	infected_material.shader = preload("res://tile_surface.gdshader")
+	infected_material.set_shader_parameter("fleshed", true)
+	infected_material.set_shader_parameter("flesh_texture", preload("res://flesh/red.png"))
+
+func nearby(point: Vector3, radius: float, measure_distance := false) -> Dictionary:
+	shape.radius = radius
+	query.transform.origin = point
+	var result := {}
+	for hit in get_world_3d().direct_space_state.intersect_shape(query, 256):
+		var tile = hit.collider.get_parent()
+		if tile.get_parent() == get_parent().get_node("Chunks"):
+			if measure_distance:
+				var distance := surface_distance_squared(hit.collider, point)
+				result[tile] = minf(result.get(tile, INF), distance)
+			else:
+				result[tile] = true
+	return result
+
+func surface_distance_squared(body: StaticBody3D, point: Vector3) -> float:
+	var local := body.to_local(point)
+	var shape_resource = body.get_child(0).shape
+	if shape_resource is BoxShape3D:
+		var half_size: Vector3 = shape_resource.size * 0.5
+		return local.distance_squared_to(local.clamp(-half_size, half_size))
+	# The remaining generated surfaces are convex triangular meshes (ramps and turns).
+	var mesh: Mesh = body.get_child(1).mesh
+	if not mesh.has_meta("infection_faces"):
+		mesh.set_meta("infection_faces", mesh.get_faces())
+	var faces: PackedVector3Array = mesh.get_meta("infection_faces")
+	var center := mesh.get_aabb().get_center()
+	var best := INF
+	var inside := true
+	for i in range(0, faces.size(), 3):
+		var a := faces[i]
+		var b := faces[i + 1]
+		var c := faces[i + 2]
+		var normal := (b - a).cross(c - a).normalized()
+		var height := normal.dot(local - a)
+		if height * normal.dot(center - a) < 0.0:
+			inside = false
+		var proj := local - normal * height
+		if (b-a).cross(proj-a).dot(normal) >= 0 and (c-b).cross(proj-b).dot(normal) >= 0 and (a-c).cross(proj-c).dot(normal) >= 0:
+			best = minf(best, height * height)
+		else:
+			for edge in [[a,b], [b,c], [c,a]]:
+				best = minf(best, local.distance_squared_to(Geometry3D.get_closest_point_to_segment(local, edge[0], edge[1])))
+	return 0.0 if inside else best
+
+func paint(tile: Node3D, infected: bool) -> void:
+	for body in tile.get_children():
+		if body is StaticBody3D:
+			body.get_child(1).material_override = infected_material if infected else get_parent().tile_material
+
+func sound(clip: AudioStream, point: Variant = null) -> void:
+	var player = AudioStreamPlayer.new() if point == null else AudioStreamPlayer3D.new()
+	player.stream = clip
+	add_child(player)
+	if point != null:
+		player.global_position = point
+		player.volume_db = -10
+	player.finished.connect(player.queue_free)
+	player.play()
+
+func cleanse(point: Vector3, radius: float) -> void:
+	for tile in nearby(point, radius):
+		if tiles.has(tile) or pending.has(tile):
+			immune_until[tile] = clock + 2.0
+			pending.erase(tile)
+		if tiles.erase(tile):
+			paint(tile, false)
+
+func cleanse_all_tiles() -> void:
+	for tile in tiles:
+		paint(tile, false)
+		immune_until[tile] = clock + 2.0
+	tiles.clear()
+	pending.clear()
+
+
+func clear_player() -> bool:
+	if severity == 0:
+		return false
+	severity = 0
+	remaining = 0.0
+	immunity = 2.0
+	sound(END)
+	return true
+
+func advance(delta: float, level: int, enemies: Array, probes: PackedVector3Array) -> void:
+	clock += delta
+	var duration := 1.5 if level >= 28 else 1.0
+	if severity > 0:
+		remaining -= delta
+		if remaining <= 0:
+			clear_player()
+	else:
+		immunity = maxf(0, immunity - delta)
+	var contact := 0
+	for enemy in enemies:
+		for point in probes:
+			if enemy.global_position.distance_squared_to(point) <= enemy.RADIUS ** 2:
+				contact = 2
+	if clock >= spread_at:
+		spread_at = clock + 0.1
+		for tile in tiles.keys():
+			if tiles[tile].until <= clock:
+				tiles.erase(tile)
+				paint(tile, false)
+		var exposed := {}
+		var heavy := {}
+		for enemy in enemies:
+			var distances := nearby(enemy.global_position, GRID.CHUNK_SIZE.x * (3.0 if level >= 28 else 1.5), true)
+			for tile in distances:
+				exposed[tile] = minf(exposed.get(tile, INF), distances[tile])
+				if level >= 14 and distances[tile] <= enemy.RADIUS ** 2:
+					heavy[tile] = true
+		for tile in pending.keys():
+			if not exposed.has(tile):
+				pending.erase(tile)
+		for tile in immune_until.keys():
+			if clock >= immune_until[tile]:
+				immune_until.erase(tile)
+		for tile in exposed:
+			if tiles.has(tile):
+				if heavy.has(tile):
+					infect_tile(tile, 2, duration)
+			elif not immune_until.has(tile) and not pending.has(tile):
+				pending[tile] = clock + randf_range(2.0, 3.0)
+		var ordered := pending.keys()
+		ordered.sort_custom(func(a, b): return exposed[a] < exposed[b])
+		for tile in ordered:
+			if clock < pending[tile]:
+				break
+			infect_tile(tile, 2 if heavy.has(tile) else 1, duration)
+	if immunity > 0:
+		return
+	var touched := {}
+	for point in probes:
+		touched.merge(nearby(point, 0.065))
+	for tile in touched:
+		if tiles.has(tile):
+			contact = maxi(contact, tiles[tile].rank)
+	if contact > severity:
+		severity = contact
+		remaining = 6.0 * duration
+		sound(HEAVY if severity == 2 else APPLY)
+	if severity > 0:
+		for tile in touched:
+			if immune_until.get(tile, 0.0) <= clock:
+				infect_tile(tile, severity, duration)
+
+func infect_tile(tile: Node3D, rank: int, duration: float) -> void:
+	if tiles.has(tile) and tiles[tile].rank >= rank:
+		return
+	pending.erase(tile)
+	paint(tile, true)
+	tiles[tile] = {"rank": rank, "until": clock + 10 * duration}
+	sound(HEAVY if rank == 2 else APPLY, tile.global_position)
+	if rank == 1:
+		sound(ICE.pick_random(), tile.global_position)

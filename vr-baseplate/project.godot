@@ -1,0 +1,26 @@
+config_version=5
+
+[application]
+config/name="VR Baseplate"
+config/version="0.18.29"
+run/main_scene="res://baseplate.tscn"
+config/features=PackedStringArray("4.7", "Mobile")
+
+[display]
+window/size/viewport_width=960
+window/size/viewport_height=540
+
+[physics]
+3d/physics_engine="Jolt Physics"
+common/physics_ticks_per_second=90
+
+[rendering]
+renderer/rendering_method="mobile"
+renderer/rendering_method.mobile="mobile"
+textures/vram_compression/import_etc2_astc=true
+
+[xr]
+openxr/enabled=true
+openxr/reference_space=2
+openxr/default_action_map="res://openxr_action_map.tres"
+shaders/enabled=true

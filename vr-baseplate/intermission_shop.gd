@@ -1,0 +1,284 @@
+extends Node3D
+
+signal upgrade_requested(id: StringName)
+signal option_picked(kind: StringName)
+signal rerolled(kind: StringName)
+signal finished(selections: Dictionary)
+
+const BUTTON_SIZE:= Vector3(0.54, 0.045, 0.46)
+const SLOT_SPACING:= 0.82
+const BUTTON_Z:= -0.6
+const PODIUM_Z:= -1.14
+
+var stages: Array[Dictionary] = []
+var stage_index:= 0
+var selections: Dictionary = {}
+var balance:= 0
+var armed:= false
+var complete:= false
+var confirming:= false
+var button_bounds: Array[AABB] = []
+var pad_materials: Array[StandardMaterial3D] = []
+var podium_labels: Array[Label3D] = []
+var podium_icons: Array[Sprite3D] = []
+var stage_label: Label3D
+var desktop_stage: Label
+var options: Array[Dictionary] = []
+var upgrade_queue: Array[Dictionary] = []
+var rerolls: Dictionary
+var reroll_button: Button
+var reroll_label: Label3D
+var desktop_buttons: Array[Button] = []
+
+
+func setup(shop_stages: Array[Dictionary], starting_balance: int, starting_rerolls: Dictionary, desktop_preview: bool) -> void :
+	stages = shop_stages
+	balance = starting_balance
+	rerolls = starting_rerolls.duplicate()
+	stage_label = make_label(Vector3(0, 1.13, PODIUM_Z), 48)
+	for index in 3:
+		var x:= (index - 1) * SLOT_SPACING
+		make_box(Vector3(0.66, 0.53, 0.48), Vector3(x, 0.265, PODIUM_Z), Color("#263847"))
+		make_box(Vector3(0.68, 0.05, 0.5), Vector3(x, 0.55, PODIUM_Z), Color("#577381"))
+		var center:= Vector3(x, BUTTON_SIZE.y * 0.5, BUTTON_Z)
+		var pad:= make_box(BUTTON_SIZE, center, Color("#36d8ad"))
+		pad_materials.append(pad.material_override as StandardMaterial3D)
+		button_bounds.append(AABB(center - BUTTON_SIZE * 0.5, BUTTON_SIZE))
+		podium_labels.append(make_label(Vector3(x, 0.77, PODIUM_Z + 0.23), 44))
+		var icon:= Sprite3D.new()
+		icon.position = Vector3(x, 0.97, PODIUM_Z + 0.23)
+		podium_icons.append(icon)
+		add_child(icon)
+	var reroll_center:= Vector3(1.67, BUTTON_SIZE.y * 0.5, BUTTON_Z)
+	var pad:= make_box(BUTTON_SIZE, reroll_center, Color("#36d8ad"))
+	pad_materials.append(pad.material_override as StandardMaterial3D)
+	button_bounds.append(AABB(reroll_center - BUTTON_SIZE * 0.5, BUTTON_SIZE))
+	reroll_label = make_label(Vector3(1.67, 0.42, BUTTON_Z), 38)
+	if desktop_preview:
+		setup_desktop()
+	open_stage()
+
+
+func setup_desktop() -> void :
+	var canvas:= CanvasLayer.new()
+	add_child(canvas)
+	var panel:= VBoxContainer.new()
+	panel.position = Vector2(20, 52)
+	canvas.add_child(panel)
+	desktop_stage = Label.new()
+	panel.add_child(desktop_stage)
+	var row:= HBoxContainer.new()
+	panel.add_child(row)
+	for index in 3:
+		var button:= Button.new()
+		button.pressed.connect(select.bind(index))
+		button.add_theme_constant_override("icon_max_width", 40)
+		row.add_child(button)
+		desktop_buttons.append(button)
+	reroll_button = Button.new()
+	reroll_button.pressed.connect(reroll)
+	row.add_child(reroll_button)
+
+
+func update_pads(hand_boxes: Array[AABB], feet: Vector3) -> void :
+	var pressed:= -1
+	for index in button_bounds.size():
+		var pad:= button_bounds[index].grow(0.018)
+		if pad.has_point(feet) or hand_boxes.any(pad.intersects):
+			pressed = index
+			break
+	if pressed < 0:
+		armed = true
+	elif armed:
+		armed = false
+		if pressed == 3:
+			reroll()
+		else:
+			select(pressed)
+
+
+func open_stage() -> void :
+	var stage: Dictionary = stages[stage_index]
+	options.clear()
+	match stage.kind:
+		&"shop":
+			upgrade_queue.assign(eligible_choices(stage))
+			if selections.get(&"curse") == &"nothing":
+				for offer in upgrade_queue: offer.cost = roundi(offer.cost * 0.85)
+			if upgrade_queue.is_empty():
+				advance_stage()
+				return
+			upgrade_queue.shuffle()
+			options.assign([draw_upgrade(), {"id": &"continue", "title": "Continue"}, draw_upgrade()])
+		_:
+			var pool:= eligible_choices(stage)
+			if pool.is_empty():
+				advance_stage()
+				return
+			roll_choices(pool)
+	refresh()
+
+
+func eligible_choices(stage: Dictionary) -> Array:
+	var has_bell: bool = stage.get("has_bell", false) or selections.get(&"enemy") == &"bell"
+	var husks:= int(stage.get("husks", 0)) + int(selections.get(&"enemy") == &"husk")
+	return stage.pool.filter( func(option): return (not option.get("requires_mart",false) or stage.get("has_mart",false) or selections.get(&"enemy") == &"mart") and (has_bell or not option.get("requires_bell", false)) and husks >= option.get("min_husks", 0))
+
+
+func roll_choices(pool: Array, previous_ids: Array = []) -> void :
+	var shuffled:= pool.duplicate()
+	shuffled.shuffle()
+	if not previous_ids.is_empty():
+		shuffled = shuffled.filter( func(option): return option.id not in previous_ids)\
+		+ shuffled.filter( func(option): return option.id in previous_ids)
+	var gravity_seen:= false
+	var odds_seen:= false
+	var choices: Array = []
+	for option in shuffled:
+		if option.id in [&"lower_gravity", &"higher_gravity"]:
+			if gravity_seen:
+				continue
+			gravity_seen = true
+		if option.id in [&"tweaked_odds", &"high_roller"]:
+			if odds_seen:
+				continue
+			odds_seen = true
+		choices.append(option)
+	options.clear()
+	for i in 3:
+		options.append(choices[i % choices.size()])
+
+
+func draw_upgrade() -> Dictionary:
+	return {} if upgrade_queue.is_empty() else upgrade_queue.pop_front()
+
+
+func can_reroll(kind: StringName) -> bool:
+	return not upgrade_queue.is_empty() if kind == &"shop" else rerolls.get(kind, 0) > 0
+
+
+func reroll() -> void :
+	if confirming:
+		return
+	if complete:
+		return
+	var stage: Dictionary = stages[stage_index]
+	if not can_reroll(stage.kind):
+		return
+	if stage.kind == &"shop":
+		options[0] = draw_upgrade()
+		options[2] = draw_upgrade()
+	else:
+		rerolls[stage.kind] -= 1
+		rerolled.emit(stage.kind)
+		roll_choices(eligible_choices(stage), options.map( func(option): return option.id))
+	refresh()
+
+
+func set_balance(amount: int) -> void :
+	balance = amount
+	refresh()
+
+
+func replace_upgrade(id: StringName, new_balance: int) -> void :
+	var index:= 0 if options[0].get("id") == id else 2
+	balance = new_balance
+	options[index] = draw_upgrade()
+	if options[0].is_empty() and options[2].is_empty():
+		advance_stage()
+	else:
+		refresh()
+
+
+func select(index: int) -> void :
+	if complete or confirming or index < 0 or index >= options.size():
+		return
+	var option:= options[index]
+	if option.is_empty() or option.get("cost", 0) > balance:
+		return
+	var kind: StringName = stages[stage_index].kind
+	if kind == &"shop" and option.id != &"continue":
+		upgrade_requested.emit(option.id)
+		return
+	if kind != &"shop":
+		selections[kind] = option.id
+		option_picked.emit(kind)
+	confirming = true
+	for slot in options.size():
+		if slot != index:
+			options[slot] = {}
+	refresh()
+	await get_tree().create_timer(2.0, false).timeout
+	confirming = false
+	advance_stage()
+
+
+func advance_stage() -> void :
+	stage_index += 1
+	armed = false
+	if stage_index == stages.size():
+		complete = true
+		finished.emit(selections)
+	else:
+		open_stage()
+
+
+func refresh() -> void :
+	var stage: Dictionary = stages[stage_index]
+	var show_reroll: bool = not confirming and stage.kind in [&"shop", &"enemy", &"curse"]
+	var enabled_reroll:= show_reroll and can_reroll(stage.kind)
+	var reroll_text:= "Reroll"
+	if stage.kind != &"shop":
+		reroll_text += " · %d" % rerolls.get(stage.kind, 0)
+	reroll_label.text = reroll_text if show_reroll else ""
+	pad_materials[3].albedo_color = Color("#36d8ad") if enabled_reroll else Color("#41515e")
+	if reroll_button:
+		reroll_button.visible = show_reroll
+		reroll_button.disabled = not enabled_reroll
+		reroll_button.text = reroll_text
+	stage_label.text = "%s  •  %d Golden Gihs" % [stage.title, balance]
+	if desktop_stage:
+		desktop_stage.text = stage_label.text
+	for index in 3:
+		var option: Dictionary = options[index] if index < options.size() else {}
+		var cost: int = option.get("cost", 0)
+		var enabled:= not confirming and not option.is_empty() and cost <= balance
+		var text: String = option.get("title", "")
+		if not option.is_empty():
+			text += "\n" + option.get("detail", "")
+			if cost > 0:
+				text += "\n%d Golden Gihs" % cost
+		podium_labels[index].text = text
+		var icon: Texture2D = option.get("icon")
+		podium_icons[index].texture = icon
+		if icon:
+			podium_icons[index].pixel_size = 0.18 / maxf(icon.get_width(), icon.get_height())
+		pad_materials[index].albedo_color = Color("#36d8ad") if enabled else Color("#41515e")
+		if desktop_stage:
+			desktop_buttons[index].text = text
+			desktop_buttons[index].icon = icon
+			desktop_buttons[index].visible = not option.is_empty()
+			desktop_buttons[index].disabled = not enabled
+
+
+func make_label(at: Vector3, font_size: int) -> Label3D:
+	var label:= Label3D.new()
+	label.position = at
+	label.font_size = font_size
+	label.pixel_size = 0.0014
+	label.outline_size = 8
+	add_child(label)
+	return label
+
+
+func make_box(size: Vector3, center: Vector3, color: Color) -> MeshInstance3D:
+	var mesh:= BoxMesh.new()
+	mesh.size = size
+	var instance:= MeshInstance3D.new()
+	instance.mesh = mesh
+	instance.position = center
+	var surface:= StandardMaterial3D.new()
+	surface.albedo_color = color
+	instance.material_override = surface
+	add_child(instance)
+	return instance

@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+project_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+output="$(realpath -m "${1:-$project_dir/../NullscapeVR.apk}")"
+godot_bin="${GODOT_BIN:-godot}"
+sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}"
+build_tools="$sdk/build-tools/36.0.0"
+debug_key="${VR_DEBUG_KEYSTORE:-${XDG_DATA_HOME:-$HOME/.local/share}/godot/keystores/debug.keystore}"
+loader_version=1.1.53
+loader_digest=8495a9cb5f792d53effbee25825557227dee2192f15455fbd2214037d0d3b97c
+stage="$(mktemp -d)"
+trap 'rm -rf "$stage"' EXIT
+
+if [[ ! -f "$debug_key" ]]; then
+    echo "Existing NullscapeVR signing key required (VR_DEBUG_KEYSTORE)." >&2
+    exit 1
+fi
+
+if [[ -n "${OPENXR_LOADER_AAR:-}" ]]; then
+    cp "$OPENXR_LOADER_AAR" "$stage/openxr.aar"
+else
+    loader_artifact="openxr_loader_for_android"
+    curl --fail --silent --show-error --location \
+        "https://repo.maven.apache.org/maven2/org/khronos/openxr/$loader_artifact/$loader_version/$loader_artifact-$loader_version.aar" \
+        --output "$stage/openxr.aar"
+fi
+
+"$godot_bin" --headless --xr-mode off --path "$project_dir" --editor --import --quit
+"$godot_bin" --headless --xr-mode off --path "$project_dir" --quit-after 8
+"$godot_bin" --headless --xr-mode off --path "$project_dir" --export-debug Quest "$stage/game.apk"
+
+"$build_tools/aapt2" link -I "$sdk/platforms/android-36/android.jar" \
+    --manifest "$project_dir/quest-manifest.xml" -o "$stage/manifest.apk"
+
+(
+    cd "$stage"
+    printf '%s  openxr.aar\n' "$loader_digest" | sha256sum -c -
+    mkdir -p lib/arm64-v8a META-INF
+    unzip -p manifest.apk AndroidManifest.xml > AndroidManifest.xml
+    unzip -p openxr.aar jni/arm64-v8a/libopenxr_loader.so > lib/arm64-v8a/libopenxr_loader.so
+    unzip -p openxr.aar META-INF/LICENSE > META-INF/LICENSE-OPENXR.txt
+    python3 - <<'PYZIP'
+from shutil import copyfileobj
+from zipfile import ZipFile, ZIP_STORED
+from pathlib import Path
+
+replacements = (
+    "AndroidManifest.xml",
+    "lib/arm64-v8a/libopenxr_loader.so",
+    "META-INF/LICENSE-OPENXR.txt",
+)
+with ZipFile("game.apk") as original, ZipFile("quest.apk", "w") as quest:
+    for entry in original.infolist():
+        if entry.filename in replacements:
+            continue
+        with original.open(entry) as source, quest.open(entry, "w") as destination:
+            copyfileobj(source, destination, 1024 * 1024)
+    for path in replacements:
+        quest.write(Path(path), path, compress_type=ZIP_STORED)
+PYZIP
+)
+
+"$build_tools/zipalign" -P 16 -f 4 "$stage/quest.apk" "$stage/aligned.apk"
+"$build_tools/apksigner" sign --ks "$debug_key" --ks-key-alias androiddebugkey \
+    --ks-pass pass:android --key-pass pass:android --v2-signing-enabled true --v4-signing-enabled false \
+    --out "$stage/signed.apk" "$stage/aligned.apk"
+fingerprint="$("$build_tools/apksigner" verify --print-certs "$stage/signed.apk" | awk '/^Signer #1 certificate SHA-256 digest:/ { print $NF }')"
+[[ "$fingerprint" == 1c8b08dbbde536c066961b2e2f31e65a9d0996d66464dacaddedd3fbf7c2901c ]] || {
+    echo "Signing certificate differs from existing releases." >&2
+    exit 1
+}
+"$build_tools/zipalign" -c -P 16 4 "$stage/signed.apk"
+mkdir -p "$(dirname "$output")"
+mv "$stage/signed.apk" "$output"
