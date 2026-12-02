@@ -27,6 +27,7 @@ var count_time := 0.0
 var animation_time := 0.0
 var tick_age := RATTLE_SECONDS
 var escaped := false
+var did_attack := false
 var wrist := Node3D.new()
 var flesh: Sprite3D
 var wreath: Sprite3D
@@ -50,8 +51,8 @@ func _ready() -> void:
 	label.outline_size = 12
 	label.no_depth_test = true
 	label.render_priority = 15
-	label.modulate = Color("#fff1af")
-	wrist.add_child(label)
+	label.modulate = Color.WHITE
+	fire.add_child(label)
 	text_material.shader = preload("res://kolona/announcement.gdshader")
 	text_material.set_shader_parameter("art", preload("res://kolona/Kolona_Text.png"))
 	text_material.render_priority = 116
@@ -110,10 +111,18 @@ func advance(delta: float, can_appear: bool, heavy_fleshed: bool, ability_active
 			tick_age = maxf(0.0, elapsed - (number - 1) * COUNT_SECONDS)
 			count_time = elapsed
 			if number == target:
-				phase = Phase.ATTACK
-				elapsed = tick_age
-				escaped = ability_active
-				attack_started.emit()
+				if elapsed + 0.000001 < target * COUNT_SECONDS:
+					escaped = escaped or ability_active
+				elif escaped:
+					phase = Phase.CLEARED
+					elapsed = 0.0
+					cleared.emit()
+				else:
+					phase = Phase.ATTACK
+					elapsed = maxf(0.0, elapsed - target * COUNT_SECONDS)
+					escaped = ability_active
+					did_attack = true
+					attack_started.emit()
 		Phase.ATTACK:
 			count_time += delta
 			tick_age += delta
@@ -141,6 +150,7 @@ func begin_warning() -> void:
 	animation_time = 0.0
 	tick_age = RATTLE_SECONDS
 	escaped = false
+	did_attack = false
 	warning.emit()
 
 
@@ -158,7 +168,7 @@ func present(anchor: Vector3, camera: Camera3D, fleshed: bool) -> void:
 	flesh.visible = fleshed
 	flesh.frame = floori(animation_time / 0.2) % flesh.hframes
 	fire.frame = floori(animation_time / 0.2) % fire.hframes
-	eyes.visible = phase in [Phase.ATTACK, Phase.CLEARED]
+	eyes.visible = did_attack and phase in [Phase.ATTACK, Phase.CLEARED]
 	eyes.frame = eyes.hframes - 1 if phase == Phase.CLEARED else mini(floori(elapsed / EYES_SECONDS * eyes.hframes), eyes.hframes - 1)
 	var final_warning := phase == Phase.ATTACK and elapsed >= EYES_SECONDS - RED_WREATH_SECONDS
 	wreath.modulate = Color("#ff4040") if final_warning else Color.WHITE

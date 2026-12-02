@@ -580,14 +580,12 @@ func intermission_stages() -> Array[Dictionary]:
 				{"id": &"medal_curses", "title": "Medal Curses", "icon": MEDAL_ICON},
 				{"id": &"curse", "title": "Curses"},
 			]})
-			stages.append({"kind": &"medal_curse", "title": "Choose Medal Curse", "pool": medal_offers,
-				"has_bell": enemy_counts[&"bell"] > 0, "has_mart": enemy_counts[&"mart"] > 0, "husks": enemy_counts[&"husk"]})
+			stages.append({"kind": &"medal_curse", "title": "Choose Medal Curse", "pool": medal_offers})
 	var greater:= level_number == 10 or (level_number >= 20 and level_number % 5 == 0)
 	if level_number % 2 == 0 and not greater:
 		var curses := normal_pool()
 		if not curses.is_empty():
-			stages.append({"kind": &"curse", "title": "Choose Curse", "pool": curses, 
-				"has_bell": enemy_counts[&"bell"] > 0, "has_mart": enemy_counts[&"mart"] > 0,"husks": enemy_counts[&"husk"]})
+			stages.append({"kind": &"curse", "title": "Choose Curse", "pool": curses})
 	if level_number % 10 in [0, 3, 5, 8]:
 		var upgrades: Array[Dictionary] = []
 		for id: StringName in [&"paycheck", &"business", &"gift_magnet", &"medal", &"fanny_pack", &"shield", &"barrier"] + MOVEMENT_UPGRADES.keys() + BOOSTER_UPGRADES.keys():
@@ -595,9 +593,9 @@ func intermission_stages() -> Array[Dictionary]:
 			if not offer.is_empty():
 				upgrades.append(offer)
 		if not upgrades.is_empty():
-			stages.append({"kind": &"shop", "title": "Upgrade Shop", "pool": upgrades, "has_bell": enemy_counts[&"bell"] > 0, "has_mart": enemy_counts[&"mart"] > 0,"husks": enemy_counts[&"husk"]})
+			stages.append({"kind": &"shop", "title": "Upgrade Shop", "pool": upgrades})
 	if greater:
-		var offers := greater_pool()
+		var offers := greater_pool(false, true)
 		if not offers.is_empty():
 			stages.append({"kind": &"greater","title":"Choose Greater Curse","pool":offers})
 	if duality_pending == &"delusion":
@@ -609,6 +607,8 @@ func intermission_stages() -> Array[Dictionary]:
 		var offers := delusion_offers(true)
 		if not offers.is_empty():
 			stages.append({"kind": &"clarity", "title": "Clarity", "pool": offers})
+	for stage in stages:
+		stage.enemy_counts = enemy_counts.duplicate()
 	return stages
 
 
@@ -635,10 +635,10 @@ func settle_duality(selections: Dictionary) -> void:
 	duality_pending = &""
 
 
-func greater_pool(ignore_level := false) -> Array[Dictionary]:
+func greater_pool(ignore_level := false, defer_enemy_requirement := false) -> Array[Dictionary]:
 	var offers: Array[Dictionary] = []
-	if not malfunction:
-		offers.append({"id": &"malfunction", "title": "Malfunction", "icon": preload("res://operator/voidbound/Malfunction_Icon.png")})
+	if not malfunction and (defer_enemy_requirement or enemy_counts[&"operator"] > 0):
+		offers.append({"id": &"malfunction", "requires_enemy": &"operator", "title": "Malfunction", "icon": preload("res://operator/voidbound/Malfunction_Icon.png")})
 	for id in [&"void_implosions", &"trap_card", &"mania"]:
 		if (ignore_level or level_number >= (10 if id == &"void_implosions" else 20)) and not greater_owned.has(id):
 			offers.append({"id": id, "title": String(id).capitalize(), "icon": GREATER_CURSE_ICONS[id]})
@@ -661,6 +661,8 @@ func chaos_pool(wished: bool) -> Array[Dictionary]:
 		enemies.append({"id": &"random", "title": "???", "icon": preload("res://icons/Random.png")})
 	for group in [[&"enemy", enemies], [&"curse", normal_pool(true)], [&"greater", greater_pool(true)]]:
 		for option: Dictionary in group[1]:
+			if not INTERMISSION_SHOP.enemy_requirements_met(option, enemy_counts):
+				continue
 			option.category = group[0]
 			pool.append(option)
 	return pool
@@ -965,7 +967,7 @@ func enter_level() -> void :
 
 
 func apply_greater(id: StringName) -> void:
-	if id == &"malfunction":
+	if id == &"malfunction" and enemy_counts[&"operator"] > 0:
 		malfunction = true
 	elif id in [&"trap_card", &"void_implosions", &"mania"] and not greater_owned.has(id):
 		greater_owned[id] = true
@@ -1002,7 +1004,8 @@ func roll_mania() -> void:
 	var rolled := []
 	var names := PackedStringArray()
 	for i in 2:
-		var pool := normal_pool().filter(func(o): return o.id not in rolled and (not o.get("requires_bell",false) or enemy_counts[&"bell"] > 0) and (not o.get("requires_mart",false) or enemy_counts[&"mart"] > 0) and enemy_counts[&"husk"] >= o.get("min_husks",0))
+		var pool := normal_pool().filter(func(offer):
+			return offer.id not in rolled and INTERMISSION_SHOP.enemy_requirements_met(offer, enemy_counts))
 		if pool.is_empty(): break
 		var option: Dictionary = pool.pick_random()
 		apply_curse(option.id)
@@ -1028,8 +1031,7 @@ func temporary_enemies(count: int) -> void:
 	var slots := range(8)
 	slots.shuffle()
 	for i in count:
-		var pool := available_enemies(true,true)
-		pool = pool.filter(func(o): return o.id != &"cadence" and encounter_can_spawn(o.id))
+		var pool := altar_enemy_pool().filter(func(o): return o.id != &"cadence")
 		if pool.is_empty(): return
 		spawn_enemy(pool.pick_random().id,spawn_point(slots[i%8]))
 
@@ -1037,7 +1039,7 @@ func on_savory_collapse(_position: Vector3) -> void:
 	spawn_budgeted_enemies(floori(level_number / 3.0))
 
 func spawn_budgeted_enemies(points: int) -> void:
-	var pool := available_enemies(true)
+	var pool := altar_enemy_pool()
 	var slots := range(8)
 	slots.shuffle()
 	var spawned := 0
@@ -1131,24 +1133,25 @@ func spawn_level_enemies() -> void :
 	var husk_count: int = enemy_counts[&"husk"]
 	var has_operator: bool = malfunction or enemy_counts[&"operator"] > 0
 	var has_kolona: bool = enemy_counts[&"kolona"] > 0
-	var random_enemies := [0, 1, 2, 3, 4]
-	if level_number >= OPERATOR_MIN_LEVEL and not has_operator:
-		random_enemies.append(5)
-	if level_number >= KOLONA.FIRST_LEVEL and not has_kolona and selected_class != "Prisoner":
-		random_enemies.append(6)
+	# ??? is the post-cap remix of the roster; respect unlocks and class rules.
+	var random_enemies := available_enemies(true).map(func(enemy): return enemy.id)
+	if has_operator:
+		random_enemies.erase(&"operator")
+	if has_kolona:
+		random_enemies.erase(&"kolona")
 	for i in enemy_counts[&"random"]:
 		match random_enemies.pick_random():
-			0: bell_count += 1
-			1: mart_count += 1
-			2: tele_count += 1
-			3: flesh_count += 1
-			4: husk_count += 1
-			5:
+			&"bell": bell_count += 1
+			&"mart": mart_count += 1
+			&"telefragger": tele_count += 1
+			&"flesh": flesh_count += 1
+			&"husk": husk_count += 1
+			&"operator":
 				has_operator = true
-				random_enemies.erase(5)
-			6:
+				random_enemies.erase(&"operator")
+			&"kolona":
 				has_kolona = true
-				random_enemies.erase(6)
+				random_enemies.erase(&"kolona")
 	if greater_owned.has(&"trap_card"):
 		var counts := [bell_count,mart_count,flesh_count,tele_count,husk_count]
 		var eligible := []
@@ -1222,7 +1225,7 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0) -> void :
 			kolona.warning.connect($SoundEffects.play_cue.bind(&"kolona_warning"))
 			kolona.counting_started.connect(on_kolona_counting)
 			kolona.attack_started.connect(on_kolona_attack)
-			kolona.cleared.connect($SoundEffects.play_cue.bind(&"kolona_clear"))
+			kolona.cleared.connect(on_kolona_cleared)
 			kolona.failed.connect(end_run.bind(&"kolona_kill"))
 		&"operator":
 			operator_encounter = OPERATOR.new()
@@ -1300,6 +1303,11 @@ func update_kolona(delta: float, ability_active: bool) -> void:
 func on_kolona_counting() -> void:
 	$SoundEffects.players[&"kolona_warning"].stop()
 	$SoundEffects.play_cue(&"kolona_counting")
+
+
+func on_kolona_cleared() -> void:
+	$SoundEffects.players[&"kolona_counting"].stop()
+	$SoundEffects.play_cue(&"kolona_clear")
 
 
 func on_kolona_attack() -> void:

@@ -18,7 +18,7 @@ const CONNECTOR_DEPTH := 1.0
 const WALK_Y := 2.0
 const BEACON_RADIUS := 4.0 * GRID.FOOT
 const BEACON_HEIGHT := 100.0 * GRID.FOOT
-const GIH_TILES := ["straight", "jump", "ceiling", "turn_left", "turn_right", "turn_45"]
+const GIH_TILES := ["straight", "jump", "ceiling", "turn_left", "turn_right", "turn_45", "turn_45_left"]
 const EMPTY_TILES := ["long_rise", "short_rise", "long_descent", "short_descent", "wall_climb"]
 const VOID_DEPTH := 20 * GRID.CHUNK_SIZE.y
 const STRAIGHT_LENGTH := 5.0
@@ -65,6 +65,7 @@ var pickup_cells: Dictionary = {}
 var drifting_pickups: Dictionary = {}
 var pickups: Array[Node3D] = []
 var seams: Array[Dictionary] = []
+var junction_centers: Array[Node3D] = []
 var focus_gih_glow := false
 var glow_refresh := 0.0
 var tile_material := ShaderMaterial.new()
@@ -188,127 +189,241 @@ func make_tile_plan() -> Array[bool]:
 
 func generate() -> void:
 	var plan := make_tile_plan()
-	for attempt in 8:
-		if build_routes(plan, attempt == 7):
+	var altar_slots := altar_slot_count()
+	var junction_count := altar_slots
+	if plan.size() >= 12:
+		junction_count += randi_range(1, 2)
+	# A tree with four roots and N junctions needs at least 4 + 2N terminal tiles.
+	while plan.size() < LANES.size() + 2 * junction_count:
+		plan.append(true)
+	for attempt in 24:
+		if build_routes(plan, junction_count, attempt >= 8):
+			place_altars(altar_slots)
 			return
 		for tile in $Chunks.get_children():
 			tile.free()
 		pickups.clear()
 		seams.clear()
-		altars.clear()
 		route_tiles.clear()
+		junction_centers.clear()
 		lowest_map_y = INF
+		# Widen the budget for rare tight layouts without dropping their junctions.
+		if junction_count > 0 and attempt in [7, 15]:
+			for extra in LANES.size() * 2:
+				plan.append(true)
+			plan.shuffle()
+	push_error("Could not build a connected level")
 
 
-func build_routes(plan: Array[bool], safe_layout: bool) -> bool:
+func altar_slot_count() -> int:
+	var normal_slots := maxi(altar_count, 1) if forced_altar in ["Chance", "Echo", "Purgatory", "Protection"] else altar_count
+	return normal_slots + int(chaos_spawn or forced_altar == "Chaos") + int(has_duality_slot())
+
+
+func place_altars(count: int) -> void:
+	junction_centers.shuffle()
+	for gem in junction_centers.slice(0, count):
+		var tile := gem.get_parent() as Node3D
+		pickups.erase(gem)
+		gem.free()
+		var altar := CHANCE_ALTAR.new()
+		altar.name = "Altar"
+		altar.position.x = 2.5 * TILE_FOOT.x
+		tile.add_child(altar)
+		slab(altar, 0.0, 0.0, WALK_Y + 3.7, 0.45, 0.45, 3.7)
+		altar.get_child(0).get_child(1).material_override = placeholder_material(null, Color.WHITE)
+		altars.append(altar)
+	junction_centers.clear()
+
+
+func distribute_budget(total: int, junctions: Array[int]) -> Array[int]:
+	var sizes: Array[int] = []
+	var minimum := 0
+	for count in junctions:
+		sizes.append(1 + count * 2)
+		minimum += sizes.back()
+	for i in range(minimum, total):
+		var smallest := sizes.find(sizes.min())
+		sizes[smallest] += 1
+	return sizes
+
+
+func make_frontier(start: Vector3, facing: Vector3, size: int, junctions: int) -> Dictionary:
+	var available := size - (1 + junctions * 2)
+	return {"start": start, "facing": facing, "guide": facing, "size": size, "junctions": junctions,
+		"prefix": randi_range(0, mini(16, available / 3)) if junctions > 0 else 0}
+
+
+func build_routes(plan: Array[bool], junction_count: int, spread_out: bool) -> bool:
+	var occupied := {}
 	var spawn_tile := tile_at("SpawnPlatform", Vector3.ZERO, Vector3.RIGHT)
 	slab(spawn_tile, 0, 0, WALK_Y, 8, 8)
 	slab(spawn_tile, 0, 0, 3, 5, 5)
-	var lane_order := [0, 1, 2, 3]
-	lane_order.shuffle()
-	var lane_sizes := [0, 0, 0, 0]
-	for i in plan.size():
-		lane_sizes[lane_order[i % LANES.size()]] += 1
-
-	var altar_by_lane := [0, 0, 0, 0]
-	var normal_slots := maxi(altar_count, 1) if forced_altar in ["Chance", "Echo", "Purgatory", "Protection"] else altar_count
-	var extra_chaos_slot := int(chaos_spawn or forced_altar == "Chaos")
-	for i in normal_slots + extra_chaos_slot + int(has_duality_slot()):
-		altar_by_lane[lane_order[i % LANES.size()]] += 1
-	for lane in LANES.size():
-		lane_sizes[lane] += altar_by_lane[lane]
-
-	var occupied: Array[Dictionary] = []
 	for body in spawn_tile.get_children():
-		occupied.append(footprint(body))
-	for direction: Vector3 in LANES:
+		index_footprint(footprint(body), occupied)
+
+	var directions := LANES.duplicate()
+	directions.shuffle()
+	var junctions: Array[int] = [0, 0, 0, 0]
+	for i in junction_count:
+		junctions[i % directions.size()] += 1
+	var sizes := distribute_budget(plan.size(), junctions)
+	var frontiers: Array[Dictionary] = []
+	for i in directions.size():
+		var direction: Vector3 = directions[i]
 		var branch := tile_at("SpawnBranch", direction * 4.0, direction)
 		strip(branch, 0, 2)
-		occupied.append(footprint(branch.get_child(0)))
+		index_footprint(footprint(branch.get_child(0)), occupied)
+		frontiers.append(make_frontier(direction * 6.0, direction, sizes[i], junctions[i]))
+
 	var plan_index := 0
-	var rich_remaining := 4
-	var open_exits := []
-	for lane in LANES.size():
-		var direction: Vector3 = LANES[lane]
-		var start := direction * 6.0
-		var slots := range(lane_sizes[lane])
-		slots.shuffle()
-		var altar_slots := slots.slice(0,altar_by_lane[lane])
-		for index in lane_sizes[lane]:
-			var remaining: int = lane_sizes[lane] - index - 1
-			var choices: Array
-			if index in altar_slots:
-				choices = ["altar"]
-			else:
-				var has_gihs := plan[plan_index]
-				plan_index += 1
-				choices = GIH_TILES.duplicate() if has_gihs else EMPTY_TILES.duplicate()
-				if first_level and has_gihs and rich_remaining > 0:
-					choices = ["ceiling", "jump"]
-					rich_remaining -= 1
-				choices.shuffle()
-				if safe_layout:
-					choices = ["ceiling"] if has_gihs else ["long_rise"]
-			var placed := false
-			for kind: String in choices:
-				var pickup_count := pickups.size()
-				var previous_low := lowest_map_y
-				var end := append_tile(kind, start, direction)
-				var candidate := $Chunks.get_child(-1) as Node3D
-				var shapes: Array[Dictionary] = []
-				for child in candidate.find_children("*", "StaticBody3D", true, false):
-					if child is StaticBody3D:
-						shapes.append(footprint(child))
-				var exit_direction: Vector3 = seams.back().exit_facing
-				# Reserve the straight continuation of this route and the unopened spokes.
-				var blocked := overlaps_any(shapes, occupied)
-				var continuation: Array[Dictionary] = []
-				if remaining > 0:
-					continuation.append(corridor(end, exit_direction, remaining * 5.0))
-					blocked = blocked or overlaps_any(continuation, occupied) or overlaps_any(continuation, shapes)
-				for future in range(lane + 1, LANES.size()):
-					var ray: Vector3 = LANES[future]
-					var reserve: Array[Dictionary] = [corridor(ray * 6.0, ray, lane_sizes[future] * 5.0)]
-					blocked = blocked or overlaps_any(shapes, reserve) or overlaps_any(continuation, reserve)
-				if blocked:
-					lowest_map_y = previous_low
-					pickups.resize(pickup_count)
-					seams.pop_back()
-					candidate.free()
-					continue
-				route_tiles.append(candidate)
-				if kind == "altar":
-					altars.append(candidate.get_node("Altar"))
-					var center := start + direction*2.5
-					var side := direction.cross(Vector3.UP)
-					for ray: Vector3 in [side,-side]:
-						open_exits.append([center + ray*2.5,ray])
-					if remaining == 0: open_exits.append([end,exit_direction])
-				occupied.append_array(shapes)
-				start = end
-				direction = exit_direction
+	var rich_remaining := 3
+	while not frontiers.is_empty():
+		var index := randi_range(0, frontiers.size() - 1)
+		var route: Dictionary = frontiers.pop_at(index)
+		var reserved: Array[Dictionary] = []
+		for other in frontiers:
+			reserved.append(frontier_reservation(other))
+		var needs_junction: bool = route.junctions > 0
+		if needs_junction and route.prefix <= 0:
+			var children = place_route_tile("junction", route, occupied, reserved)
+			if children != null:
+				frontiers.append_array(children)
+				continue
+		if needs_junction and route.size <= 1 + route.junctions * 2:
+			return false
+		var has_gihs: bool = plan[plan_index]
+		var choices := (GIH_TILES if has_gihs else EMPTY_TILES).duplicate()
+		if first_level and has_gihs and rich_remaining > 0:
+			choices = ["ceiling"]
+			rich_remaining -= 1
+		choices.shuffle()
+		# On a retry, favor keeping narrow areas open while still allowing bends.
+		if spread_out and has_gihs and "straight" in choices and randf() < 0.5:
+			choices.erase("straight")
+			choices.push_front("straight")
+		if not has_gihs:
+			choices.append("empty_straight")
+		var placed := false
+		for kind: String in choices:
+			var next = place_route_tile(kind, route, occupied, reserved)
+			if next != null:
+				frontiers.append_array(next)
 				placed = true
 				break
-			if not placed:
-				return false
-	for exit in open_exits:
-		var shape := corridor(exit[0],exit[1],5.0)
-		if overlaps_any([shape],occupied):
-			if not safe_layout: return false
-			continue
-		var path := tile_at("AltarPath",exit[0],exit[1])
-		strip(path,0,5)
-		route_tiles.append(path)
-		occupied.append(shape)
-	return true
+		if not placed:
+			return false
+		plan_index += 1
+	return plan_index == plan.size()
 
 
-func corridor(start: Vector3, facing: Vector3, length: float) -> Dictionary:
-	var side := facing.cross(Vector3.UP) * CONNECTOR_WIDTH / 2.0
+func frontier_reservation(route: Dictionary) -> Dictionary:
+	return corridor(route.start, route.facing, route.size * STRAIGHT_LENGTH)
+
+
+func place_route_tile(kind: String, route: Dictionary, occupied: Dictionary,
+		reserved: Array[Dictionary]) -> Variant:
+	var pickup_count := pickups.size()
+	var previous_low := lowest_map_y
+	var end := append_tile(kind, route.start, route.facing)
+	var tile := $Chunks.get_child(-1) as Node3D
+	var shapes: Array[Dictionary] = []
+	for body in tile.get_children():
+		if body is StaticBody3D:
+			shapes.append(footprint(body))
+	var children: Array[Dictionary] = []
+	var direction: Vector3 = seams.back().exit_facing
+	var guide: Vector3 = route.guide
+	var can_continue: bool = route.size == 1 or direction.dot(guide) >= 0.6
+	if kind == "junction":
+		var fork_counts: Array[int] = [0, 0, 0]
+		for i in route.junctions - 1:
+			fork_counts[i % 3] += 1
+		fork_counts.shuffle()
+		var sizes := distribute_budget(route.size, fork_counts)
+		var side := direction.cross(Vector3.UP)
+		var center: Vector3 = route.start + direction * (STRAIGHT_LENGTH * 0.5)
+		# Keep the future pillar clear even though altars are chosen after generation.
+		shapes.append(corridor(center + Vector3.UP * 3.7 - direction * 0.225, direction, 0.45, 0.45, 3.7))
+		var exits: Array[Vector3] = [direction, side, -side]
+		for i in exits.size():
+			var seam := end if i == 0 else center + exits[i] * (STRAIGHT_LENGTH * 0.5)
+			children.append(make_frontier(seam, exits[i], sizes[i], fork_counts[i]))
+	elif route.size > 1:
+		children.append({"start": end, "facing": direction, "guide": guide, "size": route.size - 1,
+			"junctions": route.junctions, "prefix": route.prefix - 1})
+	var clearance: Array[Dictionary] = shapes.duplicate()
+	for child in children:
+		clearance.append(frontier_reservation(child))
+	if not can_continue or indexed_overlap(clearance, occupied) or overlaps_any(clearance, reserved):
+		lowest_map_y = previous_low
+		pickups.resize(pickup_count)
+		seams.pop_back()
+		tile.free()
+		return null
+
+	for shape in shapes:
+		index_footprint(shape, occupied)
+	if kind == "junction":
+		junction_centers.append(tile.get_meta(&"center_gih"))
+		tile.remove_meta(&"center_gih")
+	route_tiles.append(tile)
+	return children
+
+
+func footprint_cells(shape: Dictionary) -> Array[Vector2i]:
+	var points: PackedVector2Array = shape.points
+	if shape.has("corridor"):
+		var cells := {}
+		var segments: int = shape.corridor
+		for i in segments:
+			var a := float(i) / segments
+			var b := float(i + 1) / segments
+			for cell in cells_in_bounds([points[0].lerp(points[3], a), points[0].lerp(points[3], b),
+					points[1].lerp(points[2], a), points[1].lerp(points[2], b)]):
+				cells[cell] = true
+		var result: Array[Vector2i] = []
+		result.assign(cells.keys())
+		return result
+	return cells_in_bounds(points)
+
+
+func cells_in_bounds(points: PackedVector2Array) -> Array[Vector2i]:
+	var bounds := Rect2(points[0], Vector2.ZERO)
+	for point in points:
+		bounds = bounds.expand(point)
+	var first := Vector2i((bounds.position / 12.0).floor())
+	var last := Vector2i((bounds.end / 12.0).floor())
+	var cells: Array[Vector2i] = []
+	for x in range(first.x, last.x + 1):
+		for z in range(first.y, last.y + 1):
+			cells.append(Vector2i(x, z))
+	return cells
+
+
+func index_footprint(shape: Dictionary, occupied: Dictionary) -> void:
+	for cell in footprint_cells(shape):
+		if not occupied.has(cell):
+			occupied[cell] = []
+		occupied[cell].append(shape)
+
+
+func indexed_overlap(shapes: Array[Dictionary], occupied: Dictionary) -> bool:
+	for shape in shapes:
+		for cell in footprint_cells(shape):
+			if occupied.has(cell):
+				for other in occupied[cell]:
+					if footprints_overlap(shape, other):
+						return true
+	return false
+
+
+func corridor(start: Vector3, facing: Vector3, length: float, width := CONNECTOR_WIDTH, depth := 1.0) -> Dictionary:
+	var side := facing.cross(Vector3.UP) * width * 0.5
 	return {"points": PackedVector2Array([
 		horizontal(start - side), horizontal(start + side),
 		horizontal(start + facing * length + side), horizontal(start + facing * length - side)]),
-		"low": start.y - 1.0, "high": start.y}
+		"low": start.y - depth, "high": start.y, "corridor": maxi(1, ceili(length / 12.0))}
 
 
 func horizontal(point: Vector3) -> Vector2:
@@ -334,19 +449,42 @@ func footprint(body: StaticBody3D) -> Dictionary:
 func overlaps_any(shapes: Array[Dictionary], occupied: Array[Dictionary]) -> bool:
 	for shape in shapes:
 		for other in occupied:
-			if minf(shape.high, other.high) - maxf(shape.low, other.low) < 0.001:
-				continue
-			for intersection in Geometry2D.intersect_polygons(shape.points, other.points):
-				if intersection.size() >= 3 and polygon_area(intersection) > 0.002:
-					return true
+			if footprints_overlap(shape, other):
+				return true
 	return false
 
 
-func polygon_area(points: PackedVector2Array) -> float:
-	var area := 0.0
-	for i in points.size():
-		area += points[i].cross(points[(i + 1) % points.size()])
-	return absf(area) * 0.5
+func footprints_overlap(shape: Dictionary, other: Dictionary) -> bool:
+	if minf(shape.high, other.high) - maxf(shape.low, other.low) < 0.001:
+		return false
+	var first: PackedVector2Array = shape.points
+	var second: PackedVector2Array = other.points
+	return not has_separating_axis(first, second) and not has_separating_axis(second, first)
+
+
+func has_separating_axis(first: PackedVector2Array, second: PackedVector2Array) -> bool:
+	# Project in a nearby frame so long routes do not lose precision at shared seams.
+	var origin := first[0]
+	for i in first.size():
+		var edge := first[(i + 1) % first.size()] - first[i]
+		if edge.is_zero_approx():
+			continue
+		var axis := edge.orthogonal().normalized()
+		var first_low := INF
+		var first_high := -INF
+		var second_low := INF
+		var second_high := -INF
+		for point in first:
+			var offset := (point - origin).dot(axis)
+			first_low = minf(first_low, offset)
+			first_high = maxf(first_high, offset)
+		for point in second:
+			var offset := (point - origin).dot(axis)
+			second_low = minf(second_low, offset)
+			second_high = maxf(second_high, offset)
+		if minf(first_high, second_high) - maxf(first_low, second_low) < 0.002:
+			return true
+	return false
 
 
 # Origin is the center of the incoming seam on the walk surface, in feet.
@@ -356,16 +494,17 @@ func append_tile(kind: String, incoming: Vector3, facing: Vector3) -> Vector3:
 	var exit_facing := facing
 	var outgoing := Vector3(5, 0, 0)
 	match kind:
-		"altar":
+		"junction":
 			strip(tile, 0, STRAIGHT_LENGTH)
 			for side in [-2.0, 2.0]:
 				slab(tile, 2.5, side, WALK_Y, CONNECTOR_WIDTH, 1.0)
-			var altar := CHANCE_ALTAR.new()
-			altar.name = "Altar"
-			altar.position = Vector3(2.5 * TILE_FOOT.x, 0.0, 0.0)
-			tile.add_child(altar)
-			slab(altar, 0.0, 0.0, WALK_Y + 3.7, 0.45, 0.45, 3.7)
-			altar.get_child(0).get_child(1).material_override = placeholder_material(null, Color.WHITE)
+			var center := Vector3(2.5, 0, 0)
+			tile.set_meta(&"center_gih", gih(tile, center))
+			for ray: Vector3 in LANES:
+				gih(tile, center + ray * 1.0)
+				gih(tile, center + ray * 2.0)
+		"empty_straight":
+			strip(tile, 0, STRAIGHT_LENGTH)
 		"straight", "ceiling":
 			strip(tile, 0, STRAIGHT_LENGTH)
 			gih_trail(tile, [Vector3(0.5, 0, 0), Vector3(4.5, 0, 0)], 6)
@@ -373,9 +512,9 @@ func append_tile(kind: String, incoming: Vector3, facing: Vector3) -> Vector3:
 				var roof_height := GRID.CHUNK_SIZE.y / TILE_FOOT.y - 1.0
 				strip(tile, 0, STRAIGHT_LENGTH, roof_height)
 				gih_trail(tile, [Vector3(0.5, roof_height, 0), Vector3(4.5, roof_height, 0)], 6)
-		"turn_left", "turn_right", "turn_45":
+		"turn_left", "turn_right", "turn_45", "turn_45_left":
 			var joint := Vector3(3, 0, 0)
-			var turn := deg_to_rad(45.0 if kind == "turn_45" else (90.0 if kind == "turn_right" else -90.0))
+			var turn := deg_to_rad(45.0 if kind == "turn_45" else (-45.0 if kind == "turn_45_left" else (90.0 if kind == "turn_right" else -90.0)))
 			var onward := Vector3(cos(turn), 0, sin(turn))
 			outgoing = joint + onward * 3.0
 			exit_facing = facing * onward.x + facing.cross(Vector3.UP) * onward.z
@@ -506,7 +645,7 @@ func gih_trail(tile: Node3D, path: PackedVector3Array, count: int) -> void:
 		gih(tile, curve.sample_baked(distance) / TILE_FOOT)
 
 
-func gih(tile: Node3D, position: Vector3) -> void:
+func gih(tile: Node3D, position: Vector3) -> Node3D:
 	var gem := Node3D.new()
 	var visual := MeshInstance3D.new()
 	visual.mesh = gih_mesh
@@ -523,6 +662,7 @@ func gih(tile: Node3D, position: Vector3) -> void:
 	glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	visual.add_child(glow)
 	pickups.append(gem)
+	return gem
 
 
 func pickup_cell(point: Vector3) -> Vector3i:

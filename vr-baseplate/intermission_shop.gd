@@ -118,7 +118,10 @@ func open_stage() -> void :
 			rerolls[&"delusion"] = stage.rerolls
 			draw_delusion_options()
 		&"chaos", &"clarity":
-			var pool: Array = stage.pool.duplicate()
+			var pool := eligible_choices(stage)
+			if pool.is_empty():
+				advance_stage()
+				return
 			pool.shuffle()
 			for option in pool.slice(0, 3):
 				options.append(option)
@@ -153,20 +156,27 @@ func draw_delusion_options(avoid: Array = []) -> void:
 	])
 
 
+static func enemy_requirements_met(option: Dictionary, counts: Dictionary) -> bool:
+	var required: StringName = option.get("requires_enemy", &"")
+	return (required == &"" or counts.get(required, 0) > 0) \
+		and (not option.get("requires_bell", false) or counts.get(&"bell", 0) > 0) \
+		and (not option.get("requires_mart", false) or counts.get(&"mart", 0) > 0) \
+		and counts.get(&"husk", 0) >= option.get("min_husks", 0)
+
+
 func eligible_choices(stage: Dictionary) -> Array:
 	var chaos_pick: Dictionary = selections.get(&"chaos", {})
-	var chaos_enemy: StringName = chaos_pick.get("id", &"") if chaos_pick.get("category") == &"enemy" else &""
+	var counts: Dictionary = stage.get("enemy_counts", {}).duplicate()
 	var normal_enemy: StringName = selections.get(&"enemy", &"")
-	var has_bell: bool = stage.get("has_bell", false) or &"bell" in [normal_enemy, chaos_enemy]
-	var has_mart: bool = stage.get("has_mart", false) or &"mart" in [normal_enemy, chaos_enemy]
-	var husks := int(stage.get("husks", 0)) + int(normal_enemy == &"husk") + int(chaos_enemy == &"husk")
+	if normal_enemy != &"":
+		counts[normal_enemy] = counts.get(normal_enemy, 0) + 1
+	if chaos_pick.get("category") == &"enemy":
+		var chaos_enemy: StringName = chaos_pick.id
+		counts[chaos_enemy] = counts.get(chaos_enemy, 0) + 1
 	return stage.pool.filter(func(option):
 		return option.id != chaos_pick.get("id") \
 			and (stage.kind != &"curse" or option.id != selections.get(&"medal_curse")) \
-			and (has_mart or not option.get("requires_mart", false)) \
-			and (has_bell or not option.get("requires_bell", false)) \
-			and husks >= option.get("min_husks", 0))
-
+			and enemy_requirements_met(option, counts))
 
 func roll_choices(pool: Array, previous_ids: Array = []) -> void :
 	var shuffled:= pool.duplicate()
