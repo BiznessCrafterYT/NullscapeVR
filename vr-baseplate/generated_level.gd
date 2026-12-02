@@ -31,10 +31,13 @@ var trih_glow := ShaderMaterial.new()
 var first_level := false
 var gih_tile_count := 6
 var scattered := false
+const PROTECTION := preload("res://protection_altar.gd")
 const CHAOS := preload("res://chaos_altar.gd")
 const ECHO := preload("res://echo_altar.gd")
 const PURGATORY := preload("res://purgatory_altar.gd")
 var echo_allowed := false
+var protection_allowed := false
+var protection: PROTECTION
 var purgatory_allowed := false
 var purgatory: PURGATORY
 var altar_count := 0
@@ -89,11 +92,13 @@ func _ready() -> void:
 		var chaos_pillar: CHANCE_ALTAR = altar_order.pop_back()
 		chaos_pillar.set_script(CHAOS)
 		chaos_pillar.setup()
-	if not altar_order.is_empty() and forced_altar in ["Chance", "Echo", "Purgatory"]:
+	if not altar_order.is_empty() and forced_altar in ["Chance", "Echo", "Purgatory", "Protection"]:
 		var forced: CHANCE_ALTAR = altar_order.pop_back()
 		if forced_altar == "Echo":
 			forced.set_script(ECHO)
 			forced.setup()
+		elif forced_altar == "Protection":
+			configure_protection(forced)
 		elif forced_altar == "Purgatory":
 			forced.set_script(PURGATORY)
 			purgatory = forced
@@ -101,12 +106,15 @@ func _ready() -> void:
 	for altar in altar_order:
 		var echo_weight := 2 if echo_allowed else 0
 		var purgatory_weight := 3 if purgatory_allowed and not purgatory else 0
-		var roll := randi_range(1, 1 + echo_weight + purgatory_weight)
+		var protection_weight := PROTECTION.WEIGHT if protection_allowed and not protection else 0
+		var roll := randi_range(1, 1 + echo_weight + purgatory_weight + protection_weight)
 		if roll == 1:
 			continue
 		if roll <= 1 + echo_weight:
 			altar.set_script(ECHO)
 			altar.setup()
+		elif roll <= 1 + echo_weight + protection_weight:
+			configure_protection(altar)
 		else:
 			altar.set_script(PURGATORY)
 			purgatory = altar
@@ -143,6 +151,12 @@ func placeholder_material(texture: Texture2D, tint: Color) -> StandardMaterial3D
 	surface.albedo_color = tint
 	surface.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
 	return surface
+
+
+func configure_protection(altar: CHANCE_ALTAR) -> void:
+	altar.set_script(PROTECTION)
+	protection = altar
+	protection.setup()
 
 
 func make_tile_plan() -> Array[bool]:
@@ -184,7 +198,7 @@ func build_routes(plan: Array[bool], safe_layout: bool) -> bool:
 		lane_sizes[lane_order[i % LANES.size()]] += 1
 
 	var altar_by_lane := [0, 0, 0, 0]
-	var normal_slots := maxi(altar_count, 1) if forced_altar in ["Chance", "Echo", "Purgatory"] else altar_count
+	var normal_slots := maxi(altar_count, 1) if forced_altar in ["Chance", "Echo", "Purgatory", "Protection"] else altar_count
 	var extra_chaos_slot := int(chaos_spawn or forced_altar == "Chaos")
 	for i in normal_slots + extra_chaos_slot:
 		altar_by_lane[lane_order[i % LANES.size()]] += 1

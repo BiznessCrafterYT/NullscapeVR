@@ -9,6 +9,7 @@ const SPRINGER_JUMP_SPEED_SCALE:= 1.75
 const SPRINGER_JUMP_COOLDOWN_SCALE:= 0.5
 const SHIELD_COLORS:= [Color.CYAN, Color("#be62ff"), Color.GREEN, Color.YELLOW, Color.WHITE]
 var altar_button_held:= false
+const PROTECTION := preload("res://protection_altar.gd")
 const CHAOS := preload("res://chaos_altar.gd")
 const ECHO := preload("res://echo_altar.gd")
 var previous_altar: StringName = &""
@@ -40,6 +41,10 @@ const VOID_FIELDS := preload("res://void_implosions.gd")
 var fields: VOID_FIELDS
 const NORMAL_STATE := [&"normal_stacks",&"savory_since",&"husk_curses",&"more_trihs",&"bigger_trihs",&"more_ringing",&"mighty_gong",&"concussion_curse",&"lower_gravity",&"higher_gravity",&"odds_curse",&"jackpot_curse"]
 var shields:= 0
+var level_start_golden_gihs := 0
+# Class and Wish systems can update these when implemented.
+var wish_charges := 0
+var spirit_form_active := false
 var shield_invincibility:= 0.0
 var shield_shells: Array[MeshInstance3D] = []
 var shield_material:= StandardMaterial3D.new()
@@ -115,7 +120,7 @@ var concussion_material: ShaderMaterial
 var odds_curse: Dictionary = {}
 var chaos_pending: StringName = &""
 var infinite_gihconomy := false
-const DEBUG_ALTARS := ["None", "Chance", "Purgatory", "Echo", "Chaos"]
+const DEBUG_ALTARS := ["None", "Chance", "Purgatory", "Echo", "Chaos", "Protection"]
 var debug_altar := 0
 var debug_level := 1
 var forced_altar := ""
@@ -778,7 +783,9 @@ func enter_level() -> void :
 	await get_tree().process_frame
 	geometry = LEVEL.instantiate()
 	geometry.gih_tile_count = next_gih_tile_count
+	level_start_golden_gihs = golden_gihs
 	geometry.echo_allowed = level_number >= ECHO.FIRST_LEVEL
+	geometry.protection_allowed = level_number >= PROTECTION.FIRST_LEVEL
 	geometry.purgatory_allowed = level_number >= PURGATORY.FIRST_LEVEL and level_number > purgatory_blocked_through
 	geometry.altar_count = CHANCE_ALTAR.slots_for_level(level_number)
 	geometry.chaos_spawn = level_number >= CHAOS.FIRST_LEVEL and randf() < CHAOS.SPAWN_CHANCE
@@ -959,6 +966,9 @@ func activate_echo(altar: ECHO, wished := false) -> void:
 	match target:
 		&"Greed": altar_popup.text = apply_greed(wished)
 		&"Echo": altar_popup.text = "Infinite Feedback Loop"
+		&"Protection":
+			grant_shield()
+			altar_popup.text = "Altar of Echo (Protection) · +1 Shield"
 		_: altar_popup.text = "No previous altar"
 	altar_result_time = ALTAR_POPUP_SECONDS
 	altar_popup.show()
@@ -1197,6 +1207,9 @@ func update_altar(delta: float, pressed: bool, wished := false) -> void :
 		if altar is CHAOS:
 			activate_chaos(altar)
 			return
+		if altar is PROTECTION:
+			activate_protection(altar)
+			return
 		if altar is ECHO:
 			activate_echo(altar)
 			return
@@ -1209,6 +1222,30 @@ func update_altar(delta: float, pressed: bool, wished := false) -> void :
 		roll_chance("Altar of Chance", altar.global_position, altar.get_parent())
 	elif nearby_altar != previous:
 		refresh_wrists()
+
+
+func activate_protection(altar: PROTECTION) -> void:
+	var cost := PROTECTION.price(level_start_golden_gihs, level_number)
+	if wish_charges > 0:
+		wish_charges -= 1
+		altar_popup.text = "Protection bubble opened · Used 1 Wish"
+	elif infinite_gihconomy or golden_gihs >= cost:
+		if not infinite_gihconomy:
+			golden_gihs -= cost
+		altar_popup.text = "Protection bubble opened · %d Golden Gihs" % cost
+	else:
+		altar_popup.text = "Protection requires %d Golden Gihs" % cost
+		altar_result_time = ALTAR_POPUP_SECONDS
+		altar_popup.show()
+		refresh_wrists()
+		return
+	altar.open_bubble()
+	previous_altar = &"Protection"
+	nearby_altar = null
+	$SoundEffects.play_cue(&"altar_activate")
+	altar_result_time = ALTAR_POPUP_SECONDS
+	altar_popup.show()
+	refresh_wrists()
 
 
 func activate_chaos(altar: CHAOS, wished := false) -> void:
@@ -1278,8 +1315,7 @@ func apply_chance_effect(effect: StringName, origin: Vector3, source_tile: Node3
 				spawned += 1
 			return "2 Random Enemies" if spawned == 2 else "1 Random Enemy"
 		&"shield":
-			shields += 1
-			update_shield_visuals()
+			grant_shield()
 			return "Extra Shield for You"
 		&"mart_and_springer":
 			mart_and_springer = true
@@ -1299,7 +1335,14 @@ func update_shield_visuals() -> void :
 		shell.visible = shields > 0
 
 
+func grant_shield() -> void:
+	shields += 1
+	update_shield_visuals()
+
+
 func shield_blocks_hit() -> bool:
+	if spirit_form_active:
+		return false
 	if shield_invincibility > 0.0:
 		return true
 	if shields == 0:
@@ -1475,6 +1518,8 @@ func start_death_audio(cue: StringName) -> void :
 
 
 func reset_after_death() -> void :
+	wish_charges = 0
+	spirit_form_active = false
 	chaos_pending = &""
 	forced_altar = ""
 	previous_altar = &""
@@ -1602,6 +1647,8 @@ func update_level(delta: float) -> void :
 			hand_probes.append(hand.global_position)
 	var body_probes:= probes.duplicate()
 	probes.append_array(hand_probes)
+	if geometry.protection and geometry.protection.step_bubble(delta, probes):
+		grant_shield()
 	if husk and husk.advance(delta, head.global_position, hand_visuals[0].global_position, hand_visuals[1].global_position, probes) and not shield_blocks_hit():
 		end_run(&"husk_death")
 		return
@@ -1787,6 +1834,8 @@ func refresh_wrists() -> void :
 		readout = "Gihs  %d/%d\n" % [geometry.total, geometry.required_gihs] + readout
 	if nearby_altar and nearby_altar.can_activate():
 		var title: String = nearby_altar.target_label(previous_altar) if nearby_altar is ECHO else nearby_altar.wrist_name()
+		if nearby_altar is PROTECTION:
+			title += " · " + ("1 Wish" if wish_charges > 0 else "%d Golden Gihs" % PROTECTION.price(level_start_golden_gihs, level_number))
 		readout += "\n" + title + (" · Y to activate · X to Wish" if nearby_altar is CHAOS else " · Y to activate")
 	gih_wrist.text = readout
 
