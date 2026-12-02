@@ -9,6 +9,12 @@ const SPRINGER_JUMP_SPEED_SCALE:= 1.75
 const SPRINGER_JUMP_COOLDOWN_SCALE:= 0.5
 const SHIELD_COLORS:= [Color.CYAN, Color("#be62ff"), Color.GREEN, Color.YELLOW, Color.WHITE]
 var altar_button_held:= false
+const DUALITY := preload("res://duality_altar.gd")
+const DELUSIONS := {&"placeholder_delusion": "Placeholder Delusion"}
+var owned_delusions: Array[StringName] = []
+var duality_pending: StringName = &""
+var duality_next_level := DUALITY.FIRST_LEVEL
+var duality_activated_level := 0
 const PROTECTION := preload("res://protection_altar.gd")
 const CHAOS := preload("res://chaos_altar.gd")
 const ECHO := preload("res://echo_altar.gd")
@@ -120,7 +126,7 @@ var concussion_material: ShaderMaterial
 var odds_curse: Dictionary = {}
 var chaos_pending: StringName = &""
 var infinite_gihconomy := false
-const DEBUG_ALTARS := ["None", "Chance", "Purgatory", "Echo", "Chaos", "Protection"]
+const DEBUG_ALTARS := ["None", "Chance", "Purgatory", "Echo", "Chaos", "Protection", "Duality"]
 var debug_altar := 0
 var debug_level := 1
 var forced_altar := ""
@@ -551,7 +557,39 @@ func intermission_stages() -> Array[Dictionary]:
 		var offers := greater_pool()
 		if not offers.is_empty():
 			stages.append({"kind": &"greater","title":"Choose Greater Curse","pool":offers})
+	if duality_pending == &"delusion":
+		var offers := delusion_offers(false)
+		if not offers.is_empty():
+			stages.append({"kind": &"delusion", "title": "Delusion Shop", "pool": offers,
+				"pick_limit": DUALITY.PICKS_PER_SHOP, "rerolls": DUALITY.reroll_count(offers.size())})
+	elif duality_pending == &"clarity":
+		var offers := delusion_offers(true)
+		if not offers.is_empty():
+			stages.append({"kind": &"clarity", "title": "Clarity", "pool": offers})
 	return stages
+
+
+func delusion_offers(removing: bool) -> Array[Dictionary]:
+	var offers: Array[Dictionary] = []
+	for id: StringName in DELUSIONS:
+		if owned_delusions.has(id) == removing:
+			offers.append({"id": id, "title": DELUSIONS[id],
+				"detail": "Remove this Delusion" if removing else "No effect"})
+	return offers
+
+
+func settle_duality(selections: Dictionary) -> void:
+	if duality_pending.is_empty():
+		return
+	var picks: Array = selections.get(&"delusion", [])
+	for id: StringName in picks:
+		if DELUSIONS.has(id) and not owned_delusions.has(id):
+			owned_delusions.append(id)
+	var removed: StringName = selections.get(&"clarity", &"")
+	var changed := not picks.is_empty() or owned_delusions.has(removed)
+	owned_delusions.erase(removed)
+	duality_next_level = duality_activated_level + (5 if changed else randi_range(3, 4))
+	duality_pending = &""
 
 
 func greater_pool(ignore_level := false) -> Array[Dictionary]:
@@ -758,6 +796,7 @@ func spend_reroll(kind: StringName) -> void :
 
 
 func finish_intermission(selections: Dictionary) -> void :
+	settle_duality(selections)
 	level_selections = selections.duplicate()
 	chaos_pending = &""
 	var chaos_pick: Dictionary = selections.get(&"chaos", {})
@@ -785,6 +824,8 @@ func enter_level() -> void :
 	geometry.gih_tile_count = next_gih_tile_count
 	level_start_golden_gihs = golden_gihs
 	geometry.echo_allowed = level_number >= ECHO.FIRST_LEVEL
+	geometry.duality_eligible = level_number >= duality_next_level
+	geometry.delusions_available = not delusion_offers(false).is_empty()
 	geometry.protection_allowed = level_number >= PROTECTION.FIRST_LEVEL
 	geometry.purgatory_allowed = level_number >= PURGATORY.FIRST_LEVEL and level_number > purgatory_blocked_through
 	geometry.altar_count = CHANCE_ALTAR.slots_for_level(level_number)
@@ -1207,6 +1248,9 @@ func update_altar(delta: float, pressed: bool, wished := false) -> void :
 		if altar is CHAOS:
 			activate_chaos(altar)
 			return
+		if altar is DUALITY:
+			activate_duality(altar)
+			return
 		if altar is PROTECTION:
 			activate_protection(altar)
 			return
@@ -1222,6 +1266,25 @@ func update_altar(delta: float, pressed: bool, wished := false) -> void :
 		roll_chance("Altar of Chance", altar.global_position, altar.get_parent())
 	elif nearby_altar != previous:
 		refresh_wrists()
+
+
+func activate_duality(altar: DUALITY) -> void:
+	var use_wish := wish_charges > 0 and not owned_delusions.is_empty()
+	if not use_wish and delusion_offers(false).is_empty():
+		altar_popup.text = "Duality requires a Wish to open Clarity"
+	else:
+		if use_wish:
+			wish_charges -= 1
+		duality_pending = &"clarity" if use_wish else &"delusion"
+		duality_activated_level = level_number
+		altar.consume()
+		nearby_altar = null
+		# Keep the last echoable altar as Echo's target.
+		$SoundEffects.play_cue(&"altar_activate")
+		altar_popup.text = "Next intermission: Clarity" if use_wish else "Next intermission: Delusion Shop"
+	altar_result_time = ALTAR_POPUP_SECONDS
+	altar_popup.show()
+	refresh_wrists()
 
 
 func activate_protection(altar: PROTECTION) -> void:
@@ -1356,6 +1419,7 @@ func shield_blocks_hit() -> bool:
 func make_intermission(lobby:= false, game_over:= false) -> void :
 	var stages:= intermission_stages()
 	if stages.is_empty():
+		settle_duality({})
 		enter_level()
 		return
 	if game_over:
@@ -1518,6 +1582,10 @@ func start_death_audio(cue: StringName) -> void :
 
 
 func reset_after_death() -> void :
+	owned_delusions.clear()
+	duality_pending = &""
+	duality_next_level = DUALITY.FIRST_LEVEL
+	duality_activated_level = 0
 	wish_charges = 0
 	spirit_form_active = false
 	chaos_pending = &""
@@ -1834,6 +1902,8 @@ func refresh_wrists() -> void :
 		readout = "Gihs  %d/%d\n" % [geometry.total, geometry.required_gihs] + readout
 	if nearby_altar and nearby_altar.can_activate():
 		var title: String = nearby_altar.target_label(previous_altar) if nearby_altar is ECHO else nearby_altar.wrist_name()
+		if nearby_altar is DUALITY and wish_charges > 0 and not owned_delusions.is_empty():
+			title += " · 1 Wish for Clarity"
 		if nearby_altar is PROTECTION:
 			title += " · " + ("1 Wish" if wish_charges > 0 else "%d Golden Gihs" % PROTECTION.price(level_start_golden_gihs, level_number))
 		readout += "\n" + title + (" · Y to activate · X to Wish" if nearby_altar is CHAOS else " · Y to activate")

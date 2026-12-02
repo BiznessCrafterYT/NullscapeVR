@@ -31,11 +31,15 @@ var trih_glow := ShaderMaterial.new()
 var first_level := false
 var gih_tile_count := 6
 var scattered := false
+const DUALITY := preload("res://duality_altar.gd")
 const PROTECTION := preload("res://protection_altar.gd")
 const CHAOS := preload("res://chaos_altar.gd")
 const ECHO := preload("res://echo_altar.gd")
 const PURGATORY := preload("res://purgatory_altar.gd")
 var echo_allowed := false
+var duality_eligible := false
+var delusions_available := false
+var wishes_altar_present := false
 var protection_allowed := false
 var protection: PROTECTION
 var purgatory_allowed := false
@@ -88,6 +92,10 @@ func _ready() -> void:
 	generate()
 	var altar_order := altars.duplicate()
 	altar_order.shuffle()
+	if not altar_order.is_empty() and has_duality_slot():
+		var pillar: CHANCE_ALTAR = altar_order.pop_back()
+		pillar.set_script(DUALITY)
+		pillar.setup()
 	if not altar_order.is_empty() and (chaos_spawn or forced_altar == "Chaos"):
 		var chaos_pillar: CHANCE_ALTAR = altar_order.pop_back()
 		chaos_pillar.set_script(CHAOS)
@@ -153,6 +161,10 @@ func placeholder_material(texture: Texture2D, tint: Color) -> StandardMaterial3D
 	return surface
 
 
+func has_duality_slot() -> bool:
+	return forced_altar == "Duality" or (duality_eligible and (delusions_available or wishes_altar_present))
+
+
 func configure_protection(altar: CHANCE_ALTAR) -> void:
 	altar.set_script(PROTECTION)
 	protection = altar
@@ -200,7 +212,7 @@ func build_routes(plan: Array[bool], safe_layout: bool) -> bool:
 	var altar_by_lane := [0, 0, 0, 0]
 	var normal_slots := maxi(altar_count, 1) if forced_altar in ["Chance", "Echo", "Purgatory", "Protection"] else altar_count
 	var extra_chaos_slot := int(chaos_spawn or forced_altar == "Chaos")
-	for i in normal_slots + extra_chaos_slot:
+	for i in normal_slots + extra_chaos_slot + int(has_duality_slot()):
 		altar_by_lane[lane_order[i % LANES.size()]] += 1
 	for lane in LANES.size():
 		lane_sizes[lane] += altar_by_lane[lane]
