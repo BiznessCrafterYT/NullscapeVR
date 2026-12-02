@@ -7,16 +7,19 @@ signal cleared
 signal failed
 
 enum Phase { IDLE, WARNING, COUNTING, ATTACK, CLEARED }
-const FIRST_LEVEL := 5
+const FIRST_LEVEL := 10
+const STACK_CAP := 2
 const WARNING_SECONDS := 3.0
 const EYES_SECONDS := 0.25
+const RED_WREATH_SECONDS := 0.1
 const TEXT_FOLD_SECONDS := 0.1
 const COUNT_SECONDS := 1.0
 const STEP_DEGREES := 22.5
 const RATTLE_SECONDS := 0.14
 
 var phase := Phase.IDLE
-var remaining := randf_range(25.0, 40.0)
+var stacks := 1
+var remaining := 0.0
 var target := 0
 var number := 0
 var elapsed := 0.0
@@ -56,6 +59,7 @@ func _ready() -> void:
 	announcement.material_override = text_material
 	announcement.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(announcement)
+	remaining = roll_interval()
 	hide_encounter()
 
 
@@ -129,7 +133,7 @@ func advance(delta: float, can_appear: bool, heavy_fleshed: bool, ability_active
 
 func begin_warning() -> void:
 	phase = Phase.WARNING
-	remaining = randf_range(25.0, 40.0)
+	remaining = roll_interval()
 	target = randi_range(5, 15)
 	number = 0
 	elapsed = 0.0
@@ -138,6 +142,10 @@ func begin_warning() -> void:
 	tick_age = RATTLE_SECONDS
 	escaped = false
 	warning.emit()
+
+
+func roll_interval() -> float:
+	return randf_range(25.0, 35.0) if stacks >= STACK_CAP else randf_range(35.0, 50.0)
 
 
 func present(anchor: Vector3, camera: Camera3D, fleshed: bool) -> void:
@@ -152,7 +160,8 @@ func present(anchor: Vector3, camera: Camera3D, fleshed: bool) -> void:
 	fire.frame = floori(animation_time / 0.2) % fire.hframes
 	eyes.visible = phase in [Phase.ATTACK, Phase.CLEARED]
 	eyes.frame = eyes.hframes - 1 if phase == Phase.CLEARED else mini(floori(elapsed / EYES_SECONDS * eyes.hframes), eyes.hframes - 1)
-	wreath.modulate = Color("#ff4040") if phase == Phase.ATTACK else Color.WHITE
+	var final_warning := phase == Phase.ATTACK and elapsed >= EYES_SECONDS - RED_WREATH_SECONDS
+	wreath.modulate = Color("#ff4040") if final_warning else Color.WHITE
 	label.visible = phase in [Phase.WARNING, Phase.COUNTING]
 	label.text = str(target if phase == Phase.WARNING else number)
 

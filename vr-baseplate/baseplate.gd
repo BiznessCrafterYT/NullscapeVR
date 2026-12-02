@@ -541,7 +541,7 @@ func available_enemies(ignore_caps := false, ignore_level := false) -> Array[Dic
 		{"id": &"operator", "title": "Operator", "detail": "Release every button and hold still to dismiss him", 
 			"icon": preload("res://operator/Operator.png"), "min_level": OPERATOR_MIN_LEVEL, "cap": 1}, 
 		{"id": &"kolona", "title": "Kolóna", "detail": "Use an ability when her eyes open",
-			"icon": preload("res://kolona/Kolona.png"), "min_level": KOLONA.FIRST_LEVEL, "cap": 1},
+			"icon": preload("res://kolona/Kolona.png"), "min_level": KOLONA.FIRST_LEVEL, "cap": KOLONA.STACK_CAP},
 		{"id": &"mart", "title": "Mart", "detail": "The Waterimp", 
 			"icon": preload("res://mart/Mart.png"), "min_level": 1, "cap": ENEMY_CAP}, 
 	]:
@@ -1217,6 +1217,7 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0) -> void :
 			husk.add_husk()
 		&"kolona":
 			kolona = KOLONA.new()
+			kolona.stacks = maxi(1, enemy_counts[&"kolona"])
 			geometry.add_child(kolona)
 			kolona.warning.connect($SoundEffects.play_cue.bind(&"kolona_warning"))
 			kolona.counting_started.connect(on_kolona_counting)
