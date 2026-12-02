@@ -129,14 +129,13 @@ func open_stage() -> void :
 
 func draw_delusion_options(avoid: Array = []) -> void:
 	var stage: Dictionary = stages[stage_index]
-	var picked: Array = selections.get(&"delusion", [])
-	var pool: Array = stage.pool.filter(func(offer): return offer.id not in picked)
+	var pool: Array = stage.pool.duplicate()
 	pool.shuffle()
 	if not avoid.is_empty():
 		pool = pool.filter(func(offer): return offer.id not in avoid) + pool.filter(func(offer): return offer.id in avoid)
 	options.assign([
 		pool[0] if pool.size() > 0 else {},
-		{"id": &"skip_delusion", "title": "Skip" if picked.is_empty() else "Continue"},
+		{"id": &"skip_delusion", "title": "Skip"},
 		pool[1] if pool.size() > 1 else {},
 	])
 
@@ -235,9 +234,7 @@ func select(index: int) -> void :
 		return
 	if kind == &"delusion":
 		if option.id != &"skip_delusion":
-			var picked: Array = selections.get(&"delusion", [])
-			picked.append(option.id)
-			selections[&"delusion"] = picked
+			selections[&"delusion"] = option.id
 			option_picked.emit(kind)
 	elif kind != &"shop":
 		selections[kind] = option if kind == &"chaos" else option.id
@@ -249,13 +246,6 @@ func select(index: int) -> void :
 	refresh()
 	await get_tree().create_timer(2.0, false).timeout
 	confirming = false
-	if kind == &"delusion" and option.id != &"skip_delusion":
-		var picked: Array = selections[&"delusion"]
-		var stage: Dictionary = stages[stage_index]
-		if picked.size() < mini(stage.pick_limit, stage.pool.size()):
-			draw_delusion_options()
-			refresh()
-			return
 	advance_stage()
 
 

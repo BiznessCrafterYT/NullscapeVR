@@ -561,7 +561,7 @@ func intermission_stages() -> Array[Dictionary]:
 		var offers := delusion_offers(false)
 		if not offers.is_empty():
 			stages.append({"kind": &"delusion", "title": "Delusion Shop", "pool": offers,
-				"pick_limit": DUALITY.PICKS_PER_SHOP, "rerolls": DUALITY.reroll_count(offers.size())})
+				"rerolls": DUALITY.reroll_count(offers.size())})
 	elif duality_pending == &"clarity":
 		var offers := delusion_offers(true)
 		if not offers.is_empty():
@@ -581,12 +581,12 @@ func delusion_offers(removing: bool) -> Array[Dictionary]:
 func settle_duality(selections: Dictionary) -> void:
 	if duality_pending.is_empty():
 		return
-	var picks: Array = selections.get(&"delusion", [])
-	for id: StringName in picks:
-		if DELUSIONS.has(id) and not owned_delusions.has(id):
-			owned_delusions.append(id)
+	var picked: StringName = selections.get(&"delusion", &"")
+	var gained := DELUSIONS.has(picked) and not owned_delusions.has(picked)
+	if gained:
+		owned_delusions.append(picked)
 	var removed: StringName = selections.get(&"clarity", &"")
-	var changed := not picks.is_empty() or owned_delusions.has(removed)
+	var changed := gained or owned_delusions.has(removed)
 	owned_delusions.erase(removed)
 	duality_next_level = duality_activated_level + (5 if changed else randi_range(3, 4))
 	duality_pending = &""
