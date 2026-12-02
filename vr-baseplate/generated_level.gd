@@ -544,6 +544,36 @@ func query_pickup_cells(bounds: AABB, candidates: Dictionary) -> void:
 						candidates[gem] = true
 
 
+func medal_spawn_position(radius: float) -> Variant:
+	var tiles := route_tiles.duplicate()
+	tiles.shuffle()
+	var space := get_world_3d().direct_space_state
+	for tile in tiles:
+		var platforms: Array[StaticBody3D] = []
+		for child in tile.get_children():
+			if child is StaticBody3D:
+				var bounds := (child.get_child(1) as MeshInstance3D).mesh.get_aabb()
+				if minf(bounds.size.x, bounds.size.z) > radius * 4.0:
+					platforms.append(child)
+		platforms.shuffle()
+		for platform in platforms:
+			var bounds := (platform.get_child(1) as MeshInstance3D).mesh.get_aabb()
+			for attempt in 8:
+				var sample := Vector3(
+					randf_range(bounds.position.x + radius, bounds.end.x - radius),
+					bounds.end.y + radius + 0.4,
+					randf_range(bounds.position.z + radius, bounds.end.z - radius))
+				var top := platform.to_global(sample)
+				sample.y = bounds.position.y - 0.1
+				var ray := PhysicsRayQueryParameters3D.create(top, platform.to_global(sample), 1)
+				var hit := space.intersect_ray(ray)
+				if hit.get("collider") == platform and hit.normal.y >= 0.5:
+					var position := to_local(hit.position) + Vector3.UP * (radius + 0.32)
+					if not beacon_bounds.grow(radius).has_point(position):
+						return position
+	return null
+
+
 func golden_gih_color() -> Color:
 	return Color("#83eee0") if alternate_colors else Color("#ffdf3d")
 

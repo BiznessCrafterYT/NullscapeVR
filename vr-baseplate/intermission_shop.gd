@@ -2,6 +2,7 @@ extends Node3D
 
 signal upgrade_requested(id: StringName)
 signal option_picked(kind: StringName)
+signal medal_curse_picked(id: StringName)
 signal rerolled(kind: StringName)
 signal finished(selections: Dictionary)
 
@@ -101,6 +102,18 @@ func open_stage() -> void :
 	var stage: Dictionary = stages[stage_index]
 	options.clear()
 	match stage.kind:
+		&"medal_choice":
+			if eligible_choices(stages[stage_index + 1]).is_empty():
+				advance_stage()
+				return
+			options.assign([stage.pool[0], {}, stage.pool[1]])
+		&"medal_curse":
+			var pool := eligible_choices(stage)
+			if selections.get(&"medal_choice") != &"medal_curses" or pool.is_empty():
+				advance_stage()
+				return
+			pool.shuffle()
+			options.assign(pool.slice(0, 3))
 		&"delusion":
 			rerolls[&"delusion"] = stage.rerolls
 			draw_delusion_options()
@@ -149,6 +162,7 @@ func eligible_choices(stage: Dictionary) -> Array:
 	var husks := int(stage.get("husks", 0)) + int(normal_enemy == &"husk") + int(chaos_enemy == &"husk")
 	return stage.pool.filter(func(option):
 		return option.id != chaos_pick.get("id") \
+			and (stage.kind != &"curse" or option.id != selections.get(&"medal_curse")) \
 			and (has_mart or not option.get("requires_mart", false)) \
 			and (has_bell or not option.get("requires_bell", false)) \
 			and husks >= option.get("min_husks", 0))
@@ -238,7 +252,10 @@ func select(index: int) -> void :
 			option_picked.emit(kind)
 	elif kind != &"shop":
 		selections[kind] = option if kind == &"chaos" else option.id
-		option_picked.emit(option.get("category", kind))
+		if kind == &"medal_curse":
+			medal_curse_picked.emit(option.id)
+		else:
+			option_picked.emit(option.get("category", kind))
 	confirming = true
 	for slot in options.size():
 		if slot != index:

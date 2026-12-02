@@ -3,6 +3,14 @@ extends Node3D
 const PLATE_HALF_SIZE:= 10.0
 const LEVEL:= preload("res://level.tscn")
 const INTERMISSION_SHOP:= preload("res://intermission_shop.gd")
+const MEDAL := preload("res://medal.gd")
+const MEDAL_CURSES := preload("res://medal_curses.gd")
+const MEDAL_ICON := preload("res://icons/Medal.jpg")
+var medal_equipped := false
+var medal: MEDAL
+var medal_curses := MEDAL_CURSES.new()
+var medal_buttons := PackedInt32Array([0, 0])
+var previous_medal_hands := PackedVector3Array([Vector3.ZERO, Vector3.ZERO])
 const CHANCE_ALTAR:= preload("res://chance_altar.gd")
 const FLESH_MIN_LEVEL:= 5
 const SPRINGER_JUMP_SPEED_SCALE:= 1.75
@@ -35,7 +43,7 @@ var barrier_stacks := 0
 var barrier_hits := 0
 var shield_upgrade := false
 var temporary_backup := {}
-var mania_bar := Label3D.new()
+var temporary_curse_bar := Label3D.new()
 var normal_stacks := {}
 var savory_since := -1
 var spawn_center := Vector3.ZERO
@@ -209,12 +217,12 @@ func _ready() -> void :
 	menu_panel.render_priority = 120
 	menu_panel.position = Vector3(0, 0.03, -1.0)
 	head.add_child(menu_panel)
-	mania_bar.position = Vector3(0,0.34,-1.1)
-	mania_bar.pixel_size = 0.0007
-	mania_bar.font_size = 38
-	mania_bar.no_depth_test = true
-	head.add_child(mania_bar)
-	mania_bar.hide()
+	temporary_curse_bar.position = Vector3(0,0.34,-1.1)
+	temporary_curse_bar.pixel_size = 0.0007
+	temporary_curse_bar.font_size = 38
+	temporary_curse_bar.no_depth_test = true
+	head.add_child(temporary_curse_bar)
+	temporary_curse_bar.hide()
 	menu_panel.hide()
 	altar_popup = Label3D.new()
 	altar_popup.font_size = 48
@@ -343,8 +351,13 @@ func _physics_process(delta: float) -> void :
 	b_held = b_pressed
 	var left:= hands[0]
 	var x_pressed:= left.is_button_pressed(&"ax_button")
-	var wish_pressed := x_pressed and not x_held and nearby_altar is CHAOS and not menu_panel.visible
-	var aimed_boost:= x_pressed and not x_held and not wish_pressed and booster_upgrades.has(&"shark_tail")
+	var medal_input := update_medal_grab(delta)
+	var left_medal_input := medal_input.x
+	var right_medal_input := medal_input.y
+	quick_drop = quick_drop and not (right_medal_input & 1)
+	forward_boost = forward_boost and not (right_medal_input & 2)
+	var wish_pressed := not (left_medal_input & 1) and x_pressed and not x_held and nearby_altar is CHAOS and not menu_panel.visible
+	var aimed_boost:= not (left_medal_input & 1) and x_pressed and not x_held and not wish_pressed and booster_upgrades.has(&"shark_tail")
 	x_held = x_pressed
 	var menu_pressed:= left.is_button_pressed(&"menu_button")
 	var menu_edge:= menu_pressed and not menu_held
@@ -371,7 +384,8 @@ func _physics_process(delta: float) -> void :
 	cleanse_cooldown = maxf(0.0, cleanse_cooldown - delta)
 	if not in_level:
 		recover_intermission_hands()
-	port.step(delta, quick_drop and abilities_enabled, (forward_boost or aimed_boost) and abilities_enabled, aimed_boost, abilities_enabled, booster_upgrades.has(&"enhancing_thew"), b_pressed, x_pressed, concussion_remaining <= 0.0)
+	port.step(delta, quick_drop and abilities_enabled, (forward_boost or aimed_boost) and abilities_enabled, aimed_boost, abilities_enabled, booster_upgrades.has(&"enhancing_thew"), b_pressed and not (right_medal_input & 2), x_pressed and not (left_medal_input & 1), concussion_remaining <= 0.0,
+		int(bool(left_medal_input & MEDAL.GRIP_BIT)) | (int(bool(right_medal_input & MEDAL.GRIP_BIT)) << 1))
 	if port.quick_dropped:
 		cleanse_booster_debuffs()
 	if in_level:
@@ -380,7 +394,7 @@ func _physics_process(delta: float) -> void :
 			if death_black_remaining > 0.0:
 				return
 		var y_pressed:= left.is_button_pressed(&"by_button")
-		update_altar(delta, y_pressed and not altar_button_held and not menu_panel.visible, wish_pressed)
+		update_altar(delta, not (left_medal_input & 2) and y_pressed and not altar_button_held and not menu_panel.visible, wish_pressed)
 		altar_button_held = y_pressed
 		update_level(delta)
 	else:
@@ -469,6 +483,9 @@ func run_debug_action() -> void :
 			menu_panel.hide()
 			var target := debug_level
 			if target != level_number:
+				var offset := target - level_number
+				for curse in medal_curses.active:
+					curse.end_level += mini(offset, 0)
 				if target > level_number:
 					for upcoming in range(level_number + 1, target + 1):
 						if upcoming % 5 == 0: rerolls[&"enemy"] += 1
@@ -540,6 +557,21 @@ func intermission_stages() -> Array[Dictionary]:
 				"icon": preload("res://icons/Random.png")})
 		if not enemies.is_empty():
 			stages.append({"kind": &"enemy", "title": "Choose Enemy", "pool": enemies})
+	if medal_curses.pending:
+		var medal_offers: Array[Dictionary] = []
+		for offer in normal_pool():
+			if MEDAL_CURSES.VALUES.has(offer.id):
+				var label: String = offer.get("detail", "")
+				offer.detail = "%s%s+%d Golden Gihs · %d levels" % [label, "\n" if not label.is_empty() else "",
+					medal_curses.curse_payout(offer.id), MEDAL_CURSES.DURATION]
+				medal_offers.append(offer)
+		if not medal_offers.is_empty():
+			stages.append({"kind": &"medal_choice", "title": "Medal Reward", "pool": [
+				{"id": &"medal_curses", "title": "Medal Curses", "icon": MEDAL_ICON},
+				{"id": &"curse", "title": "Curses"},
+			]})
+			stages.append({"kind": &"medal_curse", "title": "Choose Medal Curse", "pool": medal_offers,
+				"has_bell": enemy_counts[&"bell"] > 0, "has_mart": enemy_counts[&"mart"] > 0, "husks": enemy_counts[&"husk"]})
 	var greater:= level_number == 10 or (level_number >= 20 and level_number % 5 == 0)
 	if level_number % 2 == 0 and not greater:
 		var curses := normal_pool()
@@ -548,7 +580,7 @@ func intermission_stages() -> Array[Dictionary]:
 				"has_bell": enemy_counts[&"bell"] > 0, "has_mart": enemy_counts[&"mart"] > 0,"husks": enemy_counts[&"husk"]})
 	if level_number % 10 in [0, 3, 5, 8]:
 		var upgrades: Array[Dictionary] = []
-		for id: StringName in [&"paycheck", &"business", &"gift_magnet", &"fanny_pack", &"shield", &"barrier"] + MOVEMENT_UPGRADES.keys() + BOOSTER_UPGRADES.keys():
+		for id: StringName in [&"paycheck", &"business", &"gift_magnet", &"medal", &"fanny_pack", &"shield", &"barrier"] + MOVEMENT_UPGRADES.keys() + BOOSTER_UPGRADES.keys():
 			var offer:= upgrade_offer(id)
 			if not offer.is_empty():
 				upgrades.append(offer)
@@ -606,7 +638,7 @@ func greater_pool(ignore_level := false) -> Array[Dictionary]:
 func chaos_pool(wished: bool) -> Array[Dictionary]:
 	var pool: Array[Dictionary] = []
 	if wished:
-		for id: StringName in [&"paycheck", &"business", &"gift_magnet", &"fanny_pack", &"shield", &"barrier"] + MOVEMENT_UPGRADES.keys() + BOOSTER_UPGRADES.keys():
+		for id: StringName in [&"paycheck", &"business", &"gift_magnet", &"medal", &"fanny_pack", &"shield", &"barrier"] + MOVEMENT_UPGRADES.keys() + BOOSTER_UPGRADES.keys():
 			var offer := base_offer(id, true)
 			if not offer.is_empty():
 				offer.cost = 0
@@ -676,6 +708,10 @@ func normal_pool(chaos := false) -> Array[Dictionary]:
 		{"id":&"bigger_marts","title":"Bigger Marts","level":1,"requires_mart":true,"icon":preload("res://icons/Bigger_Marts.png")}]:
 		if (chaos or level_number >= offer.level) and (offer.id == &"bigger_marts" or not normal_stacks.has(offer.id)):
 			curses.append(offer)
+	if not in_level:
+		curses = curses.filter(func(offer):
+			var active := medal_curses.active_count(offer.id)
+			return active == 0 or (offer.id == &"more_trihs" and more_trihs + active < 2))
 	return curses
 
 
@@ -686,6 +722,9 @@ func upgrade_offer(id: StringName) -> Dictionary:
 	return offer
 
 func base_offer(id: StringName, ignore_requirements := false) -> Dictionary:
+	if id == &"medal" and (ignore_requirements or level_number >= 5) and not medal_equipped:
+		return {"id": id, "title": "Medal", "cost": 100,
+			"detail": "Bring the Medal to the Beacon after it opens", "icon": MEDAL_ICON}
 	if id == &"fanny_pack" and (ignore_requirements or level_number >= 8) and not fanny_pack_equipped:
 		return {"id": id, "title": "Fanny Pack", "cost": 275,
 			"detail": "Triple Golden Gih yield for clearing marked tiles",
@@ -739,6 +778,7 @@ func buy_upgrade(id: StringName) -> void :
 
 func grant_upgrade(id: StringName) -> void:
 	match id:
+		&"medal": medal_equipped = true
 		&"fanny_pack": fanny_pack_equipped = true
 		&"shield": shield_upgrade = true
 		&"barrier": barrier_stacks += 1
@@ -801,7 +841,15 @@ func spend_reroll(kind: StringName) -> void :
 	rerolls[kind] -= 1
 
 
+func accept_medal_curse(id: StringName) -> void:
+	golden_gihs += medal_curses.choose(id, level_number)
+	$SoundEffects.play_cue(&"pick_curse")
+	intermission_shop.set_balance(shop_balance())
+	refresh_wrists()
+
+
 func finish_intermission(selections: Dictionary) -> void :
+	medal_curses.pending = false
 	settle_duality(selections)
 	level_selections = selections.duplicate()
 	chaos_pending = &""
@@ -848,8 +896,20 @@ func enter_level() -> void :
 	var greater: StringName = level_selections.get(&"greater",&"")
 	apply_greater(greater)
 	apply_curse(level_selections.get(&"curse",&""))
-	if greater_owned.has(&"mania"):
-		roll_mania()
+	if greater_owned.has(&"mania") or not medal_curses.active.is_empty():
+		for key in NORMAL_STATE:
+			var value = get(key)
+			temporary_backup[key] = value.duplicate() if value is Dictionary else value
+		for curse in medal_curses.active:
+			apply_curse(curse.id)
+		var timed_names := PackedStringArray()
+		for curse in medal_curses.active:
+			timed_names.append("%s (%d)" % [String(curse.id).capitalize(), curse.end_level - level_number])
+		if not timed_names.is_empty():
+			temporary_curse_bar.text = "Medal   " + "  •  ".join(timed_names)
+		if greater_owned.has(&"mania"):
+			roll_mania()
+		temporary_curse_bar.visible = not temporary_curse_bar.text.is_empty()
 	geometry.scattered = normal_stacks.has(&"scattered_gihs")
 	barrier_hits = barrier_stacks
 	shields = int(shield_upgrade)
@@ -865,6 +925,8 @@ func enter_level() -> void :
 	geometry.fanny_pack_tile_completed.connect(add_fanny_pack_bonus)
 	geometry.all_golden_gihs_collected.connect($SoundEffects.play_cue.bind(&"all_gold"))
 	geometry.beacon_opened.connect($SoundEffects.start_beacon)
+	if medal_equipped:
+		geometry.beacon_opened.connect(spawn_medal, CONNECT_ONE_SHOT)
 	port.gravity_scale = 1.0 - (0.14 if lower_gravity else 0.0) + (0.2 if higher_gravity else 0.0)
 	spawn_center = geometry.get_node("Spawn").global_position
 	spawn_angle = 0.0
@@ -927,9 +989,6 @@ func apply_curse(curse: StringName) -> void:
 
 
 func roll_mania() -> void:
-	for key in NORMAL_STATE:
-		var value = get(key)
-		temporary_backup[key] = value.duplicate() if value is Dictionary else value
 	var rolled := []
 	var names := PackedStringArray()
 	for i in 2:
@@ -939,8 +998,10 @@ func roll_mania() -> void:
 		apply_curse(option.id)
 		rolled.append(option.id)
 		names.append(option.title)
-	mania_bar.text = "Mania   " + "  •  ".join(names)
-	mania_bar.visible = not names.is_empty()
+	if not names.is_empty():
+		if not temporary_curse_bar.text.is_empty():
+			temporary_curse_bar.text += "\n"
+		temporary_curse_bar.text += "Mania   " + "  •  ".join(names)
 
 func spend_barrier() -> bool:
 	if barrier_hits == 0: return false
@@ -1425,8 +1486,10 @@ func shield_blocks_hit() -> bool:
 
 
 func make_intermission(lobby:= false, game_over:= false) -> void :
+	medal_curses.expire(level_number)
 	var stages:= intermission_stages()
 	if stages.is_empty():
+		medal_curses.pending = false
 		settle_duality({})
 		enter_level()
 		return
@@ -1441,11 +1504,12 @@ func make_intermission(lobby:= false, game_over:= false) -> void :
 	make_plate()
 	intermission_shop = INTERMISSION_SHOP.new()
 	geometry.add_child(intermission_shop)
-	intermission_shop.setup(stages, shop_balance(), rerolls, desktop_preview)
 	intermission_shop.upgrade_requested.connect(buy_upgrade)
 	intermission_shop.rerolled.connect(spend_reroll)
 	intermission_shop.option_picked.connect(play_shop_pick)
-	intermission_shop.finished.connect(finish_intermission)
+	intermission_shop.medal_curse_picked.connect(accept_medal_curse)
+	intermission_shop.finished.connect(finish_intermission, CONNECT_DEFERRED)
+	intermission_shop.setup(stages, shop_balance(), rerolls, desktop_preview)
 	if desktop_preview:
 		rig.position = Vector3.ZERO
 		head.position = Vector3(0, 1.65, 3.0)
@@ -1460,7 +1524,9 @@ func discard_geometry() -> void :
 		set(key,temporary_backup[key])
 	temporary_backup.clear()
 	port.gravity_scale = 1.0 - (0.14 if lower_gravity else 0.0) + (0.2 if higher_gravity else 0.0)
-	mania_bar.hide()
+	temporary_curse_bar.hide()
+	temporary_curse_bar.text = ""
+	medal = null
 	fields = null
 	spawn_pad = null
 	husk = null
@@ -1488,6 +1554,67 @@ func discard_geometry() -> void :
 		geometry.queue_free()
 	geometry = null
 	intermission_shop = null
+
+
+func spawn_medal(_beacon_position: Vector3) -> void:
+	var spot = geometry.medal_spawn_position(MEDAL.RADIUS)
+	if spot == null:
+		return
+	medal = MEDAL.new()
+	medal.position = spot
+	medal.rotation.x = PI / 2.0
+	geometry.add_child(medal)
+	medal.previous_position = spot
+	# Do not treat buttons held when the Medal appears as new grab inputs.
+	for i in hands.size():
+		medal_buttons[i] = MEDAL.buttons(hands[i])
+		previous_medal_hands[i] = hands[i].position
+
+
+func update_medal_grab(delta: float) -> Vector2i:
+	var consumed := Vector2i.ZERO
+	if not is_instance_valid(medal):
+		return consumed
+	for i in hands.size():
+		var hand := hands[i]
+		var current := MEDAL.buttons(hand) if hand.get_is_active() else 0
+		var pressed := current & ~medal_buttons[i]
+		var tracked_motion := tracking_origin.global_basis * ((hand.position - previous_medal_hands[i]) / delta)
+		medal_buttons[i] = current
+		previous_medal_hands[i] = hand.position
+		if medal.holder == i:
+			consumed[i] = medal.grab_button
+			if (current & medal.grab_button) == 0:
+				medal.release(rig.velocity + (tracked_motion if hand.get_is_active() else Vector3.ZERO))
+		elif medal.holder == -1 and pressed != 0 and hand_visuals[i].visible and not menu_panel.visible:
+			var hand_position := hand_visuals[i].global_position
+			if medal.touches_hand(hand_position, HAND_SIZE.x * 0.5):
+				medal.freeze = true
+				medal.holder = i
+				medal.grab_button = pressed & -pressed
+				consumed[i] = medal.grab_button
+				medal.follow_hand(hand_position, hand.global_basis)
+	return consumed
+
+
+func update_medal_delivery() -> void:
+	if not is_instance_valid(medal):
+		return
+	if medal.holder >= 0:
+		var i := medal.holder
+		medal.follow_hand(hand_visuals[i].global_position, hands[i].global_basis)
+	var point: Vector3 = geometry.to_local(medal.global_position)
+	# Test the traveled segment so a fast throw cannot skip over the Beacon.
+	if geometry.beacon_bounds.has_point(point) or geometry.beacon_bounds.intersects_segment(medal.previous_position, point) != null:
+		golden_gihs += medal_curses.beacon_payout()
+		medal_curses.pending = true
+		$SoundEffects.play_cue(&"all_gold")
+		refresh_wrists()
+	elif not geometry.is_below_void(medal.global_position):
+		medal.previous_position = point
+		return
+	medal.queue_free()
+	medal = null
 
 
 func try_beacon(player_position: Vector3) -> void :
@@ -1590,6 +1717,8 @@ func start_death_audio(cue: StringName) -> void :
 
 
 func reset_after_death() -> void :
+	medal_equipped = false
+	medal_curses = MEDAL_CURSES.new()
 	owned_delusions.clear()
 	duality_pending = &""
 	duality_next_level = DUALITY.FIRST_LEVEL
@@ -1790,6 +1919,7 @@ func update_level(delta: float) -> void :
 				geometry.collect_in_bounds(bell.gift_bounds())
 	geometry.collect_near(body_probes, hand_probes, collection_radius, delta, 0.5 * gift_magnet_stacks)
 	apply_bell_visuals()
+	update_medal_delivery()
 	try_beacon(waist)
 
 
