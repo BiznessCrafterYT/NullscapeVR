@@ -1347,7 +1347,7 @@ func activate_duality(altar: DUALITY) -> void:
 		altar.consume()
 		nearby_altar = null
 		# Keep the last echoable altar as Echo's target.
-		$SoundEffects.play_cue(&"altar_activate")
+		$SoundEffects.play_cue(&"duality_altar_activate")
 		altar_popup.text = "Next intermission: Clarity" if use_wish else "Next intermission: Delusion Shop"
 	altar_result_time = ALTAR_POPUP_SECONDS
 	altar_popup.show()
@@ -1383,7 +1383,7 @@ func activate_chaos(altar: CHAOS, wished := false) -> void:
 	nearby_altar = null
 	chaos_pending = &"wish" if wished else &"chaos"
 	# Keep the previous echoable altar as Echo's target.
-	$SoundEffects.play_cue(&"altar_activate")
+	$SoundEffects.play_cue(&"chaos_altar_activate")
 	altar_popup.text = "Next intermission: Chaos Shop" + (" · Free upgrade" if wished else "")
 	altar_result_time = ALTAR_POPUP_SECONDS
 	altar_popup.show()

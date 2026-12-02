@@ -14,6 +14,8 @@ const CUES:= {
 	&"operator_ticking": preload("res://operator/Operator_Ticking.ogg"), 
 	&"operator_spawn": preload("res://operator/Operator_Spawn.ogg"), 
 	&"trih_explosion": preload("res://sfx/TripmineExplosion.ogg"), 
+	&"chaos_altar_activate": preload("res://sfx/ChaosAltar_Active.ogg"),
+	&"duality_altar_activate": preload("res://sfx/Duality_altar_activation.ogg"),
 	&"altar_activate": preload("res://sfx/AltarActivate.ogg"), 
 	&"pick_enemy": preload("res://sfx/Pick-enemy.ogg"), 
 	&"pick_curse": preload("res://sfx/Pick-Curse.ogg"), 
