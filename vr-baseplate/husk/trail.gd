@@ -1,6 +1,6 @@
 extends Node3D
 
-const RADIUS:= 0.1
+const RADIUS:= 0.3
 const WARNING_FRAMES:= [preload("res://husk/warning0.png"), preload("res://husk/warning1.png")]
 var spacing:= 1.2
 var base_height:= 0.55
