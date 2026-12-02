@@ -46,7 +46,7 @@ func _ready() -> void :
 	add_child(sprite)
 
 
-func advance(delta: float, poses: PackedVector3Array, buttons_held: bool, tracking_ok: bool) -> void :
+func advance(delta: float, poses: PackedVector3Array, buttons_held: bool, tracking_ok: bool, can_appear := true) -> void :
 	var still:= tracking_ok and not buttons_held and previous_positions.size() == poses.size()
 	if still:
 		for index in poses.size():
@@ -57,6 +57,9 @@ func advance(delta: float, poses: PackedVector3Array, buttons_held: bool, tracki
 
 	remaining -= delta
 	if tick == 0:
+		if not can_appear:
+			remaining = maxf(0.0, remaining)
+			return
 		if remaining > 0.0:
 			return
 		remaining += randf_range(15.0, 20.0)

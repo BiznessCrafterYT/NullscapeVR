@@ -67,6 +67,7 @@ func step(delta: float, quick_drop: bool = false, forward_boost: bool = false, f
 	if charged_boost:
 		quick_dropped = false
 		if step_charged_boost(delta, forward_boost, full_direction, b_held, x_held, grounded, abilities_enabled, double_jump_enabled):
+			boost_active_this_step = true
 			return
 	move_player(delta, quick_drop, - head.global_basis.z if forward_boost and not charged_boost else Vector3.ZERO, full_direction, double_jump_enabled)
 

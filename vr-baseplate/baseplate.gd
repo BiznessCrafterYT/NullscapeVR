@@ -64,6 +64,9 @@ var shield_shells: Array[MeshInstance3D] = []
 var shield_material:= StandardMaterial3D.new()
 var mart_and_springer:= false
 const OPERATOR:= preload("res://operator/encounter.gd")
+const KOLONA := preload("res://kolona/encounter.gd")
+var kolona: KOLONA
+var wings_active := false
 const OPERATOR_MIN_LEVEL:= 5
 const OPERATOR_DEATH_SECONDS:= 0.5
 const OPERATOR_BUTTONS:= [&"trigger_click", &"grip_click", &"primary_click", &"secondary_click", 
@@ -123,7 +126,7 @@ const RANDOM_ENEMY_CAP:= 45
 const HUSK:= preload("res://husk/trail.gd")
 var husk: HUSK
 var husk_curses:= {}
-var enemy_counts:= {&"bell": 0, &"mart": 0, &"telefragger": 0, &"flesh": 0, &"husk": 0, &"operator": 0, &"random": 0}
+var enemy_counts:= {&"bell": 0, &"mart": 0, &"telefragger": 0, &"flesh": 0, &"husk": 0, &"operator": 0, &"kolona": 0, &"random": 0}
 var more_ringing:= false
 var mighty_gong:= false
 const CONCUSSION_SECONDS:= 7.0
@@ -387,6 +390,11 @@ func _physics_process(delta: float) -> void :
 	if port.quick_dropped:
 		cleanse_booster_debuffs()
 	if in_level:
+		if is_instance_valid(kolona):
+			var ability_active: bool = abilities_enabled and (port.quick_dropped or port.boost_active_this_step or port.patch_hand >= 0 or wings_active)
+			update_kolona(delta, ability_active)
+			if death_black_remaining > 0.0:
+				return
 		if is_instance_valid(operator_encounter):
 			update_operator(delta)
 			if death_black_remaining > 0.0:
@@ -532,11 +540,15 @@ func available_enemies(ignore_caps := false, ignore_level := false) -> Array[Dic
 		{"id": &"husk", "title": "Husk", "detail": "Follows your hand trail", "icon": preload("res://husk/Husk_Icon.png"), "min_level": 1, "cap": ENEMY_CAP}, 
 		{"id": &"operator", "title": "Operator", "detail": "Release every button and hold still to dismiss him", 
 			"icon": preload("res://operator/Operator.png"), "min_level": OPERATOR_MIN_LEVEL, "cap": 1}, 
+		{"id": &"kolona", "title": "Kolóna", "detail": "Use an ability when her eyes open",
+			"icon": preload("res://kolona/Kolona.png"), "min_level": KOLONA.FIRST_LEVEL, "cap": 1},
 		{"id": &"mart", "title": "Mart", "detail": "The Waterimp", 
 			"icon": preload("res://mart/Mart.png"), "min_level": 1, "cap": ENEMY_CAP}, 
 	]:
 		var random_capped: bool = enemy_counts[&"random"] >= RANDOM_ENEMY_CAP
 		var eligible: bool = enemy.id == &"mart" if random_capped else enemy_counts[enemy.id] < enemy.cap
+		if enemy.id == &"kolona" and selected_class == "Prisoner":
+			continue
 		if (ignore_level or level_number >= enemy.min_level) and (eligible or ignore_caps):
 			enemies.append(enemy)
 	return enemies
@@ -1017,7 +1029,7 @@ func temporary_enemies(count: int) -> void:
 	slots.shuffle()
 	for i in count:
 		var pool := available_enemies(true,true)
-		pool = pool.filter(func(o): return o.id != &"cadence" and (o.id != &"operator" or not is_instance_valid(operator_encounter)))
+		pool = pool.filter(func(o): return o.id != &"cadence" and encounter_can_spawn(o.id))
 		if pool.is_empty(): return
 		spawn_enemy(pool.pick_random().id,spawn_point(slots[i%8]))
 
@@ -1030,7 +1042,7 @@ func spawn_budgeted_enemies(points: int) -> void:
 	slots.shuffle()
 	var spawned := 0
 	while points >= 2:
-		var affordable := pool.filter(func(o): return maxi(2,o.min_level) <= points and (o.id != &"operator" or not is_instance_valid(operator_encounter)))
+		var affordable := pool.filter(func(o): return maxi(2,o.min_level) <= points and encounter_can_spawn(o.id))
 		if affordable.is_empty(): break
 		var pick: Dictionary = affordable.pick_random()
 		points -= maxi(2,pick.min_level)
@@ -1118,14 +1130,25 @@ func spawn_level_enemies() -> void :
 	var tele_count: int = enemy_counts[&"telefragger"]
 	var husk_count: int = enemy_counts[&"husk"]
 	var has_operator: bool = malfunction or enemy_counts[&"operator"] > 0
+	var has_kolona: bool = enemy_counts[&"kolona"] > 0
+	var random_enemies := [0, 1, 2, 3, 4]
+	if level_number >= OPERATOR_MIN_LEVEL and not has_operator:
+		random_enemies.append(5)
+	if level_number >= KOLONA.FIRST_LEVEL and not has_kolona and selected_class != "Prisoner":
+		random_enemies.append(6)
 	for i in enemy_counts[&"random"]:
-		match randi_range(0, 5 if level_number >= OPERATOR_MIN_LEVEL and not has_operator else 4):
+		match random_enemies.pick_random():
 			0: bell_count += 1
 			1: mart_count += 1
 			2: tele_count += 1
 			3: flesh_count += 1
 			4: husk_count += 1
-			5: has_operator = true
+			5:
+				has_operator = true
+				random_enemies.erase(5)
+			6:
+				has_kolona = true
+				random_enemies.erase(6)
 	if greater_owned.has(&"trap_card"):
 		var counts := [bell_count,mart_count,flesh_count,tele_count,husk_count]
 		var eligible := []
@@ -1143,6 +1166,8 @@ func spawn_level_enemies() -> void :
 		spawn_enemy(&"husk", Vector3.ZERO)
 	if has_operator:
 		spawn_enemy(&"operator", Vector3.ZERO)
+	if has_kolona:
+		spawn_enemy(&"kolona", Vector3.ZERO)
 	var starts: Array[Vector3] = []
 	var slots:= range(8)
 	while starts.size() < flesh_count + tele_count + mart_count:
@@ -1165,7 +1190,16 @@ func spawn_level_enemies() -> void :
 		temporary_enemies(mini(8,floori(level_number/5.0)))
 
 
+func encounter_can_spawn(kind: StringName) -> bool:
+	match kind:
+		&"operator": return not is_instance_valid(operator_encounter)
+		&"kolona": return not is_instance_valid(kolona) and selected_class != "Prisoner"
+	return true
+
+
 func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0) -> void :
+	if not encounter_can_spawn(kind):
+		return
 	match kind:
 		&"husk":
 			if husk == null:
@@ -1181,9 +1215,15 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0) -> void :
 				husk.loop_stream.set("loop", true)
 				geometry.add_child(husk)
 			husk.add_husk()
+		&"kolona":
+			kolona = KOLONA.new()
+			geometry.add_child(kolona)
+			kolona.warning.connect($SoundEffects.play_cue.bind(&"kolona_warning"))
+			kolona.counting_started.connect(on_kolona_counting)
+			kolona.attack_started.connect(on_kolona_attack)
+			kolona.cleared.connect($SoundEffects.play_cue.bind(&"kolona_clear"))
+			kolona.failed.connect(end_run.bind(&"kolona_kill"))
 		&"operator":
-			if is_instance_valid(operator_encounter):
-				return
 			operator_encounter = OPERATOR.new()
 			operator_encounter.voidbound = malfunction
 			geometry.add_child(operator_encounter)
@@ -1238,7 +1278,32 @@ func update_operator(delta: float) -> void :
 		pressed = pressed or controller.get_vector2(&"primary").length_squared() > 0.04
 		pressed = pressed or controller.get_vector2(&"secondary").length_squared() > 0.04
 	var tracked:= hand_visuals[0].visible and hand_visuals[1].visible
-	operator_encounter.advance(delta, positions, pressed, tracked)
+	operator_encounter.advance(delta, positions, pressed, tracked, not is_instance_valid(kolona) or not kolona.is_active())
+
+
+func update_kolona(delta: float, ability_active: bool) -> void:
+	var audio = $SoundEffects
+	if selected_class == "Prisoner":
+		if kolona.is_active():
+			kolona.hide_encounter()
+			for cue in [&"kolona_warning", &"kolona_counting", &"kolona_attack", &"kolona_clear"]:
+				audio.players[cue].stop()
+		return
+	var heavy: bool = infection and infection.severity >= 2
+	for cue in [&"kolona_warning", &"kolona_counting", &"kolona_attack"]:
+		audio.players[cue].stream_paused = heavy
+	var operator_idle := not is_instance_valid(operator_encounter) or operator_encounter.tick == 0
+	kolona.advance(delta, operator_idle, heavy, ability_active)
+
+
+func on_kolona_counting() -> void:
+	$SoundEffects.players[&"kolona_warning"].stop()
+	$SoundEffects.play_cue(&"kolona_counting")
+
+
+func on_kolona_attack() -> void:
+	$SoundEffects.players[&"kolona_counting"].stop()
+	$SoundEffects.play_cue(&"kolona_attack")
 
 
 func on_operator_beat(number: int) -> void :
@@ -1282,7 +1347,7 @@ func altar_enemy_position(index: int, count: int) -> Vector3:
 
 
 func altar_enemy_pool() -> Array[Dictionary]:
-	return available_enemies().filter( func(enemy): return enemy.id != &"operator" or not is_instance_valid(operator_encounter))
+	return available_enemies().filter(func(enemy): return encounter_can_spawn(enemy.id))
 
 
 func chance_effects() -> Array[StringName]:
@@ -1531,6 +1596,9 @@ func discard_geometry() -> void :
 	spawn_pad = null
 	husk = null
 	operator_encounter = null
+	kolona = null
+	for cue in [&"kolona_warning", &"kolona_counting", &"kolona_attack", &"kolona_clear"]:
+		$SoundEffects.players[cue].stop()
 	nearby_altar = null
 	altar_result_time = 0.0
 	golden_multiplier = float(INITIAL_GOLDEN_MULTIPLIER) + business_stacks * 0.25
@@ -1689,6 +1757,8 @@ func end_run(death_cue: StringName, bell_death:= false, operator_flash:= false) 
 		start_death_audio(death_cue)
 	menu_panel.hide()
 	concussion_stars.hide()
+	if is_instance_valid(kolona):
+		kolona.hide_encounter()
 	death_fade_duration = 0.25 if bell_death else 0.125
 	operator_death = operator_flash
 	var voidbound_death:= death_cue == &"vbo_fail"
@@ -1799,6 +1869,7 @@ func update_tracking(delta: float, medal_blocks_abilities: bool) -> void :
 				raised_hands += 1
 	just_raised = not arms_up and raised_hands == hands.size()
 	arms_up = raised_hands == hands.size()
+	wings_active = false
 	if not medal_blocks_abilities:
 		update_wing_momentum(delta)
 	update_gih_wrist()
@@ -1813,6 +1884,7 @@ func update_wing_momentum(delta: float) -> void :
 	if grounded:
 		wing_recoverable_speed = 0.0
 	var wing_pose:= wings and concussion_remaining <= 0.0 and not grounded and wing_sticks_active(hands[0].get_vector2(&"primary"), hands[1].get_vector2(&"primary"))
+	wings_active = wing_pose
 	if wing_pose:
 		var look:= - head.global_basis.z
 		var facing:= Vector2(look.x, look.z).normalized()
@@ -2113,6 +2185,9 @@ func apply_concussion_from_bell() -> void :
 
 
 func _process(delta: float) -> void :
+	if is_instance_valid(kolona):
+		var fleshed: bool = infection and infection.severity > 0
+		kolona.present(hand_visuals[0].global_position, head, fleshed)
 	if is_instance_valid(operator_encounter):
 		operator_encounter.place_sprite(hand_visuals[0].global_position, head.global_basis, Engine.get_process_frames())
 	altar_result_time = maxf(0.0, altar_result_time - delta)

@@ -19,6 +19,7 @@ var collider_center_depth:= 0.25
 
 const BOOST_WINDUP:= 0.15
 var quick_dropped:= false
+var boost_active_this_step := false
 var hourglass_equipped:= false
 var max_air_jumps:= 0
 var air_jumps:= 0
@@ -172,7 +173,8 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 		var forward_speed:= player.velocity.dot(forward)
 		boost_impulse = forward * (5.0 * pow(2.0, - forward_speed / 10.0))
 		boost_elapsed = 0.0
-	if boost_elapsed < BOOST_WINDUP:
+	boost_active_this_step = boost_elapsed < BOOST_WINDUP
+	if boost_active_this_step:
 		var previous:= smoothstep(0.0, BOOST_WINDUP, boost_elapsed)
 		boost_elapsed = minf(BOOST_WINDUP, boost_elapsed + delta)
 		player.velocity += boost_impulse * (smoothstep(0.0, BOOST_WINDUP, boost_elapsed) - previous)
