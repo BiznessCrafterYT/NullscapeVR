@@ -1591,12 +1591,12 @@ func update_medal_grab(delta: float) -> bool:
 		medal.align_carry_shape(hands[medal.holder].global_basis)
 	return was_holding or medal.holder >= 0
 
-func update_medal_delivery() -> void:
+func update_medal_delivery(player_entered: bool) -> void:
 	if not is_instance_valid(medal):
 		return
 	var point := medal.global_position
 	# Test the traveled segment so a fast throw cannot skip over the Beacon.
-	if geometry.beacon_crossed(medal.previous_position, point):
+	if (player_entered and medal.holder >= 0) or geometry.beacon_crossed(medal.previous_position, point):
 		golden_gihs += medal_curses.beacon_payout()
 		medal_curses.pending = true
 		$SoundEffects.play_cue(&"all_gold")
@@ -1610,7 +1610,11 @@ func update_medal_delivery() -> void:
 
 
 func try_beacon(player_position: Vector3) -> void :
-	if not in_level or not geometry.beacon_contains(player_position):
+	if not in_level:
+		return
+	var player_entered: bool = geometry.beacon_contains(player_position)
+	update_medal_delivery(player_entered)
+	if not player_entered:
 		return
 	$SoundEffects.play_cue(&"beacon_enter")
 	golden_gihs += 50 * paycheck_stacks
@@ -1912,7 +1916,6 @@ func update_level(delta: float) -> void :
 				geometry.collect_in_bounds(bell.gift_bounds())
 	geometry.collect_near(body_probes, hand_probes, collection_radius, delta, 0.5 * gift_magnet_stacks)
 	apply_bell_visuals()
-	update_medal_delivery()
 	try_beacon(waist)
 
 
