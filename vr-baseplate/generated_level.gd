@@ -2,6 +2,7 @@ extends Node3D
 
 signal gihs_changed(total: int)
 signal golden_gihs_collected(amount: int)
+signal fanny_pack_tile_completed(gift_amount: int)
 signal all_golden_gihs_collected
 signal beacon_opened(world_position: Vector3)
 
@@ -53,6 +54,9 @@ var intermission_choices: Dictionary = {}
 var total := 0
 var required_gihs := 0
 var golden_gihs_picked_up := 0
+var fanny_pack_equipped := false
+# Each pair holds the original and remaining Golden Gih counts.
+var fanny_pack_tiles: Dictionary[Node3D, Vector2i] = {}
 var beacon_open := false
 var beacon_bounds := AABB()
 var lowest_map_y := INF
@@ -540,9 +544,15 @@ func query_pickup_cells(bounds: AABB, candidates: Dictionary) -> void:
 						candidates[gem] = true
 
 
+func golden_gih_color() -> Color:
+	return Color("#83eee0") if alternate_colors else Color("#ffdf3d")
+
+
 func update_pickup_colors() -> void:
+	for tile in fanny_pack_tiles:
+		tint_fanny_pack_tile(tile, golden_gih_color())
 	black_glow.set_shader_parameter("tint", Color("#ff9f50") if alternate_colors else Color("#a44cff"))
-	golden_glow.set_shader_parameter("tint", Color("#83eee0") if alternate_colors else Color("#ffdf3d"))
+	golden_glow.set_shader_parameter("tint", golden_gih_color())
 	trih_glow.set_shader_parameter("tint", Color("#ffdf3d") if alternate_colors else Color("#ff39bd"))
 	trih_material.albedo_color = Color("#d7a820") if alternate_colors else Color("#360c50")
 
@@ -629,17 +639,31 @@ func collect_in_bounds(bounds: AABB) -> void:
 
 func collect_matching(candidates: Dictionary, matches: Callable) -> void:
 	var collected := 0
+	var completed_tiles: Array[int] = []
 	for gem in candidates:
 		if gem.visible and not trihs.has(gem) and matches.call(gem):
 			gem.hide()
 			drifting_pickups.erase(gem)
 			collected += 1
+			if beacon_open:
+				var tile := gem.get_parent() as Node3D
+				if fanny_pack_tiles.has(tile):
+					var counts: Vector2i = fanny_pack_tiles[tile]
+					counts.y -= 1
+					if counts.y == 0:
+						fanny_pack_tiles.erase(tile)
+						tint_fanny_pack_tile(tile, Color("#353535"))
+						completed_tiles.append(counts.x)
+					else:
+						fanny_pack_tiles[tile] = counts
 
 	if collected == 0:
 		return
 	if beacon_open:
 		golden_gihs_picked_up += collected
 		golden_gihs_collected.emit(collected)
+		for gift_amount in completed_tiles:
+			fanny_pack_tile_completed.emit(gift_amount)
 		if golden_gihs_picked_up == required_gihs:
 			all_golden_gihs_collected.emit()
 		return
@@ -660,6 +684,8 @@ func open_beacon() -> void:
 		visual.material_override = golden_gih_material
 		visual.get_child(0).material_override = golden_glow
 		gem.show()
+	if fanny_pack_equipped:
+		mark_fanny_pack_tiles()
 
 	var beacon := MeshInstance3D.new()
 	var mesh := BoxMesh.new()
@@ -676,6 +702,26 @@ func open_beacon() -> void:
 	beacon_opened.emit($Spawn.global_position)
 
 
+func mark_fanny_pack_tiles() -> void:
+	var counts: Dictionary[Node3D, int] = {}
+	for gem in pickups:
+		var tile := gem.get_parent() as Node3D
+		counts[tile] = counts.get(tile, 0) + 1
+	var tiles := counts.keys()
+	tiles.shuffle()
+	for tile: Node3D in tiles.slice(0, roundi(route_tiles.size() * 0.2)):
+		var count: int = counts[tile]
+		fanny_pack_tiles[tile] = Vector2i(count, count)
+		tint_fanny_pack_tile(tile, golden_gih_color())
+
+
+func tint_fanny_pack_tile(tile: Node3D, color: Color) -> void:
+	for body in tile.get_children():
+		if body is StaticBody3D:
+			var surface := body.get_child(1) as MeshInstance3D
+			surface.set_instance_shader_parameter("fanny_pack_tint", color)
+
+
 func beacon_contains(world_position: Vector3) -> bool:
 	return beacon_open and beacon_bounds.has_point(to_local(world_position))
 
@@ -689,7 +735,7 @@ func apply_bell_visuals(wave: float, overtuned: float) -> void:
 	var whitening := 1.0 - (1.0 - wave * 0.9) * (1.0 - overtuned)
 	tile_material.set_shader_parameter("whitening", whitening)
 	gih_material.albedo_color = Color.BLACK.lerp(Color.WHITE, whitening)
-	var gold := Color("#83eee0") if alternate_colors else Color("#ffdf3d")
+	var gold := golden_gih_color()
 	golden_gih_material.albedo_color = gold.lerp(Color.WHITE, whitening)
 
 

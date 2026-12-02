@@ -175,6 +175,7 @@ const MOVEMENT_UPGRADES:= {
 }
 var movement_upgrade_stacks: Dictionary = {}
 var gift_magnet_stacks:= 0
+var fanny_pack_equipped := false
 var rerolls:= {&"enemy": 2, &"curse": 3}
 var alternate_colors:= false
 var menu_held:= false
@@ -547,7 +548,7 @@ func intermission_stages() -> Array[Dictionary]:
 				"has_bell": enemy_counts[&"bell"] > 0, "has_mart": enemy_counts[&"mart"] > 0,"husks": enemy_counts[&"husk"]})
 	if level_number % 10 in [0, 3, 5, 8]:
 		var upgrades: Array[Dictionary] = []
-		for id: StringName in [&"paycheck", &"business", &"gift_magnet",&"shield",&"barrier"] + MOVEMENT_UPGRADES.keys() + BOOSTER_UPGRADES.keys():
+		for id: StringName in [&"paycheck", &"business", &"gift_magnet", &"fanny_pack", &"shield", &"barrier"] + MOVEMENT_UPGRADES.keys() + BOOSTER_UPGRADES.keys():
 			var offer:= upgrade_offer(id)
 			if not offer.is_empty():
 				upgrades.append(offer)
@@ -605,7 +606,7 @@ func greater_pool(ignore_level := false) -> Array[Dictionary]:
 func chaos_pool(wished: bool) -> Array[Dictionary]:
 	var pool: Array[Dictionary] = []
 	if wished:
-		for id: StringName in [&"paycheck", &"business", &"gift_magnet", &"shield", &"barrier"] + MOVEMENT_UPGRADES.keys() + BOOSTER_UPGRADES.keys():
+		for id: StringName in [&"paycheck", &"business", &"gift_magnet", &"fanny_pack", &"shield", &"barrier"] + MOVEMENT_UPGRADES.keys() + BOOSTER_UPGRADES.keys():
 			var offer := base_offer(id, true)
 			if not offer.is_empty():
 				offer.cost = 0
@@ -685,6 +686,10 @@ func upgrade_offer(id: StringName) -> Dictionary:
 	return offer
 
 func base_offer(id: StringName, ignore_requirements := false) -> Dictionary:
+	if id == &"fanny_pack" and (ignore_requirements or level_number >= 8) and not fanny_pack_equipped:
+		return {"id": id, "title": "Fanny Pack", "cost": 275,
+			"detail": "Triple Golden Gih yield for clearing marked tiles",
+			"icon": preload("res://icons/Fanny_Pack.png")}
 	if id == &"shield" and (ignore_requirements or level_number >= 15) and not shield_upgrade:
 		return {"id":id,"title":"Shield","cost":2000}
 	if id == &"barrier" and (ignore_requirements or level_number >= 10) and barrier_stacks < 2:
@@ -734,6 +739,7 @@ func buy_upgrade(id: StringName) -> void :
 
 func grant_upgrade(id: StringName) -> void:
 	match id:
+		&"fanny_pack": fanny_pack_equipped = true
 		&"shield": shield_upgrade = true
 		&"barrier": barrier_stacks += 1
 		&"ninja_belt", &"shark_tail", &"miniature_hourglass", &"double_jump", &"pocket_bell", &"grace_wings", &"matrix_tetrahedron", &"enhancing_thew":
@@ -850,11 +856,13 @@ func enter_level() -> void :
 	update_shield_visuals()
 	if savory_since >= 0:
 		golden_multiplier += 0.15 + 0.05 * floori((level_number - savory_since) / 5.0)
+	geometry.fanny_pack_equipped = fanny_pack_equipped
 	geometry.trih_multiplier = (1 << more_trihs) if level_number >= 5 else 0
 	geometry.trih_scale = 1.3 if bigger_trihs else 1.0
 	add_child(geometry)
 	geometry.gihs_changed.connect(on_gihs_changed)
 	geometry.golden_gihs_collected.connect(add_golden_gihs)
+	geometry.fanny_pack_tile_completed.connect(add_fanny_pack_bonus)
 	geometry.all_golden_gihs_collected.connect($SoundEffects.play_cue.bind(&"all_gold"))
 	geometry.beacon_opened.connect($SoundEffects.start_beacon)
 	port.gravity_scale = 1.0 - (0.14 if lower_gravity else 0.0) + (0.2 if higher_gravity else 0.0)
@@ -1618,6 +1626,7 @@ func reset_after_death() -> void :
 	paycheck_stacks = 1
 	business_stacks = 0
 	gift_magnet_stacks = 0
+	fanny_pack_equipped = false
 	movement_upgrade_stacks.clear()
 	booster_upgrades.clear()
 	port.hourglass_equipped = false
@@ -1876,6 +1885,15 @@ func on_gihs_changed(_total: int) -> void :
 
 func add_golden_gihs(amount: int) -> void :
 	$SoundEffects.play_cue(&"golden_gih")
+	credit_golden_gihs(amount)
+
+
+func add_fanny_pack_bonus(gift_amount: int) -> void:
+	$SoundEffects.play_cue(&"fanny_pack")
+	credit_golden_gihs(gift_amount * 2)
+
+
+func credit_golden_gihs(amount: int) -> void:
 	golden_remainder += amount * golden_multiplier
 	var earned:= floori(golden_remainder)
 	golden_remainder -= earned

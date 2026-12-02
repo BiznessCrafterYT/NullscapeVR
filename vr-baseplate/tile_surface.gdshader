@@ -3,6 +3,7 @@ shader_type spatial;
 uniform bool fleshed = false;
 uniform sampler2D flesh_texture : source_color, repeat_enable, filter_linear_mipmap;
 uniform float whitening = 0.0;
+instance uniform vec4 fanny_pack_tint : source_color = vec4(0.0);
 
 varying vec3 tile_position;
 varying float top;
@@ -26,5 +27,8 @@ void fragment() {
 		vec3 n = abs(normalize(cross(dFdx(tile_position), dFdy(tile_position))));
 		vec2 plane = n.y >= max(n.x, n.z) ? tile_position.xz : (n.x > n.z ? tile_position.zy : tile_position.xy);
 		ALBEDO = texture(flesh_texture, plane / 1.3716).rgb;
+	}
+	if (fanny_pack_tint.a > 0.0) {
+		ALBEDO = mix(fanny_pack_tint.rgb, vec3(1.0), whitening);
 	}
 }

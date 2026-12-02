@@ -27,6 +27,7 @@ const CUES:= {
 	&"player_death": preload("res://sfx/Player_Death.ogg"), 
 	&"gih": preload("res://sfx/GiftCollect.ogg"), 
 	&"golden_gih": preload("res://sfx/GoldGiftCollect.ogg"), 
+	&"fanny_pack": preload("res://sfx/AllGoldGifts.ogg"),
 	&"all_gold": preload("res://sfx/AllGoldGifts.ogg"), 
 	&"beacon_spawn": preload("res://sfx/BeaconSpawn.ogg"), 
 	&"beacon_enter": preload("res://sfx/BeaconEnter.ogg"), 
@@ -67,7 +68,7 @@ func _ready() -> void :
 
 
 func play_cue(cue: StringName) -> void :
-	if cue == &"gih" or cue == &"golden_gih":
+	if cue in [&"gih", &"golden_gih", &"fanny_pack"]:
 		var pickup:= AudioStreamPlayer.new()
 		pickup.stream = players[cue].stream
 		pickup.volume_db = players[cue].volume_db
