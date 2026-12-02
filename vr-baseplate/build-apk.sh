@@ -21,9 +21,13 @@ if [[ -n "${OPENXR_LOADER_AAR:-}" ]]; then
     cp "$OPENXR_LOADER_AAR" "$stage/openxr.aar"
 else
     loader_artifact="openxr_loader_for_android"
-    curl --fail --silent --show-error --location \
-        "https://repo.maven.apache.org/maven2/org/khronos/openxr/$loader_artifact/$loader_version/$loader_artifact-$loader_version.aar" \
-        --output "$stage/openxr.aar"
+    loader_path="org/khronos/openxr/$loader_artifact/$loader_version/$loader_artifact-$loader_version.aar"
+    if ! curl --fail --silent --show-error --location \
+        "https://repo.maven.apache.org/maven2/$loader_path" --output "$stage/openxr.aar"; then
+        curl --fail --silent --show-error --location \
+            "https://maven-central.storage-download.googleapis.com/maven2/$loader_path" \
+            --output "$stage/openxr.aar"
+    fi
 fi
 
 "$godot_bin" --headless --xr-mode off --path "$project_dir" --editor --import --quit
