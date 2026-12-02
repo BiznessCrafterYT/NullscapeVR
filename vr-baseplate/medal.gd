@@ -8,6 +8,8 @@ const GRIP_BIT := 1 << 3
 var holder := -1
 var grab_button := 0
 var previous_position := Vector3.ZERO
+var collider := CollisionShape3D.new()
+var carry_shape: CollisionShape3D
 
 
 func _ready() -> void:
@@ -23,7 +25,6 @@ func _ready() -> void:
 			var edge := rim_point(vertex, RADIUS)
 			points.append(Vector3(edge.x, side * THICKNESS, edge.y))
 	shape.points = points
-	var collider := CollisionShape3D.new()
 	collider.shape = shape
 	add_child(collider)
 	var face := gold_material(Color("#c38c29"))
@@ -88,13 +89,49 @@ func touches_hand(hand_position: Vector3, hand_radius: float) -> bool:
 	return true
 
 
-func follow_hand(hand_position: Vector3, controller_basis: Basis) -> void:
-	global_transform = Transform3D(controller_basis.orthonormalized() * Basis(Vector3.RIGHT, PI / 2.0), hand_position)
+func grab(hand: int, button: int, follower: CharacterBody3D) -> void:
+	holder = hand
+	grab_button = button
+	freeze = true
+	collision_mask = 0
+	carry_shape = CollisionShape3D.new()
+	carry_shape.shape = collider.shape
+	carry_shape.transform = follower.global_transform.affine_inverse() * global_transform
+	follower.add_child(carry_shape)
+
+
+func align_carry_shape(controller_basis: Basis) -> void:
+	var follower := carry_shape.get_parent() as CharacterBody3D
+	var desired := Transform3D(controller_basis.orthonormalized() * Basis(Vector3.RIGHT, PI / 2.0), follower.global_position)
+	if carry_shape.global_transform.is_equal_approx(desired):
+		return
+	# Preserve the last clear pose when a wrist turn would put the token inside terrain.
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = carry_shape.shape
+	query.transform = desired
+	query.collision_mask = follower.collision_mask
+	if get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty():
+		carry_shape.global_transform = desired
+
+
+func sync_carry_pose() -> void:
+	if is_instance_valid(carry_shape):
+		global_transform = carry_shape.global_transform
+
+
+func clear_carry_shape() -> void:
+	if is_instance_valid(carry_shape):
+		carry_shape.disabled = true
+		carry_shape.queue_free()
+		carry_shape = null
 
 
 func release(velocity: Vector3) -> void:
+	sync_carry_pose()
+	clear_carry_shape()
 	holder = -1
 	grab_button = 0
+	collision_mask = 1
 	freeze = false
 	sleeping = false
 	linear_velocity = velocity

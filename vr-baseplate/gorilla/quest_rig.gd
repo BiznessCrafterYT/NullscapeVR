@@ -32,8 +32,12 @@ func reset_motion() -> void :
 	left_hand_follower.reset_physics_interpolation()
 	right_hand_follower.reset_physics_interpolation()
 
-func step(delta: float, quick_drop: bool = false, forward_boost: bool = false, full_direction: bool = false, abilities_enabled: bool = true, charged_boost:= false, b_held:= false, x_held:= false, double_jump_enabled:= true, blocked_grips := 0) -> void :
+func step(delta: float, quick_drop: bool = false, forward_boost: bool = false, full_direction: bool = false, abilities_enabled: bool = true, charged_boost:= false, b_held:= false, x_held:= false, double_jump_enabled:= true) -> void :
 	double_jump_enabled = double_jump_enabled and abilities_enabled
+	if not abilities_enabled:
+		boost_elapsed = BOOST_WINDUP
+		quick_drop = false
+		forward_boost = false
 	patch_time -= delta
 	for i in 2:
 		var target:= left_hand if i == 0 else right_hand
@@ -50,7 +54,7 @@ func step(delta: float, quick_drop: bool = false, forward_boost: bool = false, f
 		grip_held[i] = gripping
 		if patch_hand == i and ( not gripping or not double_jump_enabled or patch_time <= 0.0):
 			patch_hand = -1
-		if pressed and (blocked_grips & (1 << i)) == 0 and double_jump_enabled and patch_hand < 0 and air_jumps > 0 and not has_ground_contact():
+		if pressed and double_jump_enabled and patch_hand < 0 and air_jumps > 0 and not has_ground_contact():
 			air_jump_used.emit(air_jumps)
 			air_jumps -= 1
 			patch_hand = i

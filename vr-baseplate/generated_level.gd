@@ -16,7 +16,8 @@ const HAND_CONTACT_RADIUS := GIH_SIZE * 0.5 + 0.05
 const CONNECTOR_WIDTH := 3.0
 const CONNECTOR_DEPTH := 1.0
 const WALK_Y := 2.0
-const BEACON_SIZE := Vector3(4, 100, 4) * GRID.FOOT
+const BEACON_RADIUS := 4.0 * GRID.FOOT
+const BEACON_HEIGHT := 100.0 * GRID.FOOT
 const GIH_TILES := ["straight", "jump", "ceiling", "turn_left", "turn_right", "turn_45"]
 const EMPTY_TILES := ["long_rise", "short_rise", "long_descent", "short_descent", "wall_climb"]
 const VOID_DEPTH := 20 * GRID.CHUNK_SIZE.y
@@ -58,7 +59,6 @@ var fanny_pack_equipped := false
 # Each pair holds the original and remaining Golden Gih counts.
 var fanny_pack_tiles: Dictionary[Node3D, Vector2i] = {}
 var beacon_open := false
-var beacon_bounds := AABB()
 var lowest_map_y := INF
 const PICKUP_CELL_SIZE := 2.0
 var pickup_cells: Dictionary = {}
@@ -152,9 +152,6 @@ func _ready() -> void:
 	required_gihs = pickups.size()
 	if purgatory:
 		gihs_changed.connect(purgatory.update_progress.bind(required_gihs))
-	beacon_bounds = AABB(
-		$Spawn.position - Vector3(BEACON_SIZE.x * 0.5, 0.0, BEACON_SIZE.z * 0.5),
-		BEACON_SIZE)
 
 
 func placeholder_material(texture: Texture2D, tint: Color) -> StandardMaterial3D:
@@ -569,7 +566,7 @@ func medal_spawn_position(radius: float) -> Variant:
 				var hit := space.intersect_ray(ray)
 				if hit.get("collider") == platform and hit.normal.y >= 0.5:
 					var position := to_local(hit.position) + Vector3.UP * (radius + 0.32)
-					if not beacon_bounds.grow(radius).has_point(position):
+					if not intersects_beacon(position, position, radius):
 						return position
 	return null
 
@@ -718,10 +715,12 @@ func open_beacon() -> void:
 		mark_fanny_pack_tiles()
 
 	var beacon := MeshInstance3D.new()
-	var mesh := BoxMesh.new()
-	mesh.size = beacon_bounds.size
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = BEACON_RADIUS
+	mesh.bottom_radius = BEACON_RADIUS
+	mesh.height = BEACON_HEIGHT
 	beacon.mesh = mesh
-	beacon.position = beacon_bounds.get_center()
+	beacon.position = $Spawn.position + Vector3.UP * BEACON_HEIGHT * 0.5
 	var surface := StandardMaterial3D.new()
 	surface.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	surface.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -753,7 +752,36 @@ func tint_fanny_pack_tile(tile: Node3D, color: Color) -> void:
 
 
 func beacon_contains(world_position: Vector3) -> bool:
-	return beacon_open and beacon_bounds.has_point(to_local(world_position))
+	return beacon_crossed(world_position, world_position)
+
+
+func beacon_crossed(world_from: Vector3, world_to: Vector3) -> bool:
+	return beacon_open and intersects_beacon(to_local(world_from), to_local(world_to))
+
+
+func intersects_beacon(from: Vector3, to: Vector3, padding := 0.0) -> bool:
+	var base: Vector3 = $Spawn.position
+	var origin := from - base
+	var motion := to - from
+	var start := 0.0
+	var end := 1.0
+	# Clip the path to the cylinder's vertical bounds before testing the circular footprint.
+	if is_zero_approx(motion.y):
+		if origin.y < -padding or origin.y > BEACON_HEIGHT + padding:
+			return false
+	else:
+		var bottom := (-padding - origin.y) / motion.y
+		var top := (BEACON_HEIGHT + padding - origin.y) / motion.y
+		start = maxf(0.0, minf(bottom, top))
+		end = minf(1.0, maxf(bottom, top))
+		if start > end:
+			return false
+	var flat_origin := Vector2(origin.x, origin.z)
+	var flat_motion := Vector2(motion.x, motion.z)
+	var closest := start
+	if not flat_motion.is_zero_approx():
+		closest = clampf(-flat_origin.dot(flat_motion) / flat_motion.length_squared(), start, end)
+	return (flat_origin + flat_motion * closest).length_squared() <= (BEACON_RADIUS + padding) ** 2
 
 
 

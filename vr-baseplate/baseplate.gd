@@ -351,13 +351,9 @@ func _physics_process(delta: float) -> void :
 	b_held = b_pressed
 	var left:= hands[0]
 	var x_pressed:= left.is_button_pressed(&"ax_button")
-	var medal_input := update_medal_grab(delta)
-	var left_medal_input := medal_input.x
-	var right_medal_input := medal_input.y
-	quick_drop = quick_drop and not (right_medal_input & 1)
-	forward_boost = forward_boost and not (right_medal_input & 2)
-	var wish_pressed := not (left_medal_input & 1) and x_pressed and not x_held and nearby_altar is CHAOS and not menu_panel.visible
-	var aimed_boost:= not (left_medal_input & 1) and x_pressed and not x_held and not wish_pressed and booster_upgrades.has(&"shark_tail")
+	var medal_blocks_abilities := update_medal_grab(delta)
+	var wish_pressed := not medal_blocks_abilities and x_pressed and not x_held and nearby_altar is CHAOS and not menu_panel.visible
+	var aimed_boost := x_pressed and not x_held and not wish_pressed and booster_upgrades.has(&"shark_tail")
 	x_held = x_pressed
 	var menu_pressed:= left.is_button_pressed(&"menu_button")
 	var menu_edge:= menu_pressed and not menu_held
@@ -379,13 +375,15 @@ func _physics_process(delta: float) -> void :
 	if menu_panel.visible:
 		update_player_menu(left.get_vector2(&"primary"), quick_drop)
 		quick_drop = false
-	update_tracking(delta)
-	var abilities_enabled:= not infection or infection.severity < 2
+	update_tracking(delta, medal_blocks_abilities)
+	var abilities_enabled := not medal_blocks_abilities and (not infection or infection.severity < 2)
 	cleanse_cooldown = maxf(0.0, cleanse_cooldown - delta)
 	if not in_level:
 		recover_intermission_hands()
-	port.step(delta, quick_drop and abilities_enabled, (forward_boost or aimed_boost) and abilities_enabled, aimed_boost, abilities_enabled, booster_upgrades.has(&"enhancing_thew"), b_pressed and not (right_medal_input & 2), x_pressed and not (left_medal_input & 1), concussion_remaining <= 0.0,
-		int(bool(left_medal_input & MEDAL.GRIP_BIT)) | (int(bool(right_medal_input & MEDAL.GRIP_BIT)) << 1))
+	port.step(delta, quick_drop, forward_boost or aimed_boost, aimed_boost, abilities_enabled,
+		booster_upgrades.has(&"enhancing_thew"), b_pressed, x_pressed, concussion_remaining <= 0.0)
+	if is_instance_valid(medal):
+		medal.sync_carry_pose()
 	if port.quick_dropped:
 		cleanse_booster_debuffs()
 	if in_level:
@@ -394,7 +392,7 @@ func _physics_process(delta: float) -> void :
 			if death_black_remaining > 0.0:
 				return
 		var y_pressed:= left.is_button_pressed(&"by_button")
-		update_altar(delta, not (left_medal_input & 2) and y_pressed and not altar_button_held and not menu_panel.visible, wish_pressed)
+		update_altar(delta, not medal_blocks_abilities and y_pressed and not altar_button_held and not menu_panel.visible, wish_pressed)
 		altar_button_held = y_pressed
 		update_level(delta)
 	else:
@@ -1526,6 +1524,8 @@ func discard_geometry() -> void :
 	port.gravity_scale = 1.0 - (0.14 if lower_gravity else 0.0) + (0.2 if higher_gravity else 0.0)
 	temporary_curse_bar.hide()
 	temporary_curse_bar.text = ""
+	if is_instance_valid(medal):
+		medal.clear_carry_shape()
 	medal = null
 	fields = null
 	spawn_pad = null
@@ -1564,17 +1564,16 @@ func spawn_medal(_beacon_position: Vector3) -> void:
 	medal.position = spot
 	medal.rotation.x = PI / 2.0
 	geometry.add_child(medal)
-	medal.previous_position = spot
 	# Do not treat buttons held when the Medal appears as new grab inputs.
 	for i in hands.size():
 		medal_buttons[i] = MEDAL.buttons(hands[i])
 		previous_medal_hands[i] = hands[i].position
 
 
-func update_medal_grab(delta: float) -> Vector2i:
-	var consumed := Vector2i.ZERO
+func update_medal_grab(delta: float) -> bool:
 	if not is_instance_valid(medal):
-		return consumed
+		return false
+	var was_holding := medal.holder >= 0
 	for i in hands.size():
 		var hand := hands[i]
 		var current := MEDAL.buttons(hand) if hand.get_is_active() else 0
@@ -1582,30 +1581,22 @@ func update_medal_grab(delta: float) -> Vector2i:
 		var tracked_motion := tracking_origin.global_basis * ((hand.position - previous_medal_hands[i]) / delta)
 		medal_buttons[i] = current
 		previous_medal_hands[i] = hand.position
-		if medal.holder == i:
-			consumed[i] = medal.grab_button
-			if (current & medal.grab_button) == 0:
-				medal.release(rig.velocity + (tracked_motion if hand.get_is_active() else Vector3.ZERO))
-		elif medal.holder == -1 and pressed != 0 and hand_visuals[i].visible and not menu_panel.visible:
-			var hand_position := hand_visuals[i].global_position
-			if medal.touches_hand(hand_position, HAND_SIZE.x * 0.5):
-				medal.freeze = true
-				medal.holder = i
-				medal.grab_button = pressed & -pressed
-				consumed[i] = medal.grab_button
-				medal.follow_hand(hand_position, hand.global_basis)
-	return consumed
-
+		if medal.holder == i and (current & medal.grab_button) == 0:
+			medal.release(rig.velocity + (tracked_motion if hand.get_is_active() else Vector3.ZERO))
+		elif not was_holding and medal.holder == -1 and pressed != 0 and hand_visuals[i].visible and not menu_panel.visible:
+			if medal.touches_hand(hand_visuals[i].global_position, HAND_SIZE.x * 0.5):
+				var follower: CharacterBody3D = port.left_hand_follower if i == 0 else port.right_hand_follower
+				medal.grab(i, pressed & -pressed, follower)
+	if medal.holder >= 0:
+		medal.align_carry_shape(hands[medal.holder].global_basis)
+	return was_holding or medal.holder >= 0
 
 func update_medal_delivery() -> void:
 	if not is_instance_valid(medal):
 		return
-	if medal.holder >= 0:
-		var i := medal.holder
-		medal.follow_hand(hand_visuals[i].global_position, hands[i].global_basis)
-	var point: Vector3 = geometry.to_local(medal.global_position)
+	var point := medal.global_position
 	# Test the traveled segment so a fast throw cannot skip over the Beacon.
-	if geometry.beacon_bounds.has_point(point) or geometry.beacon_bounds.intersects_segment(medal.previous_position, point) != null:
+	if geometry.beacon_crossed(medal.previous_position, point):
 		golden_gihs += medal_curses.beacon_payout()
 		medal_curses.pending = true
 		$SoundEffects.play_cue(&"all_gold")
@@ -1613,6 +1604,7 @@ func update_medal_delivery() -> void:
 	elif not geometry.is_below_void(medal.global_position):
 		medal.previous_position = point
 		return
+	medal.clear_carry_shape()
 	medal.queue_free()
 	medal = null
 
@@ -1792,7 +1784,7 @@ func place_player(destination: Vector3) -> void :
 	wing_recoverable_speed = 0.0
 
 
-func update_tracking(delta: float) -> void :
+func update_tracking(delta: float, medal_blocks_abilities: bool) -> void :
 	var raised_hands:= 0
 	for index in hands.size():
 		var hand:= hands[index]
@@ -1803,7 +1795,8 @@ func update_tracking(delta: float) -> void :
 				raised_hands += 1
 	just_raised = not arms_up and raised_hands == hands.size()
 	arms_up = raised_hands == hands.size()
-	update_wing_momentum(delta)
+	if not medal_blocks_abilities:
+		update_wing_momentum(delta)
 	update_gih_wrist()
 
 
