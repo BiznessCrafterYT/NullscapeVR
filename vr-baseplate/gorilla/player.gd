@@ -212,7 +212,7 @@ func check_bonk_impact(incoming: Vector3) -> void:
 	for index in player.get_slide_collision_count():
 		var normal := player.get_slide_collision(index).get_normal()
 		if is_bonk_contact(normal, incoming):
-			start_bonk()
+			start_bonk(incoming)
 			return
 
 
@@ -220,7 +220,10 @@ func is_bonk_contact(normal: Vector3, incoming: Vector3) -> bool:
 	return normal.dot(Vector3.UP) < cos(player.floor_max_angle) and incoming.dot(normal) < -0.5
 
 
-func start_bonk() -> void:
+func start_bonk(incoming: Vector3) -> void:
+	if bonked:
+		return
+	player.velocity = Vector3(-incoming.x, incoming.y + 0.5, -incoming.z)
 	bonked = true
 	boost_bonk_window = 0.0
 	boost_elapsed = BOOST_WINDUP
@@ -247,7 +250,7 @@ func move_followers(include_velocity: bool, delta: float) -> void :
 	if include_velocity and boost_bonk_window > 0.0:
 		for contact in [left_hand_collision, right_hand_collision]:
 			if contact and is_bonk_contact(contact.get_normal(), player.velocity):
-				start_bonk()
+				start_bonk(player.velocity)
 				break
 
 	is_left_hand_colliding = left_hand_collision != null

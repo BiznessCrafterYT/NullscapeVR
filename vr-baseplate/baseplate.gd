@@ -2017,7 +2017,7 @@ func update_traversal(delta: float, probes: PackedVector3Array, waist: Vector3) 
 	var boosted: bool = seamine_bonk_pending or port.boost_bonk_window > 0.0
 	var events := traversal.contact_step(delta, probes, boosted)
 	if events.bonk:
-		port.start_bonk()
+		port.start_bonk(rig.velocity)
 	for center: Vector3 in events.explosions:
 		$SoundEffects.play_cue(&"trih_explosion")
 		var offset := waist - center
@@ -2029,10 +2029,14 @@ func update_traversal(delta: float, probes: PackedVector3Array, waist: Vector3) 
 			rig.velocity = offset.normalized() * 10.0
 			port.hand_release_time = 0.10
 
+	var hit_grapple_point: bool = &"grapple_point" in events.contacts
+	var hit_jump_pad: bool = &"jump_pad" in events.contacts
+	if hit_grapple_point or hit_jump_pad:
+		port.recharge_air_abilities()
 	if not port.bonked and (not is_instance_valid(medal) or medal.holder < 0) and (not infection or infection.severity < 2):
-		if &"grapple_point" in events.contacts:
+		if hit_grapple_point:
 			launch_from_pad(12.0, 30.0)
-		elif &"jump_pad" in events.contacts:
+		elif hit_jump_pad:
 			launch_from_pad(8.0, 15.0)
 	return false
 
