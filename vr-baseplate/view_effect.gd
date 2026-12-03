@@ -2,6 +2,7 @@ extends CompositorEffect
 
 
 var yellowwash := 0.0
+var grayscale := false
 var intensity:= Vector3.ZERO
 var shader:= RID()
 var sampler:= RID()
@@ -20,7 +21,7 @@ func prepare(rd: RenderingDevice) -> void :
 
 
 
-	source.source_fragment = "#version 450\n\tlayout(location=0) in vec2 uv;\n\tlayout(location=0) out vec4 color;\n\tlayout(set=0,binding=0) uniform sampler2D scene;\n\tlayout(push_constant,std430) uniform Params { vec4 effects; vec4 lens; } p;\n\tvoid main(){\n\t\tvec2 ray = (uv - p.lens.xy) / p.lens.zw;\n\t\tfloat angle = 2.7 * p.effects.x * exp(-1.35 * length(ray));\n\t\tfloat c = cos(angle), s = sin(angle);\n\t\tvec2 warped = p.lens.xy + p.lens.zw * (mat2(c,s,-s,c) * ray);\n\t\tcolor = texture(scene, warped);\n\t\tcolor.rgb = mix(color.rgb, vec3(1,0,0), p.effects.y);\n\t\tfloat aperture = 1.0 - smoothstep(0.44, 0.50, length((uv - p.lens.xy) * 2.0));\n\t\tcolor.rgb = mix(color.rgb, vec3(1,1,0), p.effects.w);\n\t\tcolor.rgb *= mix(1.0, 0.8 * aperture, p.effects.z);\n\t}"
+	source.source_fragment = "#version 450\n\tlayout(location=0) in vec2 uv;\n\tlayout(location=0) out vec4 color;\n\tlayout(set=0,binding=0) uniform sampler2D scene;\n\tlayout(push_constant,std430) uniform Params { vec4 effects; vec4 lens; vec4 status; } p;\n\tvoid main(){\n\t\tvec2 ray = (uv - p.lens.xy) / p.lens.zw;\n\t\tfloat angle = 2.7 * p.effects.x * exp(-1.35 * length(ray));\n\t\tfloat c = cos(angle), s = sin(angle);\n\t\tvec2 warped = p.lens.xy + p.lens.zw * (mat2(c,s,-s,c) * ray);\n\t\tcolor = texture(scene, warped);\n\t\tcolor.rgb = mix(color.rgb, vec3(1,0,0), p.effects.y);\n\t\tfloat aperture = 1.0 - smoothstep(0.44, 0.50, length((uv - p.lens.xy) * 2.0));\n\t\tcolor.rgb = mix(color.rgb, vec3(1,1,0), p.effects.w);\n\t\tcolor.rgb *= mix(1.0, 0.8 * aperture, p.effects.z);\n\t\tif (p.status.x > 0.0) color.rgb = vec3(dot(color.rgb, vec3(0.2126, 0.7152, 0.0722)));\n\t}"
 
 
 
@@ -58,7 +59,7 @@ func draw(rd: RenderingDevice, input: RID, output: RID, params: PackedFloat32Arr
 	var list:= rd.draw_list_begin(fb)
 	rd.draw_list_bind_render_pipeline(list, pipelines[format])
 	rd.draw_list_bind_uniform_set(list, bindings, 0)
-	rd.draw_list_set_push_constant(list, params.to_byte_array(), 32)
+	rd.draw_list_set_push_constant(list, params.to_byte_array(), 48)
 	rd.draw_list_draw(list, false, 1, 3)
 	rd.draw_list_end()
 
@@ -73,9 +74,9 @@ func _render_callback(_type: int, data: RenderData) -> void :
 	for eye in buffers.get_view_count():
 		var scene:= buffers.get_color_layer(eye)
 		var proj:= data.get_render_scene_data().get_view_projection(eye)
-		var values:= PackedFloat32Array([intensity.x, intensity.y, intensity.z, yellowwash, 0.5 - proj.z.x * 0.5, 0.5 + proj.z.y * 0.5, absf(proj.x.x) * 0.5, absf(proj.y.y) * 0.5])
+		var values:= PackedFloat32Array([intensity.x, intensity.y, intensity.z, yellowwash, 0.5 - proj.z.x * 0.5, 0.5 + proj.z.y * 0.5, absf(proj.x.x) * 0.5, absf(proj.y.y) * 0.5, float(grayscale), 0, 0, 0])
 		draw(rd, scene, temp, values)
-		draw(rd, temp, scene, PackedFloat32Array([0, 0, 0, 0, 0.5, 0.5, 1, 1]))
+		draw(rd, temp, scene, PackedFloat32Array([0, 0, 0, 0, 0.5, 0.5, 1, 1, 0, 0, 0, 0]))
 
 func _notification(what: int) -> void :
 	if what == NOTIFICATION_PREDELETE:

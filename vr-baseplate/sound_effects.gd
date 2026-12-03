@@ -47,6 +47,7 @@ var last_death_quote:= 0
 var players: Dictionary[StringName, AudioStreamPlayer] = {}
 var overtuned_loop:= AudioStreamPlayer.new()
 var ambience:= AudioStreamPlayer3D.new()
+var mirage_ambience: Array[AudioStreamPlayer3D] = []
 
 
 func _ready() -> void :
@@ -111,11 +112,21 @@ func play_death_quote() -> float:
 	return clip.get_length()
 
 
-func start_beacon(world_position: Vector3) -> void :
+func start_beacon(world_position: Vector3, decoys := PackedVector3Array()) -> void:
 	play_cue(&"beacon_spawn")
 	ambience.global_position = world_position
 	ambience.play()
+	for position in decoys:
+		var player := ambience.duplicate() as AudioStreamPlayer3D
+		add_child(player)
+		player.global_position = position
+		player.play()
+		mirage_ambience.append(player)
 
 
 func stop_beacon() -> void :
 	ambience.stop()
+	for player in mirage_ambience:
+		player.stop()
+		player.queue_free()
+	mirage_ambience.clear()

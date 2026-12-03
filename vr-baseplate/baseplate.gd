@@ -52,6 +52,10 @@ var spawn_pad: StaticBody3D
 var pad_idle := 0.0
 var last_pose := PackedVector3Array()
 const VOID_FIELDS := preload("res://void_implosions.gd")
+const INSANITY := preload("res://insanity.gd")
+var insanity: INSANITY
+var last_mirage := -1
+const NEGATIVE_CHANCE_EFFECTS := [&"yield_minus", &"all_flesh", &"martpocalypse", &"random_enemies", &"mart_and_springer"]
 var fields: VOID_FIELDS
 const NORMAL_STATE := [&"normal_stacks",&"savory_since",&"husk_curses",&"more_trihs",&"bigger_trihs",&"more_ringing",&"mighty_gong",&"concussion_curse",&"lower_gravity",&"higher_gravity",&"odds_curse",&"jackpot_curse"]
 var shields:= 0
@@ -62,7 +66,7 @@ var spirit_form_active := false
 var shield_invincibility:= 0.0
 var shield_shells: Array[MeshInstance3D] = []
 var shield_material:= StandardMaterial3D.new()
-var mart_and_springer:= false
+var mart_altar_speed := 1.0
 const OPERATOR:= preload("res://operator/encounter.gd")
 const KOLONA := preload("res://kolona/encounter.gd")
 var kolona: KOLONA
@@ -720,6 +724,12 @@ func normal_pool(chaos := false) -> Array[Dictionary]:
 		{"id":&"bigger_marts","title":"Bigger Marts","level":1,"requires_mart":true,"icon":preload("res://icons/Bigger_Marts.png")}]:
 		if (chaos or level_number >= offer.level) and (offer.id == &"bigger_marts" or not normal_stacks.has(offer.id)):
 			curses.append(offer)
+	if level_number >= 15 and greater_owned.has(&"void_implosions") and not normal_stacks.has(&"volatile_implosions"):
+		curses.append({"id": &"volatile_implosions", "title": "Volatile Implosions", "detail": "Six implosions per wave · detonate 0.5s sooner",
+			"icon": preload("res://icons/Volatile_Implosions.png")})
+	if level_number >= 25 and not normal_stacks.has(&"beacon_mirage"):
+		curses.append({"id": &"beacon_mirage", "title": "Beacon Mirage", "detail": "Five decoy beacons inflict Insanity",
+			"icon": preload("res://icons/Beacon_Mirage.png")})
 	if not in_level:
 		curses = curses.filter(func(offer):
 			var active := medal_curses.active_count(offer.id)
@@ -923,6 +933,7 @@ func enter_level() -> void :
 			roll_mania()
 		temporary_curse_bar.visible = not temporary_curse_bar.text.is_empty()
 	geometry.scattered = normal_stacks.has(&"scattered_gihs")
+	geometry.beacon_mirage = normal_stacks.has(&"beacon_mirage")
 	barrier_hits = barrier_stacks
 	shields = int(shield_upgrade)
 	update_shield_visuals()
@@ -936,7 +947,7 @@ func enter_level() -> void :
 	geometry.golden_gihs_collected.connect(add_golden_gihs)
 	geometry.fanny_pack_tile_completed.connect(add_fanny_pack_bonus)
 	geometry.all_golden_gihs_collected.connect($SoundEffects.play_cue.bind(&"all_gold"))
-	geometry.beacon_opened.connect($SoundEffects.start_beacon)
+	geometry.beacon_opened.connect(on_beacons_opened)
 	if medal_equipped:
 		geometry.beacon_opened.connect(spawn_medal, CONNECT_ONE_SHOT)
 	port.gravity_scale = 1.0 - (0.14 if lower_gravity else 0.0) + (0.2 if higher_gravity else 0.0)
@@ -976,7 +987,7 @@ func apply_greater(id: StringName) -> void:
 
 
 func apply_curse(curse: StringName) -> void:
-	if curse in [&"random_spawn",&"scattered_gihs",&"savory_ring",&"nothing",&"bigger_marts"]:
+	if curse in [&"random_spawn", &"scattered_gihs", &"savory_ring", &"nothing", &"bigger_marts", &"volatile_implosions", &"beacon_mirage"]:
 		normal_stacks[curse] = normal_stacks.get(curse,0) + 1
 		if curse == &"savory_ring":
 			savory_since = level_number
@@ -1200,7 +1211,7 @@ func encounter_can_spawn(kind: StringName) -> bool:
 	return true
 
 
-func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0) -> void :
+func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scale := 1.0) -> void :
 	if not encounter_can_spawn(kind):
 		return
 	match kind:
@@ -1263,7 +1274,8 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0) -> void :
 			var mart:= MART.new()
 			mart.bigger_stacks = normal_stacks.get(&"bigger_marts",0)
 			mart.position = at
-			mart.speed_multiplier = 2.0 if mart_and_springer else 1.0
+			mart.speed_multiplier = mart_altar_speed
+			mart.body_scale = mart_body_scale
 			geometry.add_child(mart)
 			geometry.beacon_opened.connect(mart.open_beacon)
 			if geometry.beacon_open:
@@ -1367,7 +1379,7 @@ func chance_effects() -> Array[StringName]:
 		effects.append(&"all_flesh")
 	if not altar_enemy_pool().is_empty():
 		effects.append(&"random_enemies")
-	if not geometry.trihs.is_empty():
+	if not odds_curse.has(&"tweaked_odds") and not geometry.trihs.is_empty():
 		effects.append(&"no_trihs")
 	return effects
 
@@ -1466,34 +1478,48 @@ func activate_chaos(altar: CHAOS, wished := false) -> void:
 
 func roll_chance(title: String, origin: Vector3, source_tile: Node3D = null, wished := false) -> void :
 	$SoundEffects.play_cue(&"altar_activate")
-	var effect: StringName = chance_effects().pick_random()
-	var negative := effect in [&"yield_minus",&"all_flesh",&"martpocalypse",&"random_enemies",&"mart_and_springer"]
-	var result := "Wish negated the effect" if wished and negative else apply_chance_effect(effect, origin, source_tile)
-	altar_popup.text = title + "\n" + result
+	var results := PackedStringArray()
+	for effect in pick_chance_effects():
+		var negative := effect in NEGATIVE_CHANCE_EFFECTS
+		results.append("Wish negated the negative effect" if wished and negative else apply_chance_effect(effect, origin, source_tile))
+	altar_popup.text = title + "\n" + "\n".join(results)
 	altar_result_time = ALTAR_POPUP_SECONDS
 	altar_popup.show()
 	refresh_wrists()
 
 
+func pick_chance_effects() -> Array[StringName]:
+	var pool := chance_effects()
+	if odds_curse.has(&"tweaked_odds"):
+		var positive := pool.filter(func(effect): return effect not in NEGATIVE_CHANCE_EFFECTS)
+		var negative := pool.filter(func(effect): return effect in NEGATIVE_CHANCE_EFFECTS)
+		return [positive.pick_random(), negative.pick_random()]
+	return [pool.pick_random()]
+
+
 func apply_chance_effect(effect: StringName, origin: Vector3, source_tile: Node3D = null) -> String:
+	var high := odds_curse.has(&"high_roller")
+	var reduction := 0.25 if odds_curse.has(&"tweaked_odds") else 0.0
 	match effect:
 		&"no_trihs":
 			geometry.remove_all_trihs()
 			return "No Trihs"
-		&"yield_50":
-			golden_multiplier += 0.5
-			return "+0.50× Gih Yield"
-		&"yield_75":
-			golden_multiplier += 0.75
-			return "+0.75× Gih Yield"
+		&"yield_50", &"yield_75":
+			var amount := (0.75 if high else 0.5) if effect == &"yield_50" else (1.25 if high else 0.75)
+			amount -= reduction
+			golden_multiplier += amount
+			return "+%.2f× Gih Yield" % amount
 		&"yield_minus":
-			golden_multiplier = maxf(0.0, golden_multiplier - 0.25)
-			return "−0.25× Gih Yield"
+			var penalty := 0.5 if high else 0.25
+			golden_multiplier = maxf(0.0, golden_multiplier - penalty)
+			return "−%.2f× Gih Yield" % penalty
 		&"flesh_begone":
-			var enemy: Node3D = flesh_enemies.pop_back()
-			enemy.queue_free()
-			infection.cleanse_all_tiles()
-			return "Flesh BEGONE"
+			var count := mini(flesh_enemies.size(), 2 if high else 1)
+			for i in count:
+				flesh_enemies.pop_back().queue_free()
+			if infection:
+				infection.cleanse_all_tiles()
+			return "Flesh BEGONE · %d removed" % count
 		&"all_flesh":
 			ensure_infection()
 			var tiles: Array = geometry.route_tiles.duplicate()
@@ -1503,28 +1529,32 @@ func apply_chance_effect(effect: StringName, origin: Vector3, source_tile: Node3
 				tiles.push_front(source_tile)
 			for i in ceili(tiles.size() * 0.5):
 				infection.infect_tile(tiles[i], 1, 1.5 if level_number >= 28 else 1.0)
-			spawn_enemy(&"flesh", geometry.to_local(origin) + Vector3.UP * 2.0)
+			var count := 4 if high else 1
+			for i in count:
+				var offset := Vector3.ZERO if i == 0 else Vector3.FORWARD.rotated(Vector3.UP, TAU * (i - 1) / 3.0) * 1.5
+				spawn_enemy(&"flesh", geometry.to_local(origin) + Vector3.UP * 2.0 + offset)
 			return "Oops, all Flesh!"
 		&"martpocalypse":
 			for i in 6:
-				spawn_enemy(&"mart", altar_enemy_position(i, 6))
+				spawn_enemy(&"mart", altar_enemy_position(i, 6), 0.0, 2.0 if high else 1.0)
 			return "Martpocalypse"
 		&"random_enemies":
-			var spawned:= 0
-			for i in 2:
+			var count := 4 if high else 2
+			var spawned := 0
+			for i in count:
 				var pool:= altar_enemy_pool()
 				if pool.is_empty():
 					break
-				spawn_enemy(pool.pick_random().id, altar_enemy_position(i, 2))
+				spawn_enemy(pool.pick_random().id, altar_enemy_position(i, count))
 				spawned += 1
-			return "2 Random Enemies" if spawned == 2 else "1 Random Enemy"
+			return "%d Random Enemies" % spawned if spawned != 1 else "1 Random Enemy"
 		&"shield":
 			grant_shield()
 			return "Extra Shield for You"
 		&"mart_and_springer":
-			mart_and_springer = true
+			mart_altar_speed = 3.0 if high else 2.0
 			for mart in marts:
-				mart.speed_multiplier = 2.0
+				mart.speed_multiplier = mart_altar_speed
 
 			return "Mart and Springer"
 	return ""
@@ -1602,6 +1632,8 @@ func discard_geometry() -> void :
 		medal.clear_carry_shape()
 	medal = null
 	fields = null
+	insanity = null
+	last_mirage = -1
 	spawn_pad = null
 	husk = null
 	operator_encounter = null
@@ -1611,7 +1643,7 @@ func discard_geometry() -> void :
 	nearby_altar = null
 	altar_result_time = 0.0
 	golden_multiplier = float(INITIAL_GOLDEN_MULTIPLIER) + business_stacks * 0.25
-	mart_and_springer = false
+	mart_altar_speed = 1.0
 	shields = 0
 	update_shield_visuals()
 	shield_invincibility = 0.0
@@ -1684,6 +1716,14 @@ func update_medal_delivery(player_entered: bool) -> void:
 	medal.clear_carry_shape()
 	medal.queue_free()
 	medal = null
+
+
+func on_beacons_opened(real_position: Vector3) -> void:
+	var decoys := PackedVector3Array()
+	for i in geometry.beacon_bases.size():
+		if i != geometry.real_beacon:
+			decoys.append(geometry.to_global(geometry.beacon_bases[i]))
+	$SoundEffects.start_beacon(real_position, decoys)
 
 
 func try_beacon(player_position: Vector3) -> void :
@@ -1940,6 +1980,7 @@ func update_level(delta: float) -> void :
 	if greater_owned.has(&"void_implosions") and geometry.required_gihs > 0 and geometry.total * 10 >= geometry.required_gihs * 9:
 		if fields == null:
 			fields = VOID_FIELDS.new()
+			fields.volatile = normal_stacks.has(&"volatile_implosions")
 			geometry.add_child(fields)
 		for hit in fields.step(delta,head.global_position):
 			if not spend_barrier():
@@ -1997,6 +2038,16 @@ func update_level(delta: float) -> void :
 				geometry.collect_in_bounds(bell.gift_bounds())
 	geometry.collect_near(body_probes, hand_probes, collection_radius, delta, 0.5 * gift_magnet_stacks)
 	apply_bell_visuals()
+	if geometry.beacon_mirage:
+		var touched: int = geometry.mirage_touched(probes)
+		if touched >= 0 and touched != last_mirage:
+			if not insanity:
+				insanity = INSANITY.new()
+				geometry.add_child(insanity)
+			insanity.trigger()
+		last_mirage = touched
+		if insanity:
+			insanity.advance(delta, feet, -head.global_basis.z)
 	try_beacon(waist)
 
 
@@ -2219,7 +2270,8 @@ func _process(delta: float) -> void :
 	redwash = lerpf(redwash_start, redwash_target, redwash_elapsed / 0.2)
 	view_effect.intensity = Vector3(0.0 if photosensitivity_mode else bell_ring_strength, redwash, bell_ring_strength if photosensitivity_mode else 0.0)
 	view_effect.yellowwash = 0.15 if fields and fields.inside else 0.0
-	view_effect.enabled = death_black_remaining <= 0.0 and (bell_ring_strength > 0.0 or redwash > 0.0 or view_effect.yellowwash > 0.0)
+	view_effect.grayscale = is_instance_valid(insanity) and insanity.remaining > 0.0
+	view_effect.enabled = death_black_remaining <= 0.0 and (bell_ring_strength > 0.0 or redwash > 0.0 or view_effect.yellowwash > 0.0 or view_effect.grayscale)
 
 
 func update_overtuned(enabled: bool) -> void :

@@ -3,6 +3,7 @@ extends Node3D
 const DANCE_RANGE := 3.0
 const BASE_RADIUS := 0.35 * 0.8
 var bigger_stacks := 0
+var body_scale := 1.0
 var size := 1
 var speed_multiplier := 1.0
 var velocity := Vector3.ZERO
@@ -62,7 +63,7 @@ func advance(delta: float, target: Vector3, grounded: bool, arms_up: bool, just_
 	global_position += velocity * delta
 
 func size_factor() -> float:
-	return 1.0 + 0.5 * bigger_stacks
+	return body_scale * (1.0 + 0.5 * bigger_stacks)
 
 func max_size() -> int:
 	return 10 + 5 * bigger_stacks

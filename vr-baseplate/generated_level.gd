@@ -59,6 +59,9 @@ var fanny_pack_equipped := false
 # Each pair holds the original and remaining Golden Gih counts.
 var fanny_pack_tiles: Dictionary[Node3D, Vector2i] = {}
 var beacon_open := false
+var beacon_mirage := false
+var beacon_bases := PackedVector3Array()
+var real_beacon := 0
 var lowest_map_y := INF
 const PICKUP_CELL_SIZE := 2.0
 var pickup_cells: Dictionary = {}
@@ -854,21 +857,56 @@ func open_beacon() -> void:
 	if fanny_pack_equipped:
 		mark_fanny_pack_tiles()
 
+	beacon_bases = PackedVector3Array([$Spawn.position])
+	if beacon_mirage:
+		add_mirage_locations()
+	real_beacon = randi_range(0, beacon_bases.size() - 1)
+	for i in beacon_bases.size():
+		var beacon := make_beacon(0.25 if i == real_beacon else 0.275)
+		beacon.position = beacon_bases[i] + Vector3.UP * BEACON_HEIGHT * 0.5
+		add_child(beacon)
+	beacon_opened.emit(to_global(beacon_bases[real_beacon]))
+
+
+func add_mirage_locations() -> void:
+	var tiles := route_tiles.duplicate()
+	tiles.shuffle()
+	for tile in tiles:
+		for body in tile.get_children():
+			if not body is StaticBody3D:
+				continue
+			var surface := body.get_child(1) as MeshInstance3D
+			var bounds := surface.get_aabb()
+			if not surface.mesh is BoxMesh or bounds.size.y > TILE_FOOT.y * 1.01 or minf(bounds.size.x, bounds.size.z) < BEACON_RADIUS:
+				continue
+			var base := to_local(surface.to_global(Vector3(bounds.get_center().x, bounds.end.y, bounds.get_center().z)))
+			var overlaps := false
+			for existing in beacon_bases:
+				if Vector2(base.x - existing.x, base.z - existing.z).length_squared() < (BEACON_RADIUS * 2.0) ** 2:
+					overlaps = true
+					break
+			if overlaps:
+				continue
+			beacon_bases.append(base)
+			if beacon_bases.size() == 6:
+				return
+			break
+
+
+static func make_beacon(opacity: float) -> MeshInstance3D:
 	var beacon := MeshInstance3D.new()
 	var mesh := CylinderMesh.new()
 	mesh.top_radius = BEACON_RADIUS
 	mesh.bottom_radius = BEACON_RADIUS
 	mesh.height = BEACON_HEIGHT
 	beacon.mesh = mesh
-	beacon.position = $Spawn.position + Vector3.UP * BEACON_HEIGHT * 0.5
 	var surface := StandardMaterial3D.new()
 	surface.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	surface.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	surface.cull_mode = BaseMaterial3D.CULL_DISABLED
-	surface.albedo_color = Color(1.0, 0.84, 0.16, 0.25)
+	surface.albedo_color = Color(1.0, 0.84, 0.16, opacity)
 	beacon.material_override = surface
-	add_child(beacon)
-	beacon_opened.emit($Spawn.global_position)
+	return beacon
 
 
 func mark_fanny_pack_tiles() -> void:
@@ -899,8 +937,25 @@ func beacon_crossed(world_from: Vector3, world_to: Vector3) -> bool:
 	return beacon_open and intersects_beacon(to_local(world_from), to_local(world_to))
 
 
+func mirage_touched(probes: PackedVector3Array) -> int:
+	if not beacon_open or not beacon_mirage:
+		return -1
+	for i in beacon_bases.size():
+		if i == real_beacon:
+			continue
+		for probe in probes:
+			var point := to_local(probe)
+			if segment_in_beacon(beacon_bases[i], point, point):
+				return i
+	return -1
+
+
 func intersects_beacon(from: Vector3, to: Vector3, padding := 0.0) -> bool:
-	var base: Vector3 = $Spawn.position
+	var base: Vector3 = $Spawn.position if beacon_bases.is_empty() else beacon_bases[real_beacon]
+	return segment_in_beacon(base, from, to, padding)
+
+
+func segment_in_beacon(base: Vector3, from: Vector3, to: Vector3, padding := 0.0) -> bool:
 	var origin := from - base
 	var motion := to - from
 	var start := 0.0
@@ -978,28 +1033,7 @@ func safe_gih_location() -> Vector3:
 	return point
 
 func scatter_pickups() -> void:
-	var surfaces := {}
 	for gem in pickups:
-		if randf() >= 0.8: continue
-		var tile := gem.get_parent()
-		if not surfaces.has(tile):
-			var shapes := []
-			for child in tile.get_children():
-				if child is StaticBody3D: shapes.append(footprint(child))
-			surfaces[tile] = shapes
-		var start := to_local(gem.global_position) / TILE_FOOT
-		var ray: Vector3 = LANES.pick_random()
-		var distance := randf_range(0,1.5)
-		for shape in surfaces[tile]:
-			if absf(shape.high - (start.y - 0.60*GRID.FOOT/TILE_FOOT.y)) > 0.05: continue
-			if not Geometry2D.is_point_in_polygon(horizontal(start),shape.points): continue
-			var low := 0.0
-			var high := distance
-			for step_index in 9:
-				var test := (low+high)*0.5
-				var endpoint := horizontal(start+ray*(test+GIH_SIZE*0.5)/TILE_FOOT.x)
-				if Geometry2D.is_point_in_polygon(endpoint,shape.points): low = test
-				else: high = test
-			gem.global_position += ray*low
-			gem.set_meta(&"rest_position",gem.position)
-			break
+		var offset := Vector3(randi_range(-200, 200), 0, randi_range(-200, 200)) * 0.005
+		gem.global_position += offset
+		gem.set_meta(&"rest_position", gem.position)

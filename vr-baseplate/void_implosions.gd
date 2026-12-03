@@ -1,5 +1,6 @@
 extends Node3D
 const GRID := preload("res://chunk_grid.gd")
+var volatile := false
 var age := 0.0
 var inside := false
 var spheres: Array[MeshInstance3D] = []
@@ -22,7 +23,7 @@ func _ready() -> void:
 	black.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	black.albedo_color = Color.BLACK
 	ring.material = black
-	for i in 4:
+	for i in (6 if volatile else 4):
 		var sphere := MeshInstance3D.new()
 		sphere.mesh = shell
 		add_child(sphere)
@@ -36,8 +37,8 @@ func _ready() -> void:
 func step(delta: float, player: Vector3) -> int:
 	if not visible:
 		var angle := randf()*TAU
-		for i in 4:
-			var pos := player + Vector3.RIGHT.rotated(Vector3.UP,angle + i*TAU/4)*randf_range(1.0,2.0*GRID.CHUNK_SIZE.x)
+		for i in spheres.size():
+			var pos := player + Vector3.RIGHT.rotated(Vector3.UP,angle + i*TAU/spheres.size())*randf_range(1.0,2.0*GRID.CHUNK_SIZE.x)
 			spheres[i].global_position = pos
 			circles[i].global_position = pos
 		age = 0
@@ -45,14 +46,14 @@ func step(delta: float, player: Vector3) -> int:
 	age += delta
 	var radius := minf(age/1.5,1.0)*5.0
 	var hits := 0
-	for i in 4:
+	for i in spheres.size():
 		spheres[i].scale = Vector3.ONE*maxf(radius,0.001)
 		var direction := player - circles[i].global_position
 		if direction.length_squared() > 0.0001:
 			circles[i].basis = Basis(Quaternion(Vector3.UP,direction.normalized())).scaled(Vector3.ONE*(1.0+0.18*sin(age*6)))
 		if direction.length_squared() <= radius*radius: hits += 1
 	inside = hits > 0
-	if age >= 4.5:
+	if age >= (4.0 if volatile else 4.5):
 		inside = false
 		hide()
 		return hits
