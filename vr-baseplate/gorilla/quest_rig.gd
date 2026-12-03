@@ -4,6 +4,7 @@ signal air_jump_used(charges_before: int)
 
 var tracked:= [false, false]
 var grip_held:= [false, false]
+var tria_hand_mask := [0, 0]
 
 func _ready() -> void :
 	super ()
@@ -49,14 +50,14 @@ func step(delta: float, quick_drop: bool = false, forward_boost: bool = false, f
 		var active:= controller.get_is_active() and pose != null and pose.tracking_confidence != XRPose.XR_TRACKING_CONFIDENCE_NONE
 		if active and not tracked[i]:
 			follower.global_position = target.global_position
-		follower.collision_mask = 1 if active else 0
+		follower.collision_mask = (1 | tria_hand_mask[i]) if active else 0
 		tracked[i] = active
 		var gripping:= active and controller.get_float(&"grip") >= 0.65
 		var pressed: bool = gripping and not grip_held[i]
 		grip_held[i] = gripping
 		if patch_hand == i and ( not gripping or not double_jump_enabled or patch_time <= 0.0):
 			patch_hand = -1
-		if pressed and double_jump_enabled and patch_hand < 0 and air_jumps > 0 and not has_ground_contact():
+		if pressed and tria_hand_mask[i] == 0 and double_jump_enabled and patch_hand < 0 and air_jumps > 0 and not has_ground_contact():
 			air_jump_used.emit(air_jumps)
 			air_jumps -= 1
 			patch_hand = i

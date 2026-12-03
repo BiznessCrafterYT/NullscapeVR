@@ -55,19 +55,15 @@ const VOID_FIELDS := preload("res://void_implosions.gd")
 const INSANITY := preload("res://insanity.gd")
 const TRAVERSAL := preload("res://traversal_objects.gd")
 const TRAVERSAL_UPGRADES := {
-	&"grapple_point": {"title": "Grapple Points", "detail": "Aim a hand and hold its trigger to reel in", "icon": preload("res://icons/GrapplePoints.png")},
-	&"tria_orb": {"title": "Tria Orbs", "detail": "Touch to stop, then look where you want to launch", "icon": preload("res://icons/TriaOrbs.png")},
+	&"grapple_point": {"title": "Grapple Points", "detail": "Touch to launch 12 m up · steer up to 30°", "icon": preload("res://icons/GrapplePoints.png")},
+	&"tria_orb": {"title": "Tria Orbs", "detail": "Grip inside an orb to make temporary solid ground", "icon": preload("res://icons/TriaOrbs.png")},
 	&"better_jump_pads": {"title": "Better Jump Pads", "detail": "Traversal objects spawn more often and farther apart", "icon": preload("res://icons/BetterJumpPads.png")},
 }
 var traversal_upgrades := {}
 var traversal: TRAVERSAL
-var grapple_anchor: Node3D
-var grapple_hand := -1
-var tria_time := 0.0
-var tria_origin := Vector3.ZERO
-var tria_speed := 0.0
+var tria_surfaces: Array[StaticBody3D] = [null, null]
+var tria_anchors: Array[Node3D] = [null, null]
 var seamine_bonk_pending := false
-var bonk_fx_elapsed := 0.0
 var insanity: INSANITY
 var last_mirage := -1
 const NEGATIVE_CHANCE_EFFECTS := [&"yield_minus", &"all_flesh", &"martpocalypse", &"random_enemies", &"mart_and_springer", &"less_jump_pads", &"more_seamines"]
@@ -402,13 +398,12 @@ func _physics_process(delta: float) -> void :
 	cleanse_cooldown = maxf(0.0, cleanse_cooldown - delta)
 	if not in_level:
 		recover_intermission_hands()
-	var was_bonked: bool = port.bonked
+	if traversal:
+		update_tria_surfaces(abilities_enabled and not port.bonked)
 	var was_boosting: bool = port.boost_bonk_window > 0.0
 	port.step(delta, quick_drop, forward_boost or aimed_boost, aimed_boost, abilities_enabled,
 		booster_upgrades.has(&"enhancing_thew"), b_pressed, x_pressed, concussion_remaining <= 0.0)
 	seamine_bonk_pending = was_boosting or port.boost_bonk_window > 0.0
-	if port.bonked and not was_bonked:
-		concussion_material.set_shader_parameter("left_count", randi_range(2, 5))
 	if is_instance_valid(medal):
 		medal.sync_carry_pose()
 	if port.quick_dropped:
@@ -1675,9 +1670,8 @@ func discard_geometry() -> void :
 	medal = null
 	fields = null
 	traversal = null
-	grapple_anchor = null
-	grapple_hand = -1
-	tria_time = 0.0
+	for i in 2:
+		clear_tria(i)
 	seamine_bonk_pending = false
 	port.bonked = false
 	port.boost_bonk_window = 0.0
@@ -2024,7 +2018,6 @@ func update_traversal(delta: float, probes: PackedVector3Array, waist: Vector3) 
 	var events := traversal.contact_step(delta, probes, boosted)
 	if events.bonk:
 		port.start_bonk()
-		concussion_material.set_shader_parameter("left_count", randi_range(2, 5))
 	for center: Vector3 in events.explosions:
 		$SoundEffects.play_cue(&"trih_explosion")
 		var offset := waist - center
@@ -2036,42 +2029,68 @@ func update_traversal(delta: float, probes: PackedVector3Array, waist: Vector3) 
 			rig.velocity = offset.normalized() * 10.0
 			port.hand_release_time = 0.10
 
-	var can_traverse: bool = not port.bonked and (not is_instance_valid(medal) or medal.holder < 0) and (not infection or infection.severity < 2)
-	if not can_traverse:
-		grapple_anchor = null
-		tria_time = 0.0
-		return false
-	if &"jump_pad" in events.contacts:
-		rig.velocity.y = maxf(rig.velocity.y, 12.0)
-		port.hand_release_time = 0.10
-	if &"tria_orb" in events.contacts and tria_time <= 0.0:
-		tria_time = 0.65
-		tria_origin = rig.global_position
-		tria_speed = maxf(8.0, rig.velocity.length())
-		grapple_anchor = null
-	if tria_time > 0.0:
-		tria_time = maxf(0.0, tria_time - delta)
-		rig.global_position = tria_origin
-		rig.velocity = -head.global_basis.z * tria_speed if tria_time <= 0.0 else Vector3.ZERO
-		port.hand_release_time = 0.10
-		return false
-
-	if is_instance_valid(grapple_anchor):
-		var offset := grapple_anchor.global_position - waist
-		if hands[grapple_hand].get_float(&"trigger") < 0.65 or offset.length_squared() < 0.64:
-			grapple_anchor = null
-		else:
-			rig.velocity = offset.normalized() * 12.0
-			port.hand_release_time = 0.10
-	if not is_instance_valid(grapple_anchor) and traversal_upgrades.has(&"grapple_point"):
-		for i in hands.size():
-			var hand := hands[i]
-			if hand_visuals[i].visible and hand.get_float(&"trigger") >= 0.65:
-				grapple_anchor = traversal.aim_grapple(hand.global_position, -hand.global_basis.z)
-				if grapple_anchor:
-					grapple_hand = i
-					break
+	if not port.bonked and (not is_instance_valid(medal) or medal.holder < 0) and (not infection or infection.severity < 2):
+		if &"grapple_point" in events.contacts:
+			launch_from_pad(12.0, 30.0)
+		elif &"jump_pad" in events.contacts:
+			launch_from_pad(8.0, 15.0)
 	return false
+
+
+func launch_from_pad(height: float, steering_degrees: float) -> void:
+	var velocity := rig.velocity
+	var horizontal := Vector3(velocity.x, 0.0, velocity.z)
+	var look := -head.global_basis.z
+	look.y = 0.0
+	if not horizontal.is_zero_approx() and not look.is_zero_approx():
+		var turn := horizontal.signed_angle_to(look, Vector3.UP)
+		var limit := deg_to_rad(steering_degrees)
+		horizontal = horizontal.rotated(Vector3.UP, clampf(turn, -limit, limit))
+	rig.velocity = horizontal + Vector3.UP * sqrt(2.0 * 9.8 * port.gravity_scale * height)
+	port.hand_release_time = 0.10
+
+
+func clear_tria(index: int) -> void:
+	if is_instance_valid(tria_surfaces[index]):
+		tria_surfaces[index].collision_layer = 0
+		tria_surfaces[index].queue_free()
+	tria_surfaces[index] = null
+	tria_anchors[index] = null
+	port.tria_hand_mask[index] = 0
+
+
+func update_tria_surfaces(enabled: bool) -> void:
+	for i in 2:
+		var hand: Node3D = port.left_hand if i == 0 else port.right_hand
+		var point := hand.global_position
+		var radius := TRAVERSAL.TRIA_RADIUS
+		if not enabled or not hand_visuals[i].visible:
+			clear_tria(i)
+			continue
+		if is_instance_valid(tria_anchors[i]):
+			if tria_anchors[i].global_position.distance_squared_to(point) <= radius * radius:
+				continue
+			clear_tria(i)
+		if hands[i].get_float(&"grip") < 0.65:
+			continue
+		var orb := traversal.tria_at(point)
+		if not orb:
+			continue
+		var surface := StaticBody3D.new()
+		var layer := 4 << i
+		surface.collision_layer = layer
+		surface.collision_mask = 0
+		var collider := CollisionShape3D.new()
+		var shape := BoxShape3D.new()
+		shape.size = Vector3(radius * 2.0, 0.06, radius * 2.0)
+		collider.shape = shape
+		surface.add_child(collider)
+		geometry.add_child(surface)
+		surface.global_position = Vector3(orb.global_position.x, point.y - 0.08, orb.global_position.z)
+		tria_surfaces[i] = surface
+		tria_anchors[i] = orb
+		port.tria_hand_mask[i] = layer
+		port.recharge_air_abilities()
 
 
 func update_level(delta: float) -> void :
@@ -2358,7 +2377,7 @@ func setup_concussion_stars() -> void :
 func apply_concussion_from_bell() -> void :
 	if not concussion_curse:
 		return
-	if concussion_remaining <= 0.0 and not port.bonked:
+	if concussion_remaining <= 0.0:
 		concussion_material.set_shader_parameter("left_count", randi_range(2, 5))
 	concussion_remaining = CONCUSSION_SECONDS
 	port.patch_hand = -1
@@ -2373,10 +2392,9 @@ func _process(delta: float) -> void :
 	altar_result_time = maxf(0.0, altar_result_time - delta)
 	altar_popup.visible = altar_result_time > 0.0 and bell_death_elapsed < 0.0 and death_black_remaining <= 0.0
 	concussion_remaining = maxf(0.0, concussion_remaining - delta)
-	concussion_stars.visible = (concussion_remaining > 0.0 or port.bonked) and bell_death_elapsed < 0.0 and death_black_remaining <= 0.0
-	bonk_fx_elapsed = bonk_fx_elapsed + delta if port.bonked else 0.0
+	concussion_stars.visible = concussion_remaining > 0.0 and bell_death_elapsed < 0.0 and death_black_remaining <= 0.0
 	if concussion_stars.visible:
-		var elapsed := bonk_fx_elapsed if port.bonked else CONCUSSION_SECONDS - concussion_remaining
+		var elapsed := CONCUSSION_SECONDS - concussion_remaining
 		concussion_material.set_shader_parameter("phase", elapsed * 2.2)
 		concussion_material.set_shader_parameter("stereo", get_viewport().use_xr)
 	var target:= 0.0

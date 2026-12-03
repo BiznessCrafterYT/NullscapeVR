@@ -4,7 +4,7 @@ const GRID := preload("res://chunk_grid.gd")
 const MODEL := preload("res://models/model_mesh.gd")
 const MINE_RADIUS := 3.0
 const MINE_FUSE := 1.0
-const GRAPPLE_REACH := 12.0
+const TRIA_RADIUS := 0.375
 const CELL_SIZE := 8.0
 const MESH_SCENES := {
 	&"jump_pad": preload("res://models/jump_pad.glb"),
@@ -87,11 +87,12 @@ func points_for(kind: StringName) -> PackedVector3Array:
 		return placement_offsets[mine]
 	var points := PackedVector3Array()
 	var half_steps := better and not mine
-	var count := mine_grid if mine else (6 if half_steps else 3)
+	var count := mine_grid if mine else (7 if half_steps else 3)
+	var height_count := count if mine else (9 if half_steps else 4)
 	for x in count:
-		for y in count:
+		for y in height_count:
 			for z in count:
-				var index := Vector3(x, y, z) * (0.5 if half_steps else 1.0) + Vector3.ONE
+				var index := Vector3(x, y, z) * 0.5 + Vector3.ONE * 0.5 if half_steps else Vector3(x, y, z) + Vector3.ONE
 				if not mine and index == Vector3(2, 1, 2):
 					continue
 				var offset := index - Vector3(0.5, 1.0, 2.0)
@@ -234,7 +235,7 @@ func contact_step(delta: float, probes: PackedVector3Array, boosting: bool) -> D
 					mine_bonk = true
 				elif not armed.has(object):
 					armed[object] = MINE_FUSE
-			elif not touching.has(object):
+			elif kind != &"tria_orb" and not touching.has(object):
 				contacts.append(kind)
 			break
 	for mine in armed.keys():
@@ -253,18 +254,8 @@ func contact_step(delta: float, probes: PackedVector3Array, boosting: bool) -> D
 	return {"contacts": contacts, "explosions": explosions, "bonk": mine_bonk}
 
 
-func aim_grapple(origin: Vector3, forward: Vector3) -> Node3D:
-	var best_dot := 0.97
-	var result: Node3D
-	for object in nearby(origin, GRAPPLE_REACH):
-		if entries[object] != &"grapple_point":
-			continue
-		var offset := object.global_position - origin
-		var alignment := offset.normalized().dot(forward)
-		if offset.length_squared() > GRAPPLE_REACH ** 2 or alignment <= best_dot:
-			continue
-		var query := PhysicsRayQueryParameters3D.create(origin, object.global_position, 1)
-		if get_world_3d().direct_space_state.intersect_ray(query).is_empty():
-			result = object
-			best_dot = alignment
-	return result
+func tria_at(point: Vector3) -> Node3D:
+	for object in nearby(point, TRIA_RADIUS):
+		if entries[object] == &"tria_orb" and object.global_position.distance_squared_to(point) <= TRIA_RADIUS * TRIA_RADIUS:
+			return object
+	return null

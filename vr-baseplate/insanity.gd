@@ -11,6 +11,7 @@ const CUES := [
 ]
 
 var remaining := 0.0
+var start_sound := AudioStreamPlayer.new()
 var next_cue := 0.0
 var appearance_time := 0.0
 var appearance: Node3D
@@ -18,9 +19,15 @@ var active_sound: AudioStreamPlayer3D
 var previous_cue := -1
 
 
+func _ready() -> void:
+	start_sound.stream = preload("res://sfx/LRS_StartSound.mp3")
+	add_child(start_sound)
+
+
 func trigger() -> void:
 	if remaining <= 0.0:
 		next_cue = 0.0
+		start_sound.play()
 	remaining = DURATION
 
 
