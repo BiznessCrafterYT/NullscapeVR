@@ -12,6 +12,7 @@ func _ready() -> void :
 	set_process(false)
 
 func reset_motion() -> void :
+	pad_quick_drop = false
 	hand_release_time = 0.0
 	charge_button = 0
 	patch_hand = -1

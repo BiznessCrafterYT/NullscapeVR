@@ -19,6 +19,7 @@ const COLOR := {
 }
 var level_number := 1
 var better := false
+var larger_grapple_points := false
 var kinds: Array[StringName] = [&"jump_pad"]
 var tiles: Array[Node3D] = []
 var spawn_center := Vector3.ZERO
@@ -107,7 +108,7 @@ func points_for(kind: StringName) -> PackedVector3Array:
 
 
 func place_one(tile: Node3D, kind: StringName) -> bool:
-	var radius: float = SIZE[kind] * 0.5
+	var radius: float = object_size(kind) * 0.5
 	var points := points_for(kind)
 	var shuffled := range(points.size())
 	shuffled.shuffle()
@@ -125,7 +126,7 @@ func place_one(tile: Node3D, kind: StringName) -> bool:
 			continue
 		var nearest := INF
 		for existing in nearby(point, 8.0):
-			nearest = minf(nearest, sqrt(existing.global_position.distance_squared_to(point)) - SIZE[entries[existing]] * 0.5)
+			nearest = minf(nearest, sqrt(existing.global_position.distance_squared_to(point)) - object_size(entries[existing]) * 0.5)
 		if nearest < radius + 0.12:
 			continue
 		query.transform = Transform3D(Basis.IDENTITY, point)
@@ -168,11 +169,24 @@ func nearby(point: Vector3, radius: float) -> Array[Node3D]:
 	return result
 
 
+func object_size(kind: StringName) -> float:
+	return SIZE[kind] * (1.25 if kind == &"grapple_point" and larger_grapple_points else 1.0)
+
+
+func pads_touching(point: Vector3, radius: float) -> Array[Node3D]:
+	var result: Array[Node3D] = []
+	for object in nearby(point, radius + SIZE[&"jump_pad"] * 0.5):
+		var kind: StringName = entries[object]
+		if kind in [&"jump_pad", &"grapple_point"] and object.global_position.distance_squared_to(point) <= (radius + object_size(kind) * 0.5) ** 2:
+			result.append(object)
+	return result
+
+
 func add_object(kind: StringName, point: Vector3) -> Node3D:
 	var visual := MeshInstance3D.new()
 	visual.mesh = meshes[kind]
 	visual.material_override = materials[kind]
-	visual.scale = Vector3.ONE * SIZE[kind]
+	visual.scale = Vector3.ONE * object_size(kind)
 	visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(visual)
 	visual.global_position = point
@@ -222,7 +236,7 @@ func contact_step(delta: float, probes: PackedVector3Array, boosting: bool) -> D
 	var mine_bonk := false
 	for object in nearby(probes[0], 9.0):
 		var kind: StringName = entries[object]
-		var radius: float = SIZE[kind] * 0.5 + 0.10
+		var radius: float = object_size(kind) * 0.5 + 0.10
 		for i in probes.size():
 			var previous := previous_probes[i] if previous_probes.size() == probes.size() else probes[i]
 			var nearest := Geometry3D.get_closest_point_to_segment(object.global_position, previous, probes[i])

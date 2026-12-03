@@ -16,6 +16,7 @@ var spread_at := 0.0
 var shape := SphereShape3D.new()
 var query := PhysicsShapeQueryParameters3D.new()
 var infected_material := ShaderMaterial.new()
+var infected_pad_material := ShaderMaterial.new()
 
 func _ready() -> void:
 	query.shape = shape
@@ -23,6 +24,8 @@ func _ready() -> void:
 	infected_material.shader = preload("res://tile_surface.gdshader")
 	infected_material.set_shader_parameter("fleshed", true)
 	infected_material.set_shader_parameter("flesh_texture", preload("res://flesh/red.png"))
+	infected_pad_material.shader = preload("res://flesh/pad_surface.gdshader")
+	infected_pad_material.set_shader_parameter("flesh_texture", preload("res://flesh/red.png"))
 
 func nearby(point: Vector3, radius: float, measure_distance := false) -> Dictionary:
 	shape.radius = radius
@@ -69,6 +72,9 @@ func surface_distance_squared(body: StaticBody3D, point: Vector3) -> float:
 	return 0.0 if inside else best
 
 func paint(tile: Node3D, infected: bool) -> void:
+	if tile is MeshInstance3D:
+		tile.material_override = infected_pad_material if infected else tile.get_parent().materials[tile.get_parent().entries[tile]]
+		return
 	for body in tile.get_children():
 		if body is StaticBody3D:
 			body.get_child(1).material_override = infected_material if infected else get_parent().tile_material
@@ -84,7 +90,11 @@ func sound(clip: AudioStream, point: Variant = null) -> void:
 	player.play()
 
 func cleanse(point: Vector3, radius: float) -> void:
-	for tile in nearby(point, radius):
+	var targets := nearby(point, radius)
+	for surface in tiles:
+		if surface is MeshInstance3D and surface.global_position.distance_squared_to(point) <= radius * radius:
+			targets[surface] = true
+	for tile in targets:
 		if tiles.has(tile) or pending.has(tile):
 			immune_until[tile] = clock + 2.0
 			pending.erase(tile)
@@ -108,7 +118,7 @@ func clear_player() -> bool:
 	sound(END)
 	return true
 
-func advance(delta: float, level: int, enemies: Array, probes: PackedVector3Array) -> void:
+func advance(delta: float, level: int, enemies: Array, probes: PackedVector3Array, traversal: Node3D = null) -> void:
 	clock += delta
 	var duration := 1.5 if level >= 28 else 1.0
 	if severity > 0:
@@ -131,6 +141,10 @@ func advance(delta: float, level: int, enemies: Array, probes: PackedVector3Arra
 		var exposed := {}
 		var heavy := {}
 		for enemy in enemies:
+			if traversal:
+				for pad in traversal.pads_touching(enemy.global_position, enemy.RADIUS):
+					if immune_until.get(pad, 0.0) <= clock:
+						infect_tile(pad, 1, duration)
 			var distances := nearby(enemy.global_position, GRID.CHUNK_SIZE.x * (3.0 if level >= 28 else 1.5), true)
 			for tile in distances:
 				exposed[tile] = minf(exposed.get(tile, INF), distances[tile])
@@ -162,6 +176,10 @@ func advance(delta: float, level: int, enemies: Array, probes: PackedVector3Arra
 	for tile in touched:
 		if tiles.has(tile):
 			contact = maxi(contact, tiles[tile].rank)
+	if traversal:
+		for pad in traversal.touching:
+			if tiles.has(pad):
+				contact = maxi(contact, tiles[pad].rank)
 	if contact > severity:
 		severity = contact
 		remaining = 6.0 * duration

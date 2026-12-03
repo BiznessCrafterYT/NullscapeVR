@@ -19,6 +19,7 @@ var collider_center_depth:= 0.25
 
 const BOOST_WINDUP:= 0.15
 var quick_dropped:= false
+var pad_quick_drop := false
 var boost_active_this_step := false
 var boost_bonk_window := 0.0
 var bonked := false
@@ -171,6 +172,7 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 	var takeoff_velocity:= player.velocity
 	quick_dropped = quick_drop and not was_grounded and player.velocity.y > -10.0
 	if quick_dropped:
+		pad_quick_drop = true
 		player.velocity.y = -10.0
 	var forward:= boost_direction if full_direction else Vector3(boost_direction.x, 0.0, boost_direction.z)
 	if not was_grounded and not ground_hand_contact and not forward.is_zero_approx() and spend_boost(double_jump_enabled):
@@ -225,6 +227,7 @@ func start_bonk(incoming: Vector3) -> void:
 		return
 	player.velocity = Vector3(-incoming.x, absf(incoming.y) * 0.1, -incoming.z)
 	bonked = true
+	pad_quick_drop = false
 	boost_bonk_window = 0.0
 	boost_elapsed = BOOST_WINDUP
 	charge_button = 0

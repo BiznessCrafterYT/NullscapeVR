@@ -55,6 +55,7 @@ const VOID_FIELDS := preload("res://void_implosions.gd")
 const INSANITY := preload("res://insanity.gd")
 const TRAVERSAL := preload("res://traversal_objects.gd")
 const TRAVERSAL_UPGRADES := {
+	&"larger_grapple_points": {"title": "Larger Grapple Points", "detail": "Grapple Points are 25% bigger", "icon": preload("res://icons/LargerGrapplePoints.png")},
 	&"grapple_point": {"title": "Grapple Points", "detail": "Touch to launch 12 m up · steer up to 30°", "icon": preload("res://icons/GrapplePoints.png")},
 	&"tria_orb": {"title": "Tria Orbs", "detail": "Grip inside an orb to make temporary solid ground", "icon": preload("res://icons/TriaOrbs.png")},
 	&"better_jump_pads": {"title": "Better Jump Pads", "detail": "Traversal objects spawn more often and farther apart", "icon": preload("res://icons/BetterJumpPads.png")},
@@ -423,6 +424,8 @@ func _physics_process(delta: float) -> void :
 		update_altar(delta, not medal_blocks_abilities and y_pressed and not altar_button_held and not menu_panel.visible, wish_pressed)
 		altar_button_held = y_pressed
 		update_level(delta)
+		if port.has_ground_contact() or rig.velocity.y >= 0.0:
+			port.pad_quick_drop = false
 	else:
 		altar_button_held = left.is_button_pressed(&"by_button")
 		recover_intermission_hands()
@@ -733,6 +736,8 @@ func normal_pool(chaos := false) -> Array[Dictionary]:
 		if not husk_curses.has(offer.id):
 			curses.append(offer)
 	for offer in [
+		{"id":&"weaker_jump_pads","title":"Weaker Jump Pads","level":1,"detail":"Jump Pads and Grapple Points launch 40% slower","icon":preload("res://icons/WeakerJumpPads.png")},
+		{"id":&"airborne_flesh","title":"Airborne Flesh","level":5,"requires_enemy":&"flesh","detail":"Flesh infects Jump Pads and Grapple Points","icon":preload("res://icons/AirborneFlesh.png")},
 		{"id":&"random_spawn","title":"Random Spawn","level":5,"icon":preload("res://icons/Random_Spawn.png")},
 		{"id":&"scattered_gihs","title":"Scattered Gihs","level":1,"icon":preload("res://icons/Scattered_Gihs.png")},
 		{"id":&"savory_ring","title":"Savory Ring","level":8,"icon":preload("res://icons/Savory_Ring.png")},
@@ -761,10 +766,13 @@ func upgrade_offer(id: StringName) -> Dictionary:
 
 func base_offer(id: StringName, ignore_requirements := false) -> Dictionary:
 	if TRAVERSAL_UPGRADES.has(id):
-		if (ignore_requirements or level_number >= 5) and not traversal_upgrades.has(id):
+		if id == &"larger_grapple_points" and not traversal_upgrades.has(&"grapple_point"):
+			return {}
+		var minimum := 13 if id == &"larger_grapple_points" else 5
+		if (ignore_requirements or level_number >= minimum) and not traversal_upgrades.has(id):
 			var upgrade: Dictionary = TRAVERSAL_UPGRADES[id].duplicate()
 			upgrade.id = id
-			upgrade.cost = 100
+			upgrade.cost = 300 if id == &"larger_grapple_points" else 100
 			return upgrade
 		return {}
 	if id == &"medal" and (ignore_requirements or level_number >= 5) and not medal_equipped:
@@ -1014,7 +1022,7 @@ func apply_greater(id: StringName) -> void:
 
 
 func apply_curse(curse: StringName) -> void:
-	if curse in [&"random_spawn", &"scattered_gihs", &"savory_ring", &"nothing", &"bigger_marts", &"volatile_implosions", &"beacon_mirage"]:
+	if curse in [&"random_spawn", &"scattered_gihs", &"savory_ring", &"nothing", &"bigger_marts", &"volatile_implosions", &"beacon_mirage", &"weaker_jump_pads", &"airborne_flesh"]:
 		normal_stacks[curse] = normal_stacks.get(curse,0) + 1
 		if curse == &"savory_ring":
 			savory_since = level_number
@@ -2006,6 +2014,7 @@ func setup_traversal() -> void:
 	traversal.level_number = level_number
 	traversal.spawn_center = spawn_center
 	traversal.better = traversal_upgrades.has(&"better_jump_pads")
+	traversal.larger_grapple_points = traversal_upgrades.has(&"larger_grapple_points")
 	for kind in [&"grapple_point", &"tria_orb"]:
 		if traversal_upgrades.has(kind):
 			traversal.kinds.append(kind)
@@ -2051,7 +2060,13 @@ func launch_from_pad(height: float, steering_degrees: float) -> void:
 		var turn := horizontal.signed_angle_to(look, Vector3.UP)
 		var limit := deg_to_rad(steering_degrees)
 		horizontal = horizontal.rotated(Vector3.UP, clampf(turn, -limit, limit))
-	rig.velocity = horizontal + Vector3.UP * sqrt(2.0 * 9.8 * port.gravity_scale * height)
+	var launch_speed := sqrt(2.0 * 9.8 * port.gravity_scale * height)
+	if normal_stacks.has(&"weaker_jump_pads"):
+		launch_speed *= 0.6
+	if port.pad_quick_drop:
+		launch_speed *= 1.5
+	port.pad_quick_drop = false
+	rig.velocity = horizontal + Vector3.UP * launch_speed
 	port.hand_release_time = 0.10
 
 
@@ -2139,7 +2154,7 @@ func update_level(delta: float) -> void :
 		for enemy in flesh_enemies:
 			enemy.global_position = enemy.global_position.move_toward(waist, 2.0 * delta)
 		var old_rank:= infection.severity
-		infection.advance(delta, level_number, flesh_enemies, probes)
+		infection.advance(delta, level_number, flesh_enemies, probes, traversal if normal_stacks.has(&"airborne_flesh") else null)
 		if infection.severity != old_rank:
 			apply_jump_upgrades()
 	for enemy in telefraggers:
