@@ -111,6 +111,7 @@ var reach_integral:= 0.0
 @onready var rig: CharacterBody3D = $Rig / Player
 @onready var tracking_origin: XROrigin3D = $Rig / Player / XROrigin3D
 @onready var head: XRCamera3D = $Rig / Player / XROrigin3D / Head
+@onready var normal_head_fov: float = head.fov
 @onready var hands: Array[XRController3D] = [tracking_origin.get_node("LeftHand"), tracking_origin.get_node("RightHand")]
 @onready var hand_visuals: Array[MeshInstance3D] = [
 	$Rig / LeftHandFollower / CollisionShape3D / MeshInstance3D, 
@@ -2415,7 +2416,11 @@ func _process(delta: float) -> void :
 	view_effect.intensity = Vector3(0.0 if photosensitivity_mode else bell_ring_strength, redwash, bell_ring_strength if photosensitivity_mode else 0.0)
 	view_effect.yellowwash = 0.15 if fields and fields.inside else 0.0
 	view_effect.grayscale = is_instance_valid(insanity) and insanity.remaining > 0.0
-	view_effect.enabled = death_black_remaining <= 0.0 and (bell_ring_strength > 0.0 or redwash > 0.0 or view_effect.yellowwash > 0.0 or view_effect.grayscale)
+	var bonk_window_active: bool = in_level and port.boost_bonk_window > 0.0 and death_black_remaining <= 0.0 and bell_death_elapsed < 0.0
+	head.fov = normal_head_fov + (5.0 if bonk_window_active and not get_viewport().use_xr else 0.0)
+	view_effect.speed_lines = bonk_window_active
+	view_effect.widen_xr_view = bonk_window_active and get_viewport().use_xr
+	view_effect.enabled = death_black_remaining <= 0.0 and (bonk_window_active or bell_ring_strength > 0.0 or redwash > 0.0 or view_effect.yellowwash > 0.0 or view_effect.grayscale)
 
 
 func update_overtuned(enabled: bool) -> void :

@@ -3,6 +3,8 @@ extends CompositorEffect
 
 var yellowwash := 0.0
 var grayscale := false
+var speed_lines := false
+var widen_xr_view := false
 var intensity:= Vector3.ZERO
 var shader:= RID()
 var sampler:= RID()
@@ -21,20 +23,39 @@ func prepare(rd: RenderingDevice) -> void :
 
 
 
-	source.source_fragment = "#version 450\n\tlayout(location=0) in vec2 uv;\n\tlayout(location=0) out vec4 color;\n\tlayout(set=0,binding=0) uniform sampler2D scene;\n\tlayout(push_constant,std430) uniform Params { vec4 effects; vec4 lens; vec4 status; } p;\n\tvoid main(){\n\t\tvec2 ray = (uv - p.lens.xy) / p.lens.zw;\n\t\tfloat angle = 2.7 * p.effects.x * exp(-1.35 * length(ray));\n\t\tfloat c = cos(angle), s = sin(angle);\n\t\tvec2 warped = p.lens.xy + p.lens.zw * (mat2(c,s,-s,c) * ray);\n\t\tcolor = texture(scene, warped);\n\t\tcolor.rgb = mix(color.rgb, vec3(1,0,0), p.effects.y);\n\t\tfloat aperture = 1.0 - smoothstep(0.44, 0.50, length((uv - p.lens.xy) * 2.0));\n\t\tcolor.rgb = mix(color.rgb, vec3(1,1,0), p.effects.w);\n\t\tcolor.rgb *= mix(1.0, 0.8 * aperture, p.effects.z);\n\t\tif (p.status.x > 0.0) color.rgb = vec3(dot(color.rgb, vec3(0.2126, 0.7152, 0.0722)));\n\t}"
-
-
-
-
-
-
-
-
-
-
-
-
-
+	source.source_fragment = """
+#version 450
+	layout(location=0) in vec2 uv;
+	layout(location=0) out vec4 color;
+	layout(set=0,binding=0) uniform sampler2D scene;
+	layout(push_constant,std430) uniform Params { vec4 effects; vec4 lens; vec4 status; } p;
+	void main(){
+		vec2 ray = (uv - p.lens.xy) / p.lens.zw;
+		float angle = 2.7 * p.effects.x * exp(-1.35 * length(ray));
+		float c = cos(angle), s = sin(angle);
+		vec2 warped = p.lens.xy + p.lens.zw * (mat2(c,s,-s,c) * ray);
+		vec2 offset = warped - p.lens.xy;
+		vec2 edge = mix(p.lens.xy, 1.0 - p.lens.xy, step(vec2(0.0), offset));
+		vec2 toward_edge = abs(offset) / max(edge, vec2(0.001));
+		float frame_edge = max(toward_edge.x, toward_edge.y);
+		// OpenXR supplies a fixed projection. Blend back to it at the image boundary.
+		float widening = p.status.z * (1.0 - smoothstep(0.25, 0.98, frame_edge));
+		color = texture(scene, warped + offset * widening);
+		color.rgb = mix(color.rgb, vec3(1,0,0), p.effects.y);
+		float aperture = 1.0 - smoothstep(0.44, 0.50, length((uv - p.lens.xy) * 2.0));
+		color.rgb = mix(color.rgb, vec3(1,1,0), p.effects.w);
+		color.rgb *= mix(1.0, 0.8 * aperture, p.effects.z);
+		if (p.status.x > 0.0) color.rgb = vec3(dot(color.rgb, vec3(0.2126, 0.7152, 0.0722)));
+		if (p.status.y > 0.0) {
+			float sector = (atan(ray.y, ray.x) + 3.14159265) * (32.0 / 6.2831853);
+			float variation = fract(sin(floor(sector) * 73.71) * 1043.17);
+			float line = 1.0 - smoothstep(0.018, 0.070, abs(fract(sector) - 0.5));
+			float inner = 0.64 + 0.22 * variation;
+			float envelope = smoothstep(inner, inner + 0.10, frame_edge);
+			color.rgb = mix(color.rgb, vec3(1.0), line * envelope * (0.36 + 0.44 * variation));
+		}
+	}
+"""
 
 	shader = rd.shader_create_from_spirv(rd.shader_compile_spirv_from_source(source))
 	var state:= RDSamplerState.new()
@@ -74,7 +95,11 @@ func _render_callback(_type: int, data: RenderData) -> void :
 	for eye in buffers.get_view_count():
 		var scene:= buffers.get_color_layer(eye)
 		var proj:= data.get_render_scene_data().get_view_projection(eye)
-		var values:= PackedFloat32Array([intensity.x, intensity.y, intensity.z, yellowwash, 0.5 - proj.z.x * 0.5, 0.5 + proj.z.y * 0.5, absf(proj.x.x) * 0.5, absf(proj.y.y) * 0.5, float(grayscale), 0, 0, 0])
+		var widening := 0.0
+		if widen_xr_view:
+			var vertical_half_angle := atan(1.0 / absf(proj.y.y))
+			widening = tan(vertical_half_angle + deg_to_rad(2.5)) / tan(vertical_half_angle) - 1.0
+		var values:= PackedFloat32Array([intensity.x, intensity.y, intensity.z, yellowwash, 0.5 - proj.z.x * 0.5, 0.5 + proj.z.y * 0.5, absf(proj.x.x) * 0.5, absf(proj.y.y) * 0.5, float(grayscale), float(speed_lines), widening, 0])
 		draw(rd, scene, temp, values)
 		draw(rd, temp, scene, PackedFloat32Array([0, 0, 0, 0, 0.5, 0.5, 1, 1, 0, 0, 0, 0]))
 

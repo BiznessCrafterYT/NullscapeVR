@@ -223,7 +223,7 @@ func is_bonk_contact(normal: Vector3, incoming: Vector3) -> bool:
 func start_bonk(incoming: Vector3) -> void:
 	if bonked:
 		return
-	player.velocity = Vector3(-incoming.x, incoming.y + 0.5, -incoming.z)
+	player.velocity = Vector3(-incoming.x, absf(incoming.y) * 0.1, -incoming.z)
 	bonked = true
 	boost_bonk_window = 0.0
 	boost_elapsed = BOOST_WINDUP
