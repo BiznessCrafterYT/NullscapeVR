@@ -77,7 +77,13 @@ var black_glow := ShaderMaterial.new()
 var golden_glow := ShaderMaterial.new()
 var gih_material: StandardMaterial3D
 var golden_gih_material: StandardMaterial3D
-var gih_mesh := BoxMesh.new()
+const MODEL_MESH := preload("res://models/model_mesh.gd")
+var gih_mesh: Mesh
+var golden_gih_mesh: Mesh
+var trih_mesh: Mesh
+var highlight := MeshInstance3D.new()
+var closest_gih: Node3D
+var highlight_refresh := 0.0
 
 
 func _ready() -> void:
@@ -85,17 +91,29 @@ func _ready() -> void:
 	black_glow.shader = preload("res://gih_glow.gdshader")
 	trih_glow.shader = black_glow.shader
 	trih_glow.set_shader_parameter("opacity", 0.5)
-	trih_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	apply_pickup_surface(trih_material, preload("res://models/trih_normal.png"))
 	update_pickup_colors()
 	black_glow.set_shader_parameter("opacity", 0.38)
 	golden_glow.shader = black_glow.shader
 	glow_mesh.size = Vector2.ONE * 0.62
-	gih_material = placeholder_material(null, Color.BLACK)
-	gih_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	golden_gih_material = placeholder_material(null, Color("#83eee0") if alternate_colors else Color("#ffdf3d"))
-	golden_gih_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	gih_material = placeholder_material(null, Color("#211127"))
+	apply_pickup_surface(gih_material, preload("res://models/pickup_normal.png"))
+	golden_gih_material = placeholder_material(null, golden_gih_color())
+	apply_pickup_surface(golden_gih_material, preload("res://models/pickup_normal.png"))
 	golden_glow.set_shader_parameter("tint", golden_gih_material.albedo_color)
-	gih_mesh.size = Vector3.ONE * GIH_SIZE
+	gih_mesh = MODEL_MESH.load_mesh(preload("res://models/gih.glb"))
+	golden_gih_mesh = MODEL_MESH.load_mesh(preload("res://models/golden_gih.glb"))
+	trih_mesh = MODEL_MESH.load_mesh(preload("res://models/trih.glb"))
+	highlight.mesh = MODEL_MESH.load_mesh(preload("res://models/gih_highlight.glb"))
+	var marker := placeholder_material(null, Color(0.87, 0.52, 1.0, 0.92))
+	marker.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	marker.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	marker.no_depth_test = true
+	marker.render_priority = 100
+	highlight.material_override = marker
+	highlight.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(highlight)
+	highlight.hide()
 	$Spawn.position = Vector3(0, (3.0 - WALK_Y) * TILE_FOOT.y, 0)
 	generate()
 	var altar_order := altars.duplicate()
@@ -144,6 +162,7 @@ func _ready() -> void:
 		pickups.erase(gem)
 		gem.scale = Vector3.ONE * trih_scale
 		var visual := gem.get_child(0) as MeshInstance3D
+		visual.mesh = trih_mesh
 		visual.material_override = trih_material
 		visual.get_child(0).material_override = trih_glow
 		visual.get_child(0).show()
@@ -156,6 +175,14 @@ func _ready() -> void:
 	required_gihs = pickups.size()
 	if purgatory:
 		gihs_changed.connect(purgatory.update_progress.bind(required_gihs))
+
+
+func apply_pickup_surface(material: StandardMaterial3D, normal: Texture2D) -> void:
+	material.albedo_texture = preload("res://models/pickup_surface.png")
+	material.normal_enabled = true
+	material.normal_texture = normal
+	material.normal_scale = 0.6
+	material.roughness = 0.8
 
 
 func placeholder_material(texture: Texture2D, tint: Color) -> StandardMaterial3D:
@@ -652,6 +679,8 @@ func gih(tile: Node3D, position: Vector3) -> Node3D:
 	var gem := Node3D.new()
 	var visual := MeshInstance3D.new()
 	visual.mesh = gih_mesh
+	visual.scale = Vector3.ONE * GIH_SIZE
+	visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	visual.material_override = gih_material
 	gem.add_child(visual)
 	gem.position = position * TILE_FOOT + Vector3.UP * (0.60 * GRID.FOOT)
@@ -661,6 +690,7 @@ func gih(tile: Node3D, position: Vector3) -> Node3D:
 	var glow := MeshInstance3D.new()
 	glow.visible = not focus_gih_glow
 	glow.mesh = glow_mesh
+	glow.scale = Vector3.ONE / GIH_SIZE
 	glow.material_override = black_glow
 	glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	visual.add_child(glow)
@@ -715,7 +745,7 @@ func medal_spawn_position(radius: float) -> Variant:
 
 
 func golden_gih_color() -> Color:
-	return Color("#83eee0") if alternate_colors else Color("#ffdf3d")
+	return Color("#40f5ff") if alternate_colors else Color("#ffdf3d")
 
 
 func update_pickup_colors() -> void:
@@ -804,7 +834,7 @@ func collect_in_bounds(bounds: AABB) -> void:
 	var candidates := drifting_pickups.duplicate()
 	query_pickup_cells(bounds.grow(GIH_SIZE), candidates)
 	collect_matching(candidates, func(gem: Node3D) -> bool:
-		return bounds.intersects(gem.global_transform * gih_mesh.get_aabb()))
+		return bounds.intersects(gem.global_transform * AABB(-Vector3.ONE * GIH_SIZE * 0.5, Vector3.ONE * GIH_SIZE)))
 
 
 func collect_matching(candidates: Dictionary, matches: Callable) -> void:
@@ -813,6 +843,10 @@ func collect_matching(candidates: Dictionary, matches: Callable) -> void:
 	for gem in candidates:
 		if gem.visible and not trihs.has(gem) and matches.call(gem):
 			gem.hide()
+			if gem == closest_gih:
+				closest_gih = null
+				highlight_refresh = 0.0
+				highlight.hide()
 			drifting_pickups.erase(gem)
 			collected += 1
 			if beacon_open:
@@ -847,10 +881,13 @@ func open_beacon() -> void:
 	if beacon_open:
 		return
 	beacon_open = true
+	closest_gih = null
+	highlight.hide()
 	drifting_pickups.clear()
 	for gem in pickups:
 		gem.position = gem.get_meta(&"rest_position")
 		var visual := gem.get_child(0) as MeshInstance3D
+		visual.mesh = golden_gih_mesh
 		visual.material_override = golden_gih_material
 		visual.get_child(0).material_override = golden_glow
 		gem.show()
@@ -987,12 +1024,34 @@ func is_below_void(world_position: Vector3) -> bool:
 func apply_bell_visuals(wave: float, overtuned: float) -> void:
 	var whitening := 1.0 - (1.0 - wave * 0.9) * (1.0 - overtuned)
 	tile_material.set_shader_parameter("whitening", whitening)
-	gih_material.albedo_color = Color.BLACK.lerp(Color.WHITE, whitening)
+	gih_material.albedo_color = Color("#211127").lerp(Color.WHITE, whitening)
 	var gold := golden_gih_color()
 	golden_gih_material.albedo_color = gold.lerp(Color.WHITE, whitening)
 
 
+func update_closest_gih(origin: Vector3) -> void:
+	var nearest := INF
+	closest_gih = null
+	for gem in pickups:
+		if not gem.visible:
+			continue
+		var distance := origin.distance_squared_to(gem.global_position)
+		if distance < nearest:
+			closest_gih = gem
+			nearest = distance
+	highlight.visible = closest_gih != null
+
+
 func _process(delta: float) -> void:
+	if not beacon_open:
+		highlight_refresh -= delta
+		if highlight_refresh <= 0.0:
+			highlight_refresh = 0.1
+			var eye := get_viewport().get_camera_3d()
+			if eye:
+				update_closest_gih(eye.global_position)
+		if closest_gih:
+			highlight.global_transform = closest_gih.global_transform.scaled_local(Vector3.ONE * GIH_SIZE * 1.07)
 	if not focus_gih_glow:
 		return
 	glow_refresh -= delta

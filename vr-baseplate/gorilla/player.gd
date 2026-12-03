@@ -20,6 +20,9 @@ var collider_center_depth:= 0.25
 const BOOST_WINDUP:= 0.15
 var quick_dropped:= false
 var boost_active_this_step := false
+var boost_bonk_window := 0.0
+var bonked := false
+const BOOST_BONK_SECONDS := 1.5
 var hourglass_equipped:= false
 var max_air_jumps:= 0
 var air_jumps:= 0
@@ -108,6 +111,7 @@ func step_charged_boost(delta: float, pressed: bool, aimed: bool, b_held: bool, 
 		if charge_elapsed < 1.2:
 			return true
 	var multiplier:= 1.0 + 0.25 * clampi(floori((charge_elapsed + 1e-05) / 0.3), 0, 4)
+	boost_bonk_window = BOOST_BONK_SECONDS
 	player.velocity = charge_target * multiplier
 	if charge_button == 1:
 		player.velocity.y = charge_target.y
@@ -139,7 +143,9 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 		movement = (left_hand_velocity if is_left_hand_colliding else Vector3.ZERO) + (right_hand_velocity if is_right_hand_colliding else Vector3.ZERO)
 
 	var was_grounded:= player.is_on_floor()
-	if hand_release_time > 0.0:
+	if bonked:
+		is_moving = false
+	elif hand_release_time > 0.0:
 		hand_release_time = maxf(0.0, hand_release_time - delta)
 		is_moving = false
 	elif patch_contact:
@@ -173,12 +179,18 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 		var forward_speed:= player.velocity.dot(forward)
 		boost_impulse = forward * (5.0 * pow(2.0, - forward_speed / 10.0))
 		boost_elapsed = 0.0
+		boost_bonk_window = BOOST_BONK_SECONDS
 	boost_active_this_step = boost_elapsed < BOOST_WINDUP
 	if boost_active_this_step:
 		var previous:= smoothstep(0.0, BOOST_WINDUP, boost_elapsed)
 		boost_elapsed = minf(BOOST_WINDUP, boost_elapsed + delta)
 		player.velocity += boost_impulse * (smoothstep(0.0, BOOST_WINDUP, boost_elapsed) - previous)
+	var impact_velocity := player.velocity
 	player.move_and_slide()
+	check_bonk_impact(impact_velocity)
+	if player.is_on_floor():
+		bonked = false
+		boost_bonk_window = 0.0
 	if player.is_on_floor() and not was_grounded:
 		recharge_air_abilities()
 	elif was_grounded and not player.is_on_floor() and takeoff_velocity.y > 0.0:
@@ -194,6 +206,32 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 
 	store_velocities(delta)
 
+func check_bonk_impact(incoming: Vector3) -> void:
+	if boost_bonk_window <= 0.0:
+		return
+	for index in player.get_slide_collision_count():
+		var normal := player.get_slide_collision(index).get_normal()
+		if is_bonk_contact(normal, incoming):
+			start_bonk()
+			return
+
+
+func is_bonk_contact(normal: Vector3, incoming: Vector3) -> bool:
+	return normal.dot(Vector3.UP) < cos(player.floor_max_angle) and incoming.dot(normal) < -0.5
+
+
+func start_bonk() -> void:
+	bonked = true
+	boost_bonk_window = 0.0
+	boost_elapsed = BOOST_WINDUP
+	charge_button = 0
+	patch_hand = -1
+	patch_contact = false
+	is_moving = false
+	velocity_average = Vector3.ZERO
+	velocity_history.fill(Vector3.ZERO)
+
+
 func move_followers(include_velocity: bool, delta: float) -> void :
 	delta = clampf(delta, 0.0005, 1)
 
@@ -205,6 +243,12 @@ func move_followers(include_velocity: bool, delta: float) -> void :
 
 	var left_hand_collision = left_hand_follower.move_and_collide(left_hand_follower.velocity, false, 1e-07, true)
 	var right_hand_collision = right_hand_follower.move_and_collide(right_hand_follower.velocity, false, 1e-07, true)
+
+	if include_velocity and boost_bonk_window > 0.0:
+		for contact in [left_hand_collision, right_hand_collision]:
+			if contact and is_bonk_contact(contact.get_normal(), player.velocity):
+				start_bonk()
+				break
 
 	is_left_hand_colliding = left_hand_collision != null
 	is_right_hand_colliding = right_hand_collision != null

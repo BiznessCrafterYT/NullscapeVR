@@ -33,7 +33,9 @@ func reset_motion() -> void :
 	right_hand_follower.reset_physics_interpolation()
 
 func step(delta: float, quick_drop: bool = false, forward_boost: bool = false, full_direction: bool = false, abilities_enabled: bool = true, charged_boost:= false, b_held:= false, x_held:= false, double_jump_enabled:= true) -> void :
-	double_jump_enabled = double_jump_enabled and abilities_enabled
+	boost_bonk_window = maxf(0.0, boost_bonk_window - delta)
+	double_jump_enabled = double_jump_enabled and abilities_enabled and not bonked
+	forward_boost = forward_boost and not bonked
 	if not abilities_enabled:
 		boost_elapsed = BOOST_WINDUP
 		quick_drop = false
@@ -66,7 +68,7 @@ func step(delta: float, quick_drop: bool = false, forward_boost: bool = false, f
 		recharge_air_abilities()
 	if charged_boost:
 		quick_dropped = false
-		if step_charged_boost(delta, forward_boost, full_direction, b_held, x_held, grounded, abilities_enabled, double_jump_enabled):
+		if step_charged_boost(delta, forward_boost, full_direction, b_held, x_held, grounded, abilities_enabled and not bonked, double_jump_enabled):
 			boost_active_this_step = true
 			return
 	move_player(delta, quick_drop, - head.global_basis.z if forward_boost and not charged_boost else Vector3.ZERO, full_direction, double_jump_enabled)

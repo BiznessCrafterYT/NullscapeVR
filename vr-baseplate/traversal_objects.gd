@@ -1,0 +1,270 @@
+extends Node3D
+
+const GRID := preload("res://chunk_grid.gd")
+const MODEL := preload("res://models/model_mesh.gd")
+const MINE_RADIUS := 3.0
+const MINE_FUSE := 1.0
+const GRAPPLE_REACH := 12.0
+const CELL_SIZE := 8.0
+const MESH_SCENES := {
+	&"jump_pad": preload("res://models/jump_pad.glb"),
+	&"grapple_point": preload("res://models/grapple_point.glb"),
+	&"tria_orb": preload("res://models/tria_orb.glb"),
+	&"seamine": preload("res://models/seamine.glb"),
+}
+const SIZE := {&"jump_pad": 1.5, &"grapple_point": 0.85, &"tria_orb": 0.75, &"seamine": 6.0}
+const COLOR := {
+	&"jump_pad": Color("#629cff"), &"grapple_point": Color("#e85155"),
+	&"tria_orb": Color("#b1fbff"), &"seamine": Color("#33405a"),
+}
+var level_number := 1
+var better := false
+var kinds: Array[StringName] = [&"jump_pad"]
+var tiles: Array[Node3D] = []
+var spawn_center := Vector3.ZERO
+var placement_offsets := {}
+var entries: Dictionary[Node3D, StringName] = {}
+var cells := {}
+var armed: Dictionary[Node3D, float] = {}
+var touching := {}
+var previous_probes := PackedVector3Array()
+var meshes := {}
+var materials := {}
+var mine_flash: StandardMaterial3D
+var mine_hot: StandardMaterial3D
+var mine_grid := 5
+
+
+func _ready() -> void:
+	for kind in MESH_SCENES:
+		meshes[kind] = MODEL.load_mesh(MESH_SCENES[kind])
+		materials[kind] = make_material(COLOR[kind])
+	var seamine: StandardMaterial3D = materials[&"seamine"]
+	seamine.albedo_texture = preload("res://models/pickup_surface.png")
+	seamine.normal_enabled = true
+	seamine.normal_texture = preload("res://models/pickup_normal.png")
+	mine_flash = make_material(Color("#ff1919"))
+	mine_hot = make_material(Color("#ff8a05"))
+	mine_hot.emission_energy_multiplier = 1.2
+	mine_grid = 5 + floori(maxi(0, level_number - 10) / 5.0)
+
+
+func make_material(color: Color) -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	material.emission_enabled = true
+	material.emission = color
+	material.emission_energy_multiplier = 0.4
+	return material
+
+
+func populate() -> void:
+	var order := tiles.duplicate()
+	order.shuffle()
+	var spare_tiles: Array[Node3D] = []
+	for tile in order:
+		var placed := false
+		if better:
+			if randf() < 0.4:
+				placed = place_one(tile, kinds.pick_random())
+		else:
+			for kind in kinds:
+				if randf() < 0.1:
+					placed = place_one(tile, kind) or placed
+		if not placed:
+			spare_tiles.append(tile)
+		if level_number >= 10 and randf() < 0.1:
+			place_one(tile, &"seamine")
+	if not entries.values().has(&"jump_pad"):
+		for tile in spare_tiles if better else order:
+			if place_one(tile, &"jump_pad"):
+				break
+
+
+func points_for(kind: StringName) -> PackedVector3Array:
+	var mine := kind == &"seamine"
+	if placement_offsets.has(mine):
+		return placement_offsets[mine]
+	var points := PackedVector3Array()
+	var half_steps := better and not mine
+	var count := mine_grid if mine else (6 if half_steps else 3)
+	for x in count:
+		for y in count:
+			for z in count:
+				var index := Vector3(x, y, z) * (0.5 if half_steps else 1.0) + Vector3.ONE
+				if not mine and index == Vector3(2, 1, 2):
+					continue
+				var offset := index - Vector3(0.5, 1.0, 2.0)
+				if mine:
+					var middle := (mine_grid + 1) * 0.5
+					offset = index - Vector3(middle - 1.5, 1.0, middle)
+				var local := offset * GRID.CHUNK_SIZE / 3.0
+				local.y += MINE_RADIUS + 0.12 if mine else 0.38
+				points.append(local)
+	placement_offsets[mine] = points
+	return points
+
+
+func place_one(tile: Node3D, kind: StringName) -> bool:
+	var radius: float = SIZE[kind] * 0.5
+	var points := points_for(kind)
+	var shuffled := range(points.size())
+	shuffled.shuffle()
+	var body := SphereShape3D.new()
+	body.radius = radius if kind == &"seamine" else minf(0.36, radius)
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = body
+	query.collision_mask = 1
+	var space := get_world_3d().direct_space_state
+	var best := Vector3.ZERO
+	var score := -INF
+	for i in shuffled:
+		var point := tile.to_global(points[i])
+		if kind == &"seamine" and point.distance_squared_to(spawn_center) <= 6.25 ** 2:
+			continue
+		var nearest := INF
+		for existing in nearby(point, 8.0):
+			nearest = minf(nearest, sqrt(existing.global_position.distance_squared_to(point)) - SIZE[entries[existing]] * 0.5)
+		if nearest < radius + 0.12:
+			continue
+		query.transform = Transform3D(Basis.IDENTITY, point)
+		if not space.intersect_shape(query, 1).is_empty():
+			continue
+		var ray := PhysicsRayQueryParameters3D.create(point, point - Vector3.UP * (radius + 0.9), 1)
+		var down := space.intersect_ray(ray)
+		var above := PhysicsRayQueryParameters3D.create(point, point + Vector3.UP * 10.0, 1)
+		var ceiling := space.intersect_ray(above)
+		if ceiling.has("collider") and tile.is_ancestor_of(ceiling.collider):
+			if not down.has("collider") or not tile.is_ancestor_of(down.collider):
+				continue
+		var has_ground := not down.is_empty()
+		var preference := (0.0 if has_ground else 1.0) + (minf(nearest, 5.0) if better and kind != &"seamine" else 0.0)
+		if preference > score:
+			best = point
+			score = preference
+		if not has_ground and (not better or kind == &"seamine" or nearest >= 5.0):
+			break
+	if score == -INF:
+		return false
+	add_object(kind, best)
+	return true
+
+
+func cell_for(point: Vector3) -> Vector3i:
+	return Vector3i((point / CELL_SIZE).floor())
+
+
+func nearby(point: Vector3, radius: float) -> Array[Node3D]:
+	var first := cell_for(point - Vector3.ONE * radius)
+	var last := cell_for(point + Vector3.ONE * radius)
+	var result: Array[Node3D] = []
+	for x in range(first.x, last.x + 1):
+		for y in range(first.y, last.y + 1):
+			for z in range(first.z, last.z + 1):
+				var key := Vector3i(x, y, z)
+				if cells.has(key):
+					result.append_array(cells[key])
+	return result
+
+
+func add_object(kind: StringName, point: Vector3) -> Node3D:
+	var visual := MeshInstance3D.new()
+	visual.mesh = meshes[kind]
+	visual.material_override = materials[kind]
+	visual.scale = Vector3.ONE * SIZE[kind]
+	visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(visual)
+	visual.global_position = point
+	entries[visual] = kind
+	var cell := cell_for(point)
+	if not cells.has(cell):
+		cells[cell] = []
+	cells[cell].append(visual)
+	return visual
+
+
+func remove_object(object: Node3D) -> void:
+	var cell := cell_for(object.global_position)
+	cells[cell].erase(object)
+	entries.erase(object)
+	armed.erase(object)
+	touching.erase(object)
+	object.queue_free()
+
+
+func remove_jump_pads(fraction: float) -> int:
+	var pads := entries.keys().filter(func(object): return entries[object] == &"jump_pad")
+	pads.shuffle()
+	var count := roundi(pads.size() * fraction)
+	for pad in pads.slice(0, count):
+		remove_object(pad)
+	return count
+
+
+func add_seamines(fraction: float) -> int:
+	var requested := roundi(entries.values().count(&"seamine") * fraction)
+	var count := 0
+	var order := tiles.duplicate()
+	order.shuffle()
+	for tile in order:
+		if count == requested:
+			break
+		if place_one(tile, &"seamine"):
+			count += 1
+	return count
+
+
+func contact_step(delta: float, probes: PackedVector3Array, boosting: bool) -> Dictionary:
+	var next_touching := {}
+	var contacts: Array[StringName] = []
+	var explosions := PackedVector3Array()
+	var mine_bonk := false
+	for object in nearby(probes[0], 9.0):
+		var kind: StringName = entries[object]
+		var radius: float = SIZE[kind] * 0.5 + 0.10
+		for i in probes.size():
+			var previous := previous_probes[i] if previous_probes.size() == probes.size() else probes[i]
+			var nearest := Geometry3D.get_closest_point_to_segment(object.global_position, previous, probes[i])
+			if nearest.distance_squared_to(object.global_position) > radius * radius:
+				continue
+			next_touching[object] = true
+			if kind == &"seamine":
+				if boosting:
+					armed[object] = 0.0
+					mine_bonk = true
+				elif not armed.has(object):
+					armed[object] = MINE_FUSE
+			elif not touching.has(object):
+				contacts.append(kind)
+			break
+	for mine in armed.keys():
+		var fuse: float = armed[mine] - delta
+		armed[mine] = fuse
+		if fuse <= 0.000001:
+			explosions.append(mine.global_position)
+			next_touching.erase(mine)
+			remove_object(mine)
+		elif fuse < 0.78:
+			mine.material_override = mine_hot
+		else:
+			mine.material_override = mine_flash if int(fuse * 14.0) % 2 == 0 else materials[&"seamine"]
+	touching = next_touching
+	previous_probes = probes
+	return {"contacts": contacts, "explosions": explosions, "bonk": mine_bonk}
+
+
+func aim_grapple(origin: Vector3, forward: Vector3) -> Node3D:
+	var best_dot := 0.97
+	var result: Node3D
+	for object in nearby(origin, GRAPPLE_REACH):
+		if entries[object] != &"grapple_point":
+			continue
+		var offset := object.global_position - origin
+		var alignment := offset.normalized().dot(forward)
+		if offset.length_squared() > GRAPPLE_REACH ** 2 or alignment <= best_dot:
+			continue
+		var query := PhysicsRayQueryParameters3D.create(origin, object.global_position, 1)
+		if get_world_3d().direct_space_state.intersect_ray(query).is_empty():
+			result = object
+			best_dot = alignment
+	return result

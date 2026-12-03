@@ -53,9 +53,24 @@ var pad_idle := 0.0
 var last_pose := PackedVector3Array()
 const VOID_FIELDS := preload("res://void_implosions.gd")
 const INSANITY := preload("res://insanity.gd")
+const TRAVERSAL := preload("res://traversal_objects.gd")
+const TRAVERSAL_UPGRADES := {
+	&"grapple_point": {"title": "Grapple Points", "detail": "Aim a hand and hold its trigger to reel in", "icon": preload("res://icons/GrapplePoints.png")},
+	&"tria_orb": {"title": "Tria Orbs", "detail": "Touch to stop, then look where you want to launch", "icon": preload("res://icons/TriaOrbs.png")},
+	&"better_jump_pads": {"title": "Better Jump Pads", "detail": "Traversal objects spawn more often and farther apart", "icon": preload("res://icons/BetterJumpPads.png")},
+}
+var traversal_upgrades := {}
+var traversal: TRAVERSAL
+var grapple_anchor: Node3D
+var grapple_hand := -1
+var tria_time := 0.0
+var tria_origin := Vector3.ZERO
+var tria_speed := 0.0
+var seamine_bonk_pending := false
+var bonk_fx_elapsed := 0.0
 var insanity: INSANITY
 var last_mirage := -1
-const NEGATIVE_CHANCE_EFFECTS := [&"yield_minus", &"all_flesh", &"martpocalypse", &"random_enemies", &"mart_and_springer"]
+const NEGATIVE_CHANCE_EFFECTS := [&"yield_minus", &"all_flesh", &"martpocalypse", &"random_enemies", &"mart_and_springer", &"less_jump_pads", &"more_seamines"]
 var fields: VOID_FIELDS
 const NORMAL_STATE := [&"normal_stacks",&"savory_since",&"husk_curses",&"more_trihs",&"bigger_trihs",&"more_ringing",&"mighty_gong",&"concussion_curse",&"lower_gravity",&"higher_gravity",&"odds_curse",&"jackpot_curse"]
 var shields:= 0
@@ -387,8 +402,13 @@ func _physics_process(delta: float) -> void :
 	cleanse_cooldown = maxf(0.0, cleanse_cooldown - delta)
 	if not in_level:
 		recover_intermission_hands()
+	var was_bonked: bool = port.bonked
+	var was_boosting: bool = port.boost_bonk_window > 0.0
 	port.step(delta, quick_drop, forward_boost or aimed_boost, aimed_boost, abilities_enabled,
 		booster_upgrades.has(&"enhancing_thew"), b_pressed, x_pressed, concussion_remaining <= 0.0)
+	seamine_bonk_pending = was_boosting or port.boost_bonk_window > 0.0
+	if port.bonked and not was_bonked:
+		concussion_material.set_shader_parameter("left_count", randi_range(2, 5))
 	if is_instance_valid(medal):
 		medal.sync_carry_pose()
 	if port.quick_dropped:
@@ -592,7 +612,7 @@ func intermission_stages() -> Array[Dictionary]:
 			stages.append({"kind": &"curse", "title": "Choose Curse", "pool": curses})
 	if level_number % 10 in [0, 3, 5, 8]:
 		var upgrades: Array[Dictionary] = []
-		for id: StringName in [&"paycheck", &"business", &"gift_magnet", &"medal", &"fanny_pack", &"shield", &"barrier"] + MOVEMENT_UPGRADES.keys() + BOOSTER_UPGRADES.keys():
+		for id: StringName in [&"paycheck", &"business", &"gift_magnet", &"medal", &"fanny_pack", &"shield", &"barrier"] + MOVEMENT_UPGRADES.keys() + BOOSTER_UPGRADES.keys() + TRAVERSAL_UPGRADES.keys():
 			var offer:= upgrade_offer(id)
 			if not offer.is_empty():
 				upgrades.append(offer)
@@ -652,7 +672,7 @@ func greater_pool(ignore_level := false, defer_enemy_requirement := false) -> Ar
 func chaos_pool(wished: bool) -> Array[Dictionary]:
 	var pool: Array[Dictionary] = []
 	if wished:
-		for id: StringName in [&"paycheck", &"business", &"gift_magnet", &"medal", &"fanny_pack", &"shield", &"barrier"] + MOVEMENT_UPGRADES.keys() + BOOSTER_UPGRADES.keys():
+		for id: StringName in [&"paycheck", &"business", &"gift_magnet", &"medal", &"fanny_pack", &"shield", &"barrier"] + MOVEMENT_UPGRADES.keys() + BOOSTER_UPGRADES.keys() + TRAVERSAL_UPGRADES.keys():
 			var offer := base_offer(id, true)
 			if not offer.is_empty():
 				offer.cost = 0
@@ -744,6 +764,13 @@ func upgrade_offer(id: StringName) -> Dictionary:
 	return offer
 
 func base_offer(id: StringName, ignore_requirements := false) -> Dictionary:
+	if TRAVERSAL_UPGRADES.has(id):
+		if (ignore_requirements or level_number >= 5) and not traversal_upgrades.has(id):
+			var upgrade: Dictionary = TRAVERSAL_UPGRADES[id].duplicate()
+			upgrade.id = id
+			upgrade.cost = 100
+			return upgrade
+		return {}
 	if id == &"medal" and (ignore_requirements or level_number >= 5) and not medal_equipped:
 		return {"id": id, "title": "Medal", "cost": 100,
 			"detail": "Bring the Medal to the Beacon after it opens", "icon": MEDAL_ICON}
@@ -799,6 +826,9 @@ func buy_upgrade(id: StringName) -> void :
 
 
 func grant_upgrade(id: StringName) -> void:
+	if TRAVERSAL_UPGRADES.has(id):
+		traversal_upgrades[id] = true
+		return
 	match id:
 		&"medal": medal_equipped = true
 		&"fanny_pack": fanny_pack_equipped = true
@@ -968,6 +998,7 @@ func enter_level() -> void :
 		head.position = Vector3(9, 11, 15)
 		head.look_at(Vector3.ZERO)
 	await get_tree().create_timer(1.0, false).timeout
+	setup_traversal()
 	spawn_level_enemies()
 	if jackpot_curse:
 		var spawn: Node3D = geometry.get_node("Spawn")
@@ -1379,6 +1410,11 @@ func chance_effects() -> Array[StringName]:
 		effects.append(&"all_flesh")
 	if not altar_enemy_pool().is_empty():
 		effects.append(&"random_enemies")
+	if traversal:
+		if traversal.entries.values().has(&"jump_pad"):
+			effects.append(&"less_jump_pads")
+		if traversal.entries.values().has(&"seamine"):
+			effects.append(&"more_seamines")
 	if not odds_curse.has(&"tweaked_odds") and not geometry.trihs.is_empty():
 		effects.append(&"no_trihs")
 	return effects
@@ -1501,6 +1537,12 @@ func apply_chance_effect(effect: StringName, origin: Vector3, source_tile: Node3
 	var high := odds_curse.has(&"high_roller")
 	var reduction := 0.25 if odds_curse.has(&"tweaked_odds") else 0.0
 	match effect:
+		&"less_jump_pads":
+			var removed := traversal.remove_jump_pads(1.0 if high else randf_range(0.4, 0.6))
+			return "Less Jump Pads · %d removed" % removed
+		&"more_seamines":
+			var added := traversal.add_seamines(randf_range(1.0, 1.2) if high else randf_range(0.4, 0.6))
+			return "More Seamines · %d added" % added
 		&"no_trihs":
 			geometry.remove_all_trihs()
 			return "No Trihs"
@@ -1632,6 +1674,13 @@ func discard_geometry() -> void :
 		medal.clear_carry_shape()
 	medal = null
 	fields = null
+	traversal = null
+	grapple_anchor = null
+	grapple_hand = -1
+	tria_time = 0.0
+	seamine_bonk_pending = false
+	port.bonked = false
+	port.boost_bonk_window = 0.0
 	insanity = null
 	last_mirage = -1
 	spawn_pad = null
@@ -1870,6 +1919,7 @@ func reset_after_death() -> void :
 	paycheck_stacks = 1
 	business_stacks = 0
 	gift_magnet_stacks = 0
+	traversal_upgrades.clear()
 	fanny_pack_equipped = false
 	movement_upgrade_stacks.clear()
 	booster_upgrades.clear()
@@ -1932,7 +1982,7 @@ func update_wing_momentum(delta: float) -> void :
 	var grounded: bool = port.has_ground_contact()
 	if grounded:
 		wing_recoverable_speed = 0.0
-	var wing_pose:= wings and concussion_remaining <= 0.0 and not grounded and wing_sticks_active(hands[0].get_vector2(&"primary"), hands[1].get_vector2(&"primary"))
+	var wing_pose: bool = wings and not port.bonked and concussion_remaining <= 0.0 and not grounded and wing_sticks_active(hands[0].get_vector2(&"primary"), hands[1].get_vector2(&"primary"))
 	wings_active = wing_pose
 	if wing_pose:
 		var look:= - head.global_basis.z
@@ -1956,6 +2006,74 @@ func wing_sticks_active(left: Vector2, right: Vector2) -> bool:
 	return left.length_squared() >= 0.25 and right.length_squared() >= 0.25
 
 
+func setup_traversal() -> void:
+	traversal = TRAVERSAL.new()
+	traversal.level_number = level_number
+	traversal.spawn_center = spawn_center
+	traversal.better = traversal_upgrades.has(&"better_jump_pads")
+	for kind in [&"grapple_point", &"tria_orb"]:
+		if traversal_upgrades.has(kind):
+			traversal.kinds.append(kind)
+	traversal.tiles.assign(geometry.route_tiles)
+	geometry.add_child(traversal)
+	traversal.populate()
+
+
+func update_traversal(delta: float, probes: PackedVector3Array, waist: Vector3) -> bool:
+	var boosted: bool = seamine_bonk_pending or port.boost_bonk_window > 0.0
+	var events := traversal.contact_step(delta, probes, boosted)
+	if events.bonk:
+		port.start_bonk()
+		concussion_material.set_shader_parameter("left_count", randi_range(2, 5))
+	for center: Vector3 in events.explosions:
+		$SoundEffects.play_cue(&"trih_explosion")
+		var offset := waist - center
+		var distance := offset.length()
+		if distance <= 6.0:
+			end_run(&"trih_explosion")
+			return true
+		if distance <= 12.0:
+			rig.velocity = offset.normalized() * 10.0
+			port.hand_release_time = 0.10
+
+	var can_traverse: bool = not port.bonked and (not is_instance_valid(medal) or medal.holder < 0) and (not infection or infection.severity < 2)
+	if not can_traverse:
+		grapple_anchor = null
+		tria_time = 0.0
+		return false
+	if &"jump_pad" in events.contacts:
+		rig.velocity.y = maxf(rig.velocity.y, 12.0)
+		port.hand_release_time = 0.10
+	if &"tria_orb" in events.contacts and tria_time <= 0.0:
+		tria_time = 0.65
+		tria_origin = rig.global_position
+		tria_speed = maxf(8.0, rig.velocity.length())
+		grapple_anchor = null
+	if tria_time > 0.0:
+		tria_time = maxf(0.0, tria_time - delta)
+		rig.global_position = tria_origin
+		rig.velocity = -head.global_basis.z * tria_speed if tria_time <= 0.0 else Vector3.ZERO
+		port.hand_release_time = 0.10
+		return false
+
+	if is_instance_valid(grapple_anchor):
+		var offset := grapple_anchor.global_position - waist
+		if hands[grapple_hand].get_float(&"trigger") < 0.65 or offset.length_squared() < 0.64:
+			grapple_anchor = null
+		else:
+			rig.velocity = offset.normalized() * 12.0
+			port.hand_release_time = 0.10
+	if not is_instance_valid(grapple_anchor) and traversal_upgrades.has(&"grapple_point"):
+		for i in hands.size():
+			var hand := hands[i]
+			if hand_visuals[i].visible and hand.get_float(&"trigger") >= 0.65:
+				grapple_anchor = traversal.aim_grapple(hand.global_position, -hand.global_basis.z)
+				if grapple_anchor:
+					grapple_hand = i
+					break
+	return false
+
+
 func update_level(delta: float) -> void :
 	if check_void():
 		return
@@ -1971,6 +2089,8 @@ func update_level(delta: float) -> void :
 			hand_probes.append(hand.global_position)
 	var body_probes:= probes.duplicate()
 	probes.append_array(hand_probes)
+	if traversal and update_traversal(delta, probes, waist):
+		return
 	if geometry.protection and geometry.protection.step_bubble(delta, probes):
 		grant_shield()
 	if husk and husk.advance(delta, head.global_position, hand_visuals[0].global_position, hand_visuals[1].global_position, probes) and not shield_blocks_hit():
@@ -2238,7 +2358,7 @@ func setup_concussion_stars() -> void :
 func apply_concussion_from_bell() -> void :
 	if not concussion_curse:
 		return
-	if concussion_remaining <= 0.0:
+	if concussion_remaining <= 0.0 and not port.bonked:
 		concussion_material.set_shader_parameter("left_count", randi_range(2, 5))
 	concussion_remaining = CONCUSSION_SECONDS
 	port.patch_hand = -1
@@ -2253,9 +2373,11 @@ func _process(delta: float) -> void :
 	altar_result_time = maxf(0.0, altar_result_time - delta)
 	altar_popup.visible = altar_result_time > 0.0 and bell_death_elapsed < 0.0 and death_black_remaining <= 0.0
 	concussion_remaining = maxf(0.0, concussion_remaining - delta)
-	concussion_stars.visible = concussion_remaining > 0.0 and bell_death_elapsed < 0.0 and death_black_remaining <= 0.0
+	concussion_stars.visible = (concussion_remaining > 0.0 or port.bonked) and bell_death_elapsed < 0.0 and death_black_remaining <= 0.0
+	bonk_fx_elapsed = bonk_fx_elapsed + delta if port.bonked else 0.0
 	if concussion_stars.visible:
-		concussion_material.set_shader_parameter("phase", (CONCUSSION_SECONDS - concussion_remaining) * 2.2)
+		var elapsed := bonk_fx_elapsed if port.bonked else CONCUSSION_SECONDS - concussion_remaining
+		concussion_material.set_shader_parameter("phase", elapsed * 2.2)
 		concussion_material.set_shader_parameter("stereo", get_viewport().use_xr)
 	var target:= 0.0
 	if infection:
