@@ -31,6 +31,7 @@ var touching := {}
 var previous_probes := PackedVector3Array()
 var meshes := {}
 var materials := {}
+var mine_shape := SphereShape3D.new()
 var mine_flash: StandardMaterial3D
 var mine_hot: StandardMaterial3D
 var mine_grid := 5
@@ -40,10 +41,7 @@ func _ready() -> void:
 	for kind in MESH_SCENES:
 		meshes[kind] = MODEL.load_mesh(MESH_SCENES[kind])
 		materials[kind] = make_material(COLOR[kind])
-	var seamine: StandardMaterial3D = materials[&"seamine"]
-	seamine.albedo_texture = preload("res://models/pickup_surface.png")
-	seamine.normal_enabled = true
-	seamine.normal_texture = preload("res://models/pickup_normal.png")
+	mine_shape.radius = MINE_RADIUS
 	mine_flash = make_material(Color("#ff1919"))
 	mine_hot = make_material(Color("#ff8a05"))
 	mine_hot.emission_energy_multiplier = 1.2
@@ -186,7 +184,21 @@ func add_object(kind: StringName, point: Vector3) -> Node3D:
 	var visual := MeshInstance3D.new()
 	visual.mesh = meshes[kind]
 	visual.material_override = materials[kind]
-	visual.scale = Vector3.ONE * object_size(kind)
+	var size := object_size(kind)
+	if kind == &"seamine":
+		var bounds := visual.mesh.get_aabb()
+		size /= maxf(bounds.size.x, maxf(bounds.size.y, bounds.size.z))
+		visual.material_override = null
+		var solid := StaticBody3D.new()
+		solid.collision_layer = 1
+		solid.collision_mask = 0
+		var collider := CollisionShape3D.new()
+		collider.shape = mine_shape
+		solid.add_child(collider)
+		add_child(solid)
+		solid.global_position = point
+		visual.set_meta(&"mine_body", solid)
+	visual.scale = Vector3.ONE * size
 	visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(visual)
 	visual.global_position = point
@@ -204,6 +216,10 @@ func remove_object(object: Node3D) -> void:
 	entries.erase(object)
 	armed.erase(object)
 	touching.erase(object)
+	if object.has_meta(&"mine_body"):
+		var solid: StaticBody3D = object.get_meta(&"mine_body")
+		solid.collision_layer = 0
+		solid.queue_free()
 	object.queue_free()
 
 
@@ -229,7 +245,7 @@ func add_seamines(fraction: float) -> int:
 	return count
 
 
-func contact_step(delta: float, probes: PackedVector3Array, boosting: bool) -> Dictionary:
+func contact_step(delta: float, probes: PackedVector3Array, boosting: bool, player_collider: CollisionShape3D = null) -> Dictionary:
 	var next_touching := {}
 	var contacts: Array[StringName] = []
 	var explosions := PackedVector3Array()
@@ -237,10 +253,17 @@ func contact_step(delta: float, probes: PackedVector3Array, boosting: bool) -> D
 	for object in nearby(probes[0], 9.0):
 		var kind: StringName = entries[object]
 		var radius: float = object_size(kind) * 0.5 + 0.10
+		var touching_capsule := false
+		if kind == &"seamine" and player_collider and player_collider.shape is CapsuleShape3D:
+			var capsule := player_collider.shape as CapsuleShape3D
+			var half_segment := Vector3.UP * (capsule.height * 0.5 - capsule.radius)
+			var center := player_collider.global_position
+			var closest := Geometry3D.get_closest_point_to_segment(object.global_position, center - half_segment, center + half_segment)
+			touching_capsule = closest.distance_squared_to(object.global_position) <= (MINE_RADIUS + capsule.radius + 0.01) ** 2
 		for i in probes.size():
 			var previous := previous_probes[i] if previous_probes.size() == probes.size() else probes[i]
 			var nearest := Geometry3D.get_closest_point_to_segment(object.global_position, previous, probes[i])
-			if nearest.distance_squared_to(object.global_position) > radius * radius:
+			if not touching_capsule and nearest.distance_squared_to(object.global_position) > radius * radius:
 				continue
 			next_touching[object] = true
 			if kind == &"seamine":
@@ -262,7 +285,7 @@ func contact_step(delta: float, probes: PackedVector3Array, boosting: bool) -> D
 		elif fuse < 0.78:
 			mine.material_override = mine_hot
 		else:
-			mine.material_override = mine_flash if int(fuse * 14.0) % 2 == 0 else materials[&"seamine"]
+			mine.material_override = mine_flash if int(fuse * 14.0) % 2 == 0 else null
 	touching = next_touching
 	previous_probes = probes
 	return {"contacts": contacts, "explosions": explosions, "bonk": mine_bonk}

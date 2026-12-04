@@ -2,6 +2,8 @@ extends Node3D
 
 const HALF_WIDTH := 0.05
 const GRIP_REACH := 0.05
+const RING_MULTIPLIER := 1.015
+const MOUNT_SECONDS := 0.22
 const CELL := 2.0
 const TERRAIN_CELL := 10.0
 
@@ -25,6 +27,10 @@ var riding: Rail
 var active_hand := -1
 var distance := 0.0
 var speed := 0.0
+var incoming_direction := Vector3.ZERO
+var mount_elapsed := 0.0
+var mount_offset := Vector3.ZERO
+var mount_velocity_offset := Vector3.ZERO
 var regrab_blocked := [false, false]
 
 
@@ -182,14 +188,21 @@ func try_grab(hand: int, point: Vector3, velocity: Vector3) -> bool:
 	riding = nearest_rail
 	active_hand = hand
 	distance = nearest_distance
-	speed = velocity.dot(riding.tangent(distance))
-	if is_zero_approx(speed):
-		speed = 0.05 if randf() < 0.5 else -0.05
+	var along := velocity.dot(riding.tangent(distance))
+	var direction := signf(along) if not is_zero_approx(along) else (1.0 if randf() < 0.5 else -1.0)
+	speed = direction * (velocity.length() if not velocity.is_zero_approx() else 0.05)
+	incoming_direction = velocity.normalized()
+	mount_elapsed = 0.0
 	return true
 
 
 func advance(delta: float, rig: CharacterBody3D, hand_position: Vector3) -> void:
 	var direction := signf(speed)
+	if mount_elapsed == 0.0:
+		mount_offset = hand_position - riding.curve.sample_baked(distance)
+		mount_velocity_offset = incoming_direction * absf(speed) - riding.tangent(distance) * speed
+	mount_elapsed = minf(mount_elapsed + delta, MOUNT_SECONDS)
+	var mount_weight := mount_elapsed / MOUNT_SECONDS
 	var ring := floori(distance / riding.spacing + 0.0001) + 1 if direction > 0.0 else ceili(distance / riding.spacing - 0.0001) - 1
 	var end := riding.length if direction > 0.0 else 0.0
 	while ring >= 1 and ring <= riding.last_ring:
@@ -199,12 +212,20 @@ func advance(delta: float, rig: CharacterBody3D, hand_position: Vector3) -> void
 			break
 		distance = target
 		delta -= travel_time
-		speed *= 1.05
+		speed *= RING_MULTIPLIER
 		ring += int(direction)
 	distance = clampf(distance + speed * delta, 0.0, riding.length)
 	var tangent := riding.tangent(distance)
 	var point := riding.curve.sample_baked(distance)
-	rig.velocity = tangent * speed
+	if mount_weight < 1.0:
+		# Match the incoming hand position and velocity, then settle onto the rail.
+		var remaining := 1.0 - mount_weight
+		point += (mount_offset * (1.0 + 2.0 * mount_weight) +
+			mount_velocity_offset * mount_elapsed) * remaining * remaining
+	if incoming_direction.is_zero_approx():
+		rig.velocity = tangent * speed
+	else:
+		rig.velocity = incoming_direction.slerp(tangent * direction, smoothstep(0.0, 1.0, mount_weight)).normalized() * absf(speed)
 	var collision := rig.move_and_collide(point - hand_position)
 	if collision or is_equal_approx(distance, end):
 		detach()

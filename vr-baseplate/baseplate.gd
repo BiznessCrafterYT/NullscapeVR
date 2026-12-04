@@ -2057,12 +2057,13 @@ func step_grindrails(delta: float) -> bool:
 			if not grip[i]:
 				grindrails.regrab_blocked[i] = false
 		port.hand_release_time = 0.10
+		return false
 	if not grindrails.riding and medal_allows_grip_traversal():
 		for i in hands.size():
 			if grip[i] and not grindrails.regrab_blocked[i] and grindrails.try_grab(i, hand_visuals[i].global_position, rig.velocity):
-				var incoming := rig.velocity
-				port.reset_motion()
-				rig.velocity = incoming
+				port.is_moving = false
+				port.patch_hand = -1
+				port.charge_button = 0
 				port.boost_elapsed = port.BOOST_WINDUP
 				break
 	if not grindrails.riding:
@@ -2083,7 +2084,7 @@ func step_grindrails(delta: float) -> bool:
 
 func update_traversal(delta: float, probes: PackedVector3Array, waist: Vector3) -> bool:
 	var boosted: bool = seamine_bonk_pending or port.boost_bonk_window > 0.0
-	var events := traversal.contact_step(delta, probes, boosted)
+	var events := traversal.contact_step(delta, probes, boosted, port.player_collision)
 	if events.bonk:
 		port.start_bonk(rig.velocity)
 	for center: Vector3 in events.explosions:
