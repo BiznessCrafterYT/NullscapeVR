@@ -4,7 +4,6 @@ const GRID := preload("res://chunk_grid.gd")
 const MODEL := preload("res://models/model_mesh.gd")
 const MINE_MODEL_SIZE := 4.5
 const MINE_RADIUS := MINE_MODEL_SIZE * 0.5
-const MINE_KNOCKBACK_SPEED := 50.0
 const MINE_DEATH_RADIUS := 6.0
 const MINE_KNOCKBACK_RADIUS := 12.0
 const MINE_FUSE := 1.0
@@ -335,3 +334,6 @@ func tria_at(point: Vector3) -> Node3D:
 		if entries[object] == &"tria_orb" and object.global_position.distance_squared_to(point) <= TRIA_RADIUS * TRIA_RADIUS:
 			return object
 	return null
+
+static func mine_knockback_speed(distance: float) -> float:
+	return lerpf(40.0, 30.0, clampf(inverse_lerp(MINE_DEATH_RADIUS, MINE_KNOCKBACK_RADIUS, distance), 0.0, 1.0))

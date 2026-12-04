@@ -30,6 +30,10 @@ var trih_scale := 1.0
 var trihs: Dictionary = {}
 var trih_material := StandardMaterial3D.new()
 var trih_glow := ShaderMaterial.new()
+const LATE_TILES := ["zigzag", "y_split", "x_cross"]
+const ICE_TILES := ["ice_omega", "ice_hairpin", "ice_ring", "ice_bridge"]
+var level_number := 1
+var ice_remaining := 0
 var first_level := false
 var gih_tile_count := 6
 var scattered := false
@@ -304,6 +308,16 @@ func build_routes(plan: Array[bool], junction_count: int, spread_out: bool) -> b
 		index_footprint(footprint(branch.get_child(0)), occupied)
 		frontiers.append(make_frontier(direction * 6.0, direction, sizes[i], junctions[i]))
 
+	ice_remaining = 0
+	if level_number >= 8:
+		var candidates: Array[int] = []
+		for i in sizes.size():
+			if sizes[i] >= 5:
+				candidates.append(i)
+		if not candidates.is_empty():
+			var root: int = candidates.pick_random()
+			frontiers[root].ice_region = true
+			ice_remaining = randi_range(5, mini(sizes[root], floori(level_number * 1.5)))
 	var plan_index := 0
 	var rich_remaining := 3
 	while not frontiers.is_empty():
@@ -312,6 +326,7 @@ func build_routes(plan: Array[bool], junction_count: int, spread_out: bool) -> b
 		var reserved: Array[Dictionary] = []
 		for other in frontiers:
 			reserved.append(frontier_reservation(other))
+		route.icy = route.get("ice_region", false) and ice_remaining > 0
 		var needs_junction: bool = route.junctions > 0
 		if needs_junction and route.prefix <= 0:
 			var children = place_route_tile("junction", route, occupied, reserved)
@@ -322,6 +337,10 @@ func build_routes(plan: Array[bool], junction_count: int, spread_out: bool) -> b
 			return false
 		var has_gihs: bool = plan[plan_index]
 		var choices := (GIH_TILES if has_gihs else EMPTY_TILES).duplicate()
+		if level_number >= 8 and has_gihs:
+			choices.append_array(LATE_TILES)
+			if route.icy:
+				choices.append_array(ICE_TILES)
 		if first_level and has_gihs and rich_remaining > 0:
 			choices = ["ceiling"]
 			rich_remaining -= 1
@@ -361,7 +380,7 @@ func place_route_tile(kind: String, route: Dictionary, occupied: Dictionary,
 			shapes.append(footprint(body))
 	var children: Array[Dictionary] = []
 	var direction: Vector3 = seams.back().exit_facing
-	var guide: Vector3 = route.guide
+	var guide: Vector3 = direction if kind == "ice_hairpin" else route.guide
 	var can_continue: bool = route.size == 1 or direction.dot(guide) >= 0.6
 	if kind == "junction":
 		var fork_counts: Array[int] = [0, 0, 0]
@@ -377,6 +396,26 @@ func place_route_tile(kind: String, route: Dictionary, occupied: Dictionary,
 		for i in exits.size():
 			var seam := end if i == 0 else center + exits[i] * (STRAIGHT_LENGTH * 0.5)
 			children.append(make_frontier(seam, exits[i], sizes[i], fork_counts[i]))
+	elif kind in ["y_split", "x_cross", "ice_ring"] and route.junctions == 0 and route.size >= (3 if kind == "y_split" else 4):
+		var side: Vector3 = route.facing.cross(Vector3.UP)
+		var ports: Array[Vector3] = [end]
+		var exits: Array[Vector3] = [direction]
+		if kind == "ice_ring":
+			var center: Vector3 = route.start + route.facing * 5.0
+			ports.append_array([center + side * 5.0, center - side * 5.0])
+			exits.append_array([side, -side])
+		else:
+			ports.append(route.start + route.facing * 10.0)
+			exits.append(direction)
+			if kind == "x_cross":
+				ports.append(route.start + side * 6.5)
+				exits.append(-direction)
+		var empty_junctions: Array[int] = []
+		empty_junctions.resize(ports.size())
+		empty_junctions.fill(0)
+		var sizes := distribute_budget(route.size - 1, empty_junctions)
+		for i in ports.size():
+			children.append(make_frontier(ports[i], exits[i], sizes[i], 0))
 	elif route.size > 1:
 		children.append({"start": end, "facing": direction, "guide": guide, "size": route.size - 1,
 			"junctions": route.junctions, "prefix": route.prefix - 1})
@@ -390,6 +429,15 @@ func place_route_tile(kind: String, route: Dictionary, occupied: Dictionary,
 		tile.free()
 		return null
 
+	if route.get("icy", false):
+		ice_remaining -= 1
+		tile.set_meta(&"ice", true)
+		for body in tile.get_children():
+			if body is StaticBody3D:
+				body.set_meta(&"ice", true)
+				body.get_child(1).set_instance_shader_parameter(&"icy", true)
+		for child in children:
+			child.ice_region = true
 	for shape in shapes:
 		index_footprint(shape, occupied)
 	if kind == "junction":
@@ -531,6 +579,11 @@ func append_tile(kind: String, incoming: Vector3, facing: Vector3) -> Vector3:
 			for ray: Vector3 in LANES:
 				gih(tile, center + ray * 1.0)
 				gih(tile, center + ray * 2.0)
+		"zigzag", "y_split", "x_cross", "ice_omega", "ice_hairpin", "ice_ring", "ice_bridge":
+			var path_end := build_shape_tile(tile, kind)
+			outgoing = path_end[0]
+			var local_direction: Vector3 = path_end[1]
+			exit_facing = facing * local_direction.x + facing.cross(Vector3.UP) * local_direction.z
 		"empty_straight":
 			strip(tile, 0, STRAIGHT_LENGTH)
 		"straight", "ceiling":
@@ -581,6 +634,130 @@ func append_tile(kind: String, incoming: Vector3, facing: Vector3) -> Vector3:
 	output.y += outgoing.y
 	seams.append({"kind": kind, "entry": incoming, "exit": output, "facing": facing, "exit_facing": exit_facing})
 	return output
+
+
+# Ribbons are mitered at their joins. Their end widths match the standard 3-foot seam.
+func ribbon(path: Array, width: float, entrance := 3.0, exit := 3.0) -> PackedVector2Array:
+	var left := PackedVector2Array()
+	var right := PackedVector2Array()
+	for i in path.size():
+		var point: Vector2 = path[i]
+		var previous: Vector2 = path[maxi(0, i - 1)]
+		var next: Vector2 = path[mini(path.size() - 1, i + 1)]
+		var before := (point - previous).normalized().orthogonal()
+		var after := (next - point).normalized().orthogonal()
+		var offset := (before + after).normalized()
+		var span := width * 0.5 / maxf(0.35, offset.dot(after))
+		if i == 0:
+			span = entrance * 0.5
+		elif i == path.size() - 1:
+			span = exit * 0.5
+		left.append(point + offset * span)
+		right.append(point - offset * span)
+	right.reverse()
+	left.append_array(right)
+	return left
+
+
+func route_polygon(tile: Node3D, outline: PackedVector2Array) -> void:
+	var indices := Geometry2D.triangulate_polygon(outline)
+	for i in range(0, indices.size(), 3):
+		var points := PackedVector3Array()
+		for height in [0.0, -1.0]:
+			for corner in [0, 2, 1]:
+				var point := outline[indices[i + corner]]
+				points.append(Vector3(point.x, height, point.y) * TILE_FOOT)
+		add_prism(tile, points, [[0, 1, 2], [5, 4, 3], [3, 4, 1, 0], [4, 5, 2, 1], [5, 3, 0, 2]])
+
+
+func route_pickups(tile: Node3D, path: Array) -> void:
+	var curve := Curve3D.new()
+	for point: Vector2 in path:
+		curve.add_point(Vector3(point.x, 0.0, point.y))
+	var length := curve.get_baked_length()
+	for i in maxi(1, floori(length / 0.83)):
+		gih(tile, curve.sample_baked(minf(length - 0.2, 0.42 + i * 0.83)))
+
+
+func build_shape_tile(tile: Node3D, kind: String) -> Array:
+	var paths: Array = []
+	var exit := Vector3(10, 0, 0)
+	var direction := Vector3.RIGHT
+	match kind:
+		"zigzag":
+			paths = [[Vector2.ZERO, Vector2(2, 0), Vector2(8, 6.5), Vector2(10, 6.5)]]
+			exit.z = 6.5
+		"y_split", "x_cross":
+			paths = [[Vector2.ZERO, Vector2(1.5, 0), Vector2(5, 3.25), Vector2(8.5, 6.5), Vector2(10, 6.5)],
+				[Vector2(4.5, 3.6), Vector2(8.5, 0), Vector2(10, 0)]]
+			if kind == "x_cross":
+				paths.append([Vector2(0, 6.5), Vector2(1.5, 6.5), Vector2(5.5, 2.9)])
+			exit.z = 6.5
+		"ice_omega":
+			var crown: Array = [Vector2(2.9, 1.5), Vector2(3.2, 2.3), Vector2(2.1, 4.0), Vector2(2.1, 5.8),
+				Vector2(3.1, 7.35), Vector2(5, 7.9), Vector2(6.9, 7.35), Vector2(7.9, 5.8),
+				Vector2(7.9, 4.0), Vector2(6.8, 2.3), Vector2(7.1, 1.5)]
+			strip(tile, 0, 10)
+			route_pickups(tile, [Vector2.ZERO, Vector2(10, 0)])
+			# The two feet meet the top edge of the straight path without overlapping it.
+			crown[1].x = crown[0].x
+			crown[-2].x = crown[-1].x
+			route_polygon(tile, ribbon(crown, 1.2, 1.2, 1.2))
+			route_pickups(tile, crown)
+			return [exit, direction]
+		"ice_hairpin":
+			var bend: Array = [Vector2.ZERO, Vector2(5, 0), Vector2(6.7, 0.7), Vector2(7.1, 1.4),
+				Vector2(7.3, 2.5), Vector2(8.1, 3.2), Vector2(9.1, 3.2), Vector2(9.8, 2.4),
+				Vector2(10, 1.3), Vector2(10, -3.7)]
+			route_polygon(tile, ribbon(bend, 1.05))
+			route_pickups(tile, bend)
+			return [Vector3(10, 0, -3.7), Vector3.FORWARD]
+		"ice_ring":
+			build_ring_tile(tile)
+			return [exit, direction]
+		"ice_bridge":
+			var rise := 0.5 / TILE_FOOT.y
+			strip(tile, 0, 0.75)
+			ramp(tile, 0.75, 2.5, 0, rise)
+			ramp(tile, 2.5, 4.25, rise, 0)
+			strip(tile, 4.25, 5)
+			gih_trail(tile, [Vector3(0.4, 0, 0), Vector3(0.75, 0, 0), Vector3(2.5, rise, 0), Vector3(4.25, 0, 0), Vector3(4.6, 0, 0)], 7)
+			return [Vector3(5, 0, 0), direction]
+	var outline := PackedVector2Array()
+	for path: Array in paths:
+		var shape := ribbon(path, 2.0)
+		if outline.is_empty():
+			outline = shape
+		else:
+			var joined := Geometry2D.merge_polygons(outline, shape)
+			outline = joined[0]
+		route_pickups(tile, path)
+	route_polygon(tile, outline)
+	return [exit, direction]
+
+
+func build_ring_tile(tile: Node3D) -> void:
+	var center := Vector2(5, 0)
+	var outer := 4.2
+	var inner := 2.4
+	var half_angle := asin(1.5 / outer)
+	var angles := PackedFloat32Array()
+	for quadrant in 4:
+		var angle := quadrant * PI * 0.5
+		angles.append(angle - half_angle)
+		angles.append(angle + half_angle)
+		for step in range(1, 5):
+			angles.append(angle + lerpf(half_angle, PI * 0.5 - half_angle, step / 5.0))
+		var forward := Vector2.from_angle(angle)
+		var seam := center + forward * (outer * cos(half_angle))
+		route_polygon(tile, ribbon([seam, center + forward * 5.0], 3.0))
+		gih(tile, Vector3(seam.x, 0, seam.y))
+	for i in angles.size():
+		var a := Vector2.from_angle(angles[i])
+		var b := Vector2.from_angle(angles[(i + 1) % angles.size()])
+		route_polygon(tile, PackedVector2Array([center + a * outer, center + b * outer, center + b * inner, center + a * inner]))
+		var gift := center + a * ((outer + inner) * 0.5)
+		gih(tile, Vector3(gift.x, 0, gift.y))
 
 
 func tile_at(title: String, origin: Vector3, direction: Vector3) -> Node3D:
@@ -640,7 +817,7 @@ func add_prism(tile: Node3D, points: PackedVector3Array, faces: Array) -> void:
 	surface.begin(Mesh.PRIMITIVE_TRIANGLES)
 	surface.set_smooth_group(-1)
 	for face in faces:
-		for vertex_index in [0, 2, 1, 0, 3, 2]:
+		for vertex_index in ([0, 2, 1] if face.size() == 3 else [0, 2, 1, 0, 3, 2]):
 			var uv := [Vector2.ZERO, Vector2.RIGHT, Vector2.ONE, Vector2.DOWN]
 			surface.set_uv(uv[vertex_index])
 			surface.add_vertex(points[face[vertex_index]])

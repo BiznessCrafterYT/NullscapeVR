@@ -121,16 +121,29 @@ func step_charged_boost(delta: float, pressed: bool, aimed: bool, b_held: bool, 
 	return true
 
 
+const ICE_DECELERATION := 1.0
+var hand_on_ice := false
+var floor_on_ice := false
+
+
+func is_ice_contact(contact: KinematicCollision3D) -> bool:
+	return contact != null and contact.get_collider() != null and contact.get_collider().has_meta(&"ice")
+
+
 func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vector3.ZERO, full_direction:= false, double_jump_enabled:= true) -> void :
 	player_collision.global_position = head.global_position - Vector3.UP * collider_center_depth
 
 	if not player.is_on_floor():
 		player.velocity += Vector3.DOWN * delta * 9.8 * gravity_scale
-	else:
+	elif not floor_on_ice:
 		player.velocity *= 1 - (drag * delta * (1 - player.get_floor_angle()))
 	var had_patch_contact:= patch_contact
 	var had_ground_hand_contact:= ground_hand_contact
 	move_followers(true, delta)
+	if player.is_on_floor() and floor_on_ice and not hand_on_ice:
+		var horizontal := Vector2(player.velocity.x, player.velocity.z).move_toward(Vector2.ZERO, ICE_DECELERATION * delta)
+		player.velocity.x = horizontal.x
+		player.velocity.z = horizontal.y
 	if ground_hand_contact and not had_ground_hand_contact:
 		recharge_air_abilities()
 
@@ -153,6 +166,9 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 		patch_push = movement / delta
 		player.velocity = air_jump_velocity(patch_push)
 		is_moving = true
+	elif hand_on_ice:
+		player.velocity = player.velocity.move_toward(movement / delta, ICE_DECELERATION * delta)
+		is_moving = false
 	elif is_left_hand_colliding or is_right_hand_colliding:
 		player.velocity = movement / delta
 		is_moving = true
@@ -189,6 +205,11 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 		player.velocity += boost_impulse * (smoothstep(0.0, BOOST_WINDUP, boost_elapsed) - previous)
 	var impact_velocity := player.velocity
 	player.move_and_slide()
+	floor_on_ice = false
+	for i in player.get_slide_collision_count():
+		var contact := player.get_slide_collision(i)
+		if is_floor_contact(contact) and is_ice_contact(contact):
+			floor_on_ice = true
 	check_bonk_impact(impact_velocity)
 	if player.is_on_floor():
 		bonked = false
@@ -258,6 +279,9 @@ func move_followers(include_velocity: bool, delta: float) -> void :
 
 	is_left_hand_colliding = left_hand_collision != null
 	is_right_hand_colliding = right_hand_collision != null
+	hand_on_ice = (is_left_hand_colliding or is_right_hand_colliding) and (
+		(not is_left_hand_colliding or is_ice_contact(left_hand_collision)) and
+		(not is_right_hand_colliding or is_ice_contact(right_hand_collision)))
 	ground_hand_contact = is_floor_contact(left_hand_collision) or is_floor_contact(right_hand_collision)
 	patch_contact = false
 	if patch_hand < 0:

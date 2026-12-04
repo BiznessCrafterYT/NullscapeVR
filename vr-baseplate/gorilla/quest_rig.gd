@@ -12,6 +12,8 @@ func _ready() -> void :
 	set_process(false)
 
 func reset_motion() -> void :
+	floor_on_ice = false
+	hand_on_ice = false
 	pad_quick_drop = false
 	hand_release_time = 0.0
 	charge_button = 0

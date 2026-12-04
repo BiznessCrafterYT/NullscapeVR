@@ -934,6 +934,7 @@ func enter_level() -> void :
 	await get_tree().process_frame
 	await get_tree().process_frame
 	geometry = LEVEL.instantiate()
+	geometry.level_number = level_number
 	geometry.gih_tile_count = next_gih_tile_count
 	level_start_golden_gihs = golden_gihs
 	geometry.echo_allowed = level_number >= ECHO.FIRST_LEVEL
@@ -2052,6 +2053,11 @@ func step_grindrails(delta: float) -> bool:
 		if not grip[i]:
 			grindrails.regrab_blocked[i] = false
 	if grindrails.riding and (not grip[grindrails.active_hand] or not medal_allows_grip_traversal()):
+		var released_hand: XRController3D = hands[grindrails.active_hand]
+		if released_hand.get_is_active() and medal_allows_grip_traversal():
+			var target: Node3D = port.left_hand if grindrails.active_hand == 0 else port.right_hand
+			grindrails.sample_hand_motion(tracking_origin.to_local(target.global_position), tracking_origin.global_basis, delta)
+			rig.velocity += grindrails.release_impulse()
 		grindrails.detach()
 		for i in hands.size():
 			if not grip[i]:
@@ -2074,6 +2080,7 @@ func step_grindrails(delta: float) -> bool:
 	port.boost_active_this_step = false
 	port.boost_bonk_window = maxf(0.0, port.boost_bonk_window - delta)
 	port.player_collision.global_position = head.global_position - Vector3.UP * port.collider_center_depth
+	grindrails.sample_hand_motion(tracking_origin.to_local(target.global_position), tracking_origin.global_basis, delta)
 	grindrails.advance(delta, rig, target.global_position)
 	port.left_hand_follower.global_position = port.left_hand.global_position
 	port.right_hand_follower.global_position = port.right_hand.global_position
@@ -2095,7 +2102,7 @@ func update_traversal(delta: float, probes: PackedVector3Array, waist: Vector3) 
 			end_run(&"trih_explosion")
 			return true
 		if distance <= TRAVERSAL.MINE_KNOCKBACK_RADIUS:
-			rig.velocity = offset.normalized() * TRAVERSAL.MINE_KNOCKBACK_SPEED
+			rig.velocity = offset.normalized() * TRAVERSAL.mine_knockback_speed(distance)
 			port.hand_release_time = 0.10
 
 	var hit_grapple_point: bool = &"grapple_point" in events.contacts

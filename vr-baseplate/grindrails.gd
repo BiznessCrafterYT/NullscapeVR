@@ -27,6 +27,9 @@ var riding: Rail
 var active_hand := -1
 var distance := 0.0
 var speed := 0.0
+var hand_sample_valid := false
+var previous_hand_local := Vector3.ZERO
+var hand_velocity := Vector3.ZERO
 var incoming_direction := Vector3.ZERO
 var mount_elapsed := 0.0
 var mount_offset := Vector3.ZERO
@@ -193,6 +196,8 @@ func try_grab(hand: int, point: Vector3, velocity: Vector3) -> bool:
 	speed = direction * (velocity.length() if not velocity.is_zero_approx() else 0.05)
 	incoming_direction = velocity.normalized()
 	mount_elapsed = 0.0
+	hand_sample_valid = false
+	hand_velocity = Vector3.ZERO
 	return true
 
 
@@ -236,3 +241,15 @@ func detach() -> void:
 		regrab_blocked[active_hand] = true
 	active_hand = -1
 	riding = null
+
+func sample_hand_motion(local: Vector3, tracking_basis: Basis, delta: float) -> void:
+	if hand_sample_valid:
+		var measured := tracking_basis * ((local - previous_hand_local) / delta)
+		hand_velocity = hand_velocity.lerp(measured, 1.0 - exp(-delta * 35.0))
+	previous_hand_local = local
+	hand_sample_valid = true
+
+
+func release_impulse() -> Vector3:
+	# Pushing the held hand down or back adds the opposite velocity to the rider.
+	return (-hand_velocity).limit_length(8.0)
