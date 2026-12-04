@@ -2,6 +2,7 @@ extends Node3D
 
 const BEACON_AMBIENCE:= preload("res://sfx/BeaconAmbience.ogg")
 const CUES:= {
+	&"cadence_death": preload("res://cadence/Cadence_ChaseImpact.ogg"),
 	&"husk_death": preload("res://husk/Husk_Kill.ogg"), 
 	&"vbo_fail": preload("res://operator/voidbound/Voidbound_Operator_Fail.ogg"), 
 	&"vbo_cleared": preload("res://operator/voidbound/Voidbound_Operator_Cleared.ogg"), 

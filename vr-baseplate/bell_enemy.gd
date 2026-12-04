@@ -27,7 +27,7 @@ const CONTACT_SOUNDS: Array[AudioStream] = [
 ]
 
 var sprite := AnimatedSprite3D.new()
-var smoke := CPUParticles3D.new()
+var smoke: CPUParticles3D
 var idle_audio := AudioStreamPlayer3D.new()
 var first_location := Vector3.INF
 var destination := Vector3.ZERO
@@ -110,6 +110,12 @@ func looped(stream: AudioStreamOggVorbis) -> AudioStreamOggVorbis:
 
 
 func setup_smoke() -> void:
+	smoke = make_smoke()
+	add_child(smoke)
+
+
+static func make_smoke() -> CPUParticles3D:
+	var smoke := CPUParticles3D.new()
 	var quad := QuadMesh.new()
 	quad.size = Vector2(0.95, 0.95)
 	var surface := StandardMaterial3D.new()
@@ -136,7 +142,7 @@ func setup_smoke() -> void:
 	fade.colors = PackedColorArray([Color(1, 1, 1, 0.95), Color(1, 1, 1, 0)])
 	smoke.color_ramp = fade
 	smoke.emitting = false
-	add_child(smoke)
+	return smoke
 
 
 func advance(delta: float, target: Vector3, momentum: Vector3, facing: Vector3) -> void:

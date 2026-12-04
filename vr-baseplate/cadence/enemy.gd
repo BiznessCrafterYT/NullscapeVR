@@ -1,0 +1,235 @@
+extends Node3D
+
+const FIRST_LEVEL := 15
+const TIMER_CAP := 50.0
+const CLOCK := preload("res://cadence/clock.png")
+const EYE := preload("res://cadence/eye.png")
+const MOUTH := preload("res://cadence/mouth.png")
+const CHAIN := preload("res://cadence/chain.png")
+const FACING := preload("res://enemy_facing.gd")
+const BELL := preload("res://bell_enemy.gd")
+const INSTRUMENTS := [preload("res://cadence/harp.png"), preload("res://cadence/violin.png")]
+const INSTRUMENT_LOOPS := [preload("res://cadence/HarpAmbience.ogg"), preload("res://cadence/ViolinAmbience.ogg")]
+const COLLECT := [preload("res://cadence/CollectHarp.ogg"), preload("res://cadence/CollectViolin.ogg")]
+const TICKS := [preload("res://cadence/Cad_lv1.ogg"), preload("res://cadence/Cad_lv2.ogg"),
+	preload("res://cadence/Cad_lv3.ogg"), preload("res://cadence/Cad_lv4.ogg")]
+
+var home := Vector3.ZERO
+var candidates := PackedVector3Array()
+var timer := TIMER_CAP
+var spawn_elapsed := 0.0
+var enraged := false
+var breakout := 0.0
+var tick_tier := -1
+var figure: Sprite3D
+var smoke: CPUParticles3D
+var ticking: AudioStreamPlayer3D
+var instruments: Array[Node3D] = []
+var chase_audio: AudioStreamPlayer3D
+@onready var level: Node3D = get_parent()
+
+
+func _ready() -> void:
+	global_position = home
+	figure = sprite(CLOCK, 2.6)
+	add_child(figure)
+	smoke = BELL.make_smoke()
+	add_child(smoke)
+	smoke.emitting = true
+	ticking = AudioStreamPlayer3D.new()
+	ticking.max_distance = 100.0
+	ticking.unit_size = 12.0
+	add_child(ticking)
+	play_at(self, preload("res://cadence/Cadence_Spawn_Alarm.ogg"))
+
+
+func advance(delta: float, target: Vector3, probes: PackedVector3Array) -> bool:
+	for instrument in instruments.duplicate():
+		update_chain(instrument)
+		var point: Vector3 = instrument.global_position
+		for probe in probes:
+			if probe.distance_squared_to(point) <= 0.65 ** 2:
+				play_at(level, COLLECT[instrument.get_meta(&"kind")], false, point)
+				instruments.erase(instrument)
+				instrument.queue_free()
+				break
+	timer = clampf(timer + (-delta if instruments.size() >= 2 else delta), 0.0, TIMER_CAP)
+	if enraged and timer > 0.0:
+		set_enraged(false)
+	if not enraged:
+		if timer <= 0.0:
+			set_enraged(true)
+		else:
+			update_ticks()
+			spawn_elapsed += delta
+			if spawn_elapsed >= (30.0 if instruments.size() >= 2 else 25.0):
+				spawn_elapsed = 0.0
+				spawn_instrument(target)
+			return false
+	var previous := global_position
+	breakout += delta
+	if breakout < 0.45:
+		set_figure(MOUTH if breakout < 0.13 else EYE, 2.6)
+		figure.scale = Vector3.ONE * maxf(0.001, smoothstep(0.0, 0.45, breakout))
+		return false
+	set_figure(EYE, 2.6)
+	figure.scale = Vector3.ONE
+	global_position = previous.move_toward(target, 40.0 * delta)
+	for probe in probes:
+		if Geometry3D.get_closest_point_to_segment(probe, previous, global_position).distance_squared_to(probe) <= 0.8 ** 2:
+			return true
+	return false
+
+
+func set_enraged(active: bool) -> void:
+	enraged = active
+	breakout = 0.0
+	if active:
+		ticking.stop()
+		tick_tier = -1
+		shatter_clock()
+		set_figure(MOUTH, 2.6)
+		figure.scale = Vector3.ONE * 0.001
+		chase_audio = play_at(self, preload("res://cadence/CadenceChase.ogg"), true)
+	else:
+		if is_instance_valid(chase_audio):
+			chase_audio.stop()
+			chase_audio.queue_free()
+		global_position = home
+		set_figure(CLOCK, 2.6)
+		figure.scale = Vector3.ONE
+		play_at(self, preload("res://cadence/Cadence_ChaseStop.ogg"))
+
+
+func set_figure(texture: Texture2D, diameter: float) -> void:
+	if figure.texture != texture:
+		figure.texture = texture
+		figure.pixel_size = diameter / texture.get_width()
+
+
+func update_ticks() -> void:
+	var tier := mini(3, int((1.0 - timer / TIMER_CAP) * 4.0))
+	if tier != tick_tier:
+		tick_tier = tier
+		ticking.stream = loop_stream(TICKS[tier])
+		ticking.volume_db = -8.0 + tier * 1.5
+		ticking.play()
+
+
+func spawn_instrument(target: Vector3) -> void:
+	var nearby: Array[Vector3] = []
+	var existing := get_tree().get_nodes_in_group(&"cadence_instrument")
+	for point in candidates:
+		var clear := true
+		for instrument in existing:
+			if instrument.global_position.distance_squared_to(point) < 1.0:
+				clear = false
+				break
+		if clear:
+			nearby.append(point)
+	if nearby.is_empty():
+		return
+	nearby.sort_custom(func(a: Vector3, b: Vector3): return a.distance_squared_to(target) < b.distance_squared_to(target))
+	var point: Vector3 = nearby[randi_range(0, mini(nearby.size() - 1, 11))]
+	var index := randi_range(0, INSTRUMENTS.size() - 1)
+	var instrument := Node3D.new()
+	instrument.set_meta(&"kind", index)
+	level.add_child(instrument)
+	instrument.add_to_group(&"cadence_instrument")
+	instrument.global_position = point
+	instrument.add_child(sprite(INSTRUMENTS[index], 1.1))
+	var mist := BELL.make_smoke()
+	instrument.add_child(mist)
+	mist.emitting = true
+	play_at(instrument, preload("res://cadence/Cadence_Instrument_Spawn.ogg"))
+	play_at(instrument, INSTRUMENT_LOOPS[index], true)
+	var chain := sprite(CHAIN, 1.4)
+	chain.name = "Chain"
+	chain.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	instrument.add_child(chain)
+	var sparks := MeshInstance3D.new()
+	sparks.name = "Sparks"
+	var mesh := ImmediateMesh.new()
+	var material := StandardMaterial3D.new()
+	material.albedo_color = Color.BLACK
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mesh.surface_begin(Mesh.PRIMITIVE_LINES, material)
+	for side in [-1.0, 1.0]:
+		var last := Vector3.ZERO
+		for i in range(1, 29):
+			var next := Vector3(side * randf_range(0.025, 0.14), i / 28.0, randf_range(-0.08, 0.08)) if i < 28 else Vector3.UP
+			mesh.surface_add_vertex(last)
+			mesh.surface_add_vertex(next)
+			last = next
+	mesh.surface_end()
+	sparks.mesh = mesh
+	instrument.add_child(sparks)
+	instruments.append(instrument)
+	update_chain(instrument)
+
+
+func update_chain(instrument: Node3D) -> void:
+	var span := global_position - instrument.global_position
+	if span.length_squared() < 0.0001:
+		return
+	var along := span.normalized()
+	var camera := get_viewport().get_camera_3d()
+	var side := along.cross(camera.global_position - instrument.global_position).normalized() if camera else along.cross(Vector3.FORWARD).normalized()
+	if side.is_zero_approx():
+		side = along.cross(Vector3.RIGHT if absf(along.x) < 0.9 else Vector3.UP).normalized()
+	var frame := Basis(side, along, side.cross(along))
+	var chain := instrument.get_node("Chain") as Sprite3D
+	chain.transform = Transform3D(frame.scaled_local(Vector3(1.0, span.length() / (CHAIN.get_height() * chain.pixel_size), 1.0)), span * 0.5)
+	instrument.get_node("Sparks").basis = frame.scaled_local(Vector3(1.0, span.length(), 1.0))
+
+
+func shatter_clock() -> void:
+	var region := CLOCK.get_size() / Vector2(8, 7)
+	var view := figure.global_basis.orthonormalized()
+	for row in 7:
+		for column in 8:
+			var texture := AtlasTexture.new()
+			texture.atlas = CLOCK
+			texture.region = Rect2(Vector2(column, row) * region, region)
+			var shard := sprite(texture, region.x * figure.pixel_size)
+			level.add_child(shard)
+			var offset := (Vector2(column + 0.5, row + 0.5) * region - CLOCK.get_size() * 0.5) * figure.pixel_size
+			shard.global_transform = Transform3D(view, global_position + view * Vector3(offset.x, -offset.y, 0.0))
+			var fall := create_tween().set_parallel()
+			fall.tween_property(shard, "global_position", shard.global_position + Vector3(offset.x * 1.7, -randf_range(3.5, 7.0), randf_range(-1.5, 1.5)), 1.05).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
+			fall.tween_property(shard, "rotation", shard.rotation + Vector3(randf(), randf(), randf()) * 3.0, 1.05)
+			fall.chain().tween_callback(shard.queue_free)
+
+
+func _process(_delta: float) -> void:
+	FACING.update(figure)
+	for instrument in instruments:
+		FACING.update(instrument.get_child(0))
+		update_chain(instrument)
+
+
+func sprite(texture: Texture2D, width: float) -> Sprite3D:
+	var visual := Sprite3D.new()
+	visual.texture = texture
+	visual.pixel_size = width / texture.get_width()
+	return visual
+
+
+func loop_stream(stream: AudioStreamOggVorbis) -> AudioStreamOggVorbis:
+	var loop := stream.duplicate() as AudioStreamOggVorbis
+	loop.loop = true
+	return loop
+
+
+func play_at(parent: Node3D, stream: AudioStreamOggVorbis, looping := false, point := Vector3.INF) -> AudioStreamPlayer3D:
+	var voice := AudioStreamPlayer3D.new()
+	voice.stream = loop_stream(stream) if looping else stream
+	voice.max_distance = 100.0
+	voice.unit_size = 7.0
+	parent.add_child(voice)
+	if point != Vector3.INF:
+		voice.global_position = point
+	if not looping:
+		voice.finished.connect(voice.queue_free)
+	voice.play()
+	return voice

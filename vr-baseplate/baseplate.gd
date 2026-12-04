@@ -102,6 +102,9 @@ var flesh_enemies: Array[FLESH] = []
 var infection: INFECTION
 const TELEFRAGGER:= preload("res://telefragger.gd")
 const MART:= preload("res://mart_enemy.gd")
+const CADENCE := preload("res://cadence/enemy.gd")
+var cadences: Array[CADENCE] = []
+var cadence_locations := PackedVector3Array()
 const BELL:= preload("res://bell_enemy.gd")
 const INITIAL_GOLDEN_MULTIPLIER:= 1
 const HAND_SIZE:= Vector3.ONE * 0.1
@@ -146,7 +149,7 @@ const RANDOM_ENEMY_CAP:= 45
 const HUSK:= preload("res://husk/trail.gd")
 var husk: HUSK
 var husk_curses:= {}
-var enemy_counts:= {&"bell": 0, &"mart": 0, &"telefragger": 0, &"flesh": 0, &"husk": 0, &"operator": 0, &"kolona": 0, &"random": 0}
+var enemy_counts:= {&"bell": 0, &"mart": 0, &"telefragger": 0, &"flesh": 0, &"husk": 0, &"operator": 0, &"kolona": 0, &"cadence": 0, &"random": 0}
 var more_ringing:= false
 var mighty_gong:= false
 const CONCUSSION_SECONDS:= 7.0
@@ -569,6 +572,8 @@ func available_enemies(ignore_caps := false, ignore_level := false) -> Array[Dic
 			"icon": preload("res://operator/Operator.png"), "min_level": OPERATOR_MIN_LEVEL, "cap": 1}, 
 		{"id": &"kolona", "title": "Kolóna", "detail": "Use an ability when her eyes open",
 			"icon": preload("res://kolona/Kolona.png"), "min_level": KOLONA.FIRST_LEVEL, "cap": KOLONA.STACK_CAP},
+		{"id": &"cadence", "title": "Cadence", "detail": "Collect instruments before the clock runs out",
+			"icon": preload("res://cadence/icon.png"), "min_level": CADENCE.FIRST_LEVEL, "cap": 1},
 		{"id": &"mart", "title": "Mart", "detail": "The Waterimp", 
 			"icon": preload("res://mart/Mart.png"), "min_level": 1, "cap": ENEMY_CAP}, 
 	]:
@@ -683,7 +688,7 @@ func chaos_pool(wished: bool) -> Array[Dictionary]:
 				pool.append(offer)
 		return pool
 	var enemies := available_enemies(true, true)
-	enemies = enemies.filter(func(o): return enemy_counts[o.id] < o.cap)
+	enemies = enemies.filter(func(o): return level_number >= CADENCE.FIRST_LEVEL if o.id == &"cadence" else enemy_counts[o.id] < o.cap)
 	if enemy_counts[&"random"] < RANDOM_ENEMY_CAP:
 		enemies.append({"id": &"random", "title": "???", "icon": preload("res://icons/Random.png")})
 	for group in [[&"enemy", enemies], [&"curse", normal_pool(true)], [&"greater", greater_pool(true)]]:
@@ -984,6 +989,7 @@ func enter_level() -> void :
 	geometry.trih_multiplier = (1 << more_trihs) if level_number >= 5 else 0
 	geometry.trih_scale = 1.3 if bigger_trihs else 1.0
 	add_child(geometry)
+	cache_cadence_locations()
 	geometry.gihs_changed.connect(on_gihs_changed)
 	geometry.golden_gihs_collected.connect(add_golden_gihs)
 	geometry.fanny_pack_tile_completed.connect(add_fanny_pack_bonus)
@@ -1184,10 +1190,13 @@ func spawn_level_enemies() -> void :
 	var flesh_count: int = enemy_counts[&"flesh"]
 	var tele_count: int = enemy_counts[&"telefragger"]
 	var husk_count: int = enemy_counts[&"husk"]
+	var cadence_count: int = enemy_counts[&"cadence"]
 	var has_operator: bool = malfunction or enemy_counts[&"operator"] > 0
 	var has_kolona: bool = enemy_counts[&"kolona"] > 0
 	# ??? is the post-cap remix of the roster; respect unlocks and class rules.
 	var random_enemies := available_enemies(true).map(func(enemy): return enemy.id)
+	if cadence_count > 0:
+		random_enemies.erase(&"cadence")
 	if has_operator:
 		random_enemies.erase(&"operator")
 	if has_kolona:
@@ -1199,6 +1208,9 @@ func spawn_level_enemies() -> void :
 			&"telefragger": tele_count += 1
 			&"flesh": flesh_count += 1
 			&"husk": husk_count += 1
+			&"cadence":
+				cadence_count = 1
+				random_enemies.erase(&"cadence")
 			&"operator":
 				has_operator = true
 				random_enemies.erase(&"operator")
@@ -1217,6 +1229,8 @@ func spawn_level_enemies() -> void :
 		flesh_count = counts[2]
 		tele_count = counts[3]
 		husk_count = counts[4]
+	for i in cadence_count:
+		spawn_cadence()
 	mart_count += normal_stacks.get(&"bigger_marts",0)
 	for i in husk_count:
 		spawn_enemy(&"husk", Vector3.ZERO)
@@ -1246,8 +1260,52 @@ func spawn_level_enemies() -> void :
 		temporary_enemies(mini(8,floori(level_number/5.0)))
 
 
+func cache_cadence_locations() -> void:
+	cadence_locations.clear()
+	if level_number < CADENCE.FIRST_LEVEL:
+		return
+	for gem in geometry.pickups:
+		cadence_locations.append(gem.global_position)
+	for altar in geometry.altars:
+		var body: StaticBody3D = altar.get_child(0)
+		var visual := body.get_child(1) as MeshInstance3D
+		var bounds: AABB = visual.global_transform * visual.get_aabb()
+		cadence_locations.append(Vector3(bounds.get_center().x, bounds.end.y + 0.65, bounds.get_center().z))
+	var blocked := {}
+	for trih in geometry.trihs:
+		var point: Vector3 = trih.global_position
+		var first: Vector3i = geometry.pickup_cell(point - Vector3.ONE * 0.7)
+		var last: Vector3i = geometry.pickup_cell(point + Vector3.ONE * 0.7)
+		for x in range(first.x, last.x + 1):
+			for y in range(first.y, last.y + 1):
+				for z in range(first.z, last.z + 1):
+					var key := Vector3i(x, y, z)
+					if not blocked.has(key):
+						blocked[key] = PackedVector3Array()
+					blocked[key].append(point)
+	var safe := PackedVector3Array()
+	for point in cadence_locations:
+		var clear := true
+		for hazard: Vector3 in blocked.get(geometry.pickup_cell(point), []):
+			if point.distance_squared_to(hazard) < 0.7 ** 2:
+				clear = false
+				break
+		if clear:
+			safe.append(point)
+	cadence_locations = safe
+
+
+func spawn_cadence() -> void:
+	var cadence := CADENCE.new()
+	cadence.home = geometry.get_node("Spawn").global_position - Vector3.UP * (2.15 + cadences.size() * 2.6)
+	cadence.candidates = cadence_locations
+	geometry.add_child(cadence)
+	cadences.append(cadence)
+
+
 func encounter_can_spawn(kind: StringName) -> bool:
 	match kind:
+		&"cadence": return level_number >= CADENCE.FIRST_LEVEL and cadences.is_empty()
 		&"operator": return not is_instance_valid(operator_encounter)
 		&"kolona": return not is_instance_valid(kolona) and selected_class != "Prisoner"
 	return true
@@ -1257,6 +1315,8 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scal
 	if not encounter_can_spawn(kind):
 		return
 	match kind:
+		&"cadence":
+			spawn_cadence()
 		&"husk":
 			if husk == null:
 				husk = HUSK.new()
@@ -1687,6 +1747,8 @@ func discard_geometry() -> void :
 	fields = null
 	traversal = null
 	grindrails = null
+	cadences.clear()
+	cadence_locations.clear()
 	for i in 2:
 		clear_tria(i)
 	seamine_bonk_pending = false
@@ -2198,6 +2260,10 @@ func update_level(delta: float) -> void :
 			hand_probes.append(hand.global_position)
 	var body_probes:= probes.duplicate()
 	probes.append_array(hand_probes)
+	for cadence in cadences:
+		if cadence.advance(delta, waist, probes) and not shield_blocks_hit():
+			end_run(&"cadence_death")
+			return
 	if traversal and update_traversal(delta, probes, waist):
 		return
 	if geometry.protection and geometry.protection.step_bubble(delta, probes):
