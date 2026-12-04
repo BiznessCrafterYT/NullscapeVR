@@ -2161,12 +2161,12 @@ func update_traversal(delta: float, probes: PackedVector3Array, waist: Vector3) 
 	if events.bonk:
 		port.start_bonk(rig.velocity)
 	for center: Vector3 in events.explosions:
-		$SoundEffects.play_cue(&"trih_explosion")
 		var offset := waist - center
 		var distance := offset.length()
 		if distance <= TRAVERSAL.MINE_DEATH_RADIUS:
-			end_run(&"trih_explosion")
+			end_run(&"seamine_explosion")
 			return true
+		$SoundEffects.play_seamine_explosion(center, geometry)
 		if distance <= TRAVERSAL.MINE_KNOCKBACK_RADIUS:
 			rig.velocity = offset.normalized() * TRAVERSAL.mine_knockback_speed(distance)
 			port.hand_release_time = 0.10

@@ -7,6 +7,7 @@ const MINE_RADIUS := MINE_MODEL_SIZE * 0.5
 const MINE_DEATH_RADIUS := 6.0
 const MINE_KNOCKBACK_RADIUS := 12.0
 const MINE_FUSE := 1.0
+const MINE_ARM := preload("res://sfx/Seamine_-_Arm_1.ogg")
 const TRIA_RADIUS := 0.375
 const CELL_SIZE := 8.0
 const MESH_SCENES := {
@@ -308,6 +309,12 @@ func contact_step(delta: float, probes: PackedVector3Array, boosting: bool, play
 					mine_bonk = true
 				elif not armed.has(object):
 					armed[object] = MINE_FUSE
+					var warning := AudioStreamPlayer3D.new()
+					warning.stream = MINE_ARM
+					warning.unit_size = MINE_DEATH_RADIUS
+					warning.max_distance = MINE_KNOCKBACK_RADIUS * 2.0
+					object.add_child(warning)
+					warning.play()
 			elif kind != &"tria_orb" and not touching.has(object):
 				contacts.append(kind)
 			break

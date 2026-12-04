@@ -2,6 +2,7 @@ extends Node3D
 
 const BEACON_AMBIENCE:= preload("res://sfx/BeaconAmbience.ogg")
 const CUES:= {
+	&"seamine_explosion": preload("res://sfx/Seamine_-_Explode_1.ogg"),
 	&"cadence_death": preload("res://cadence/Cadence_ChaseImpact.ogg"),
 	&"husk_death": preload("res://husk/Husk_Kill.ogg"), 
 	&"vbo_fail": preload("res://operator/voidbound/Voidbound_Operator_Fail.ogg"), 
@@ -87,6 +88,18 @@ func play_cue(cue: StringName) -> void :
 		pickup.play()
 	else:
 		players[cue].play()
+
+
+func play_seamine_explosion(position: Vector3, level: Node3D) -> void:
+	var voice := AudioStreamPlayer3D.new()
+	voice.stream = CUES[&"seamine_explosion"]
+	voice.unit_size = 12.0
+	voice.max_distance = 48.0
+	voice.volume_db = -8.0
+	level.add_child(voice)
+	voice.global_position = position
+	voice.finished.connect(voice.queue_free)
+	voice.play()
 
 
 func stop_gameplay_audio(branch: Node) -> void :
