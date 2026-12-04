@@ -104,11 +104,9 @@ func _ready() -> void:
 	gih_mesh = MODEL_MESH.load_mesh(preload("res://models/gih.glb"))
 	golden_gih_mesh = MODEL_MESH.load_mesh(preload("res://models/golden_gih.glb"))
 	trih_mesh = MODEL_MESH.load_mesh(preload("res://models/trih.glb"))
-	highlight.mesh = MODEL_MESH.load_mesh(preload("res://models/gih_highlight.glb"))
-	var marker := placeholder_material(null, Color(0.87, 0.52, 1.0, 0.92))
-	marker.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	marker.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	marker.no_depth_test = true
+	highlight.mesh = preload("res://pickup_outline.gd").silhouette_mesh(gih_mesh)
+	var marker := ShaderMaterial.new()
+	marker.shader = preload("res://pickup_outline.gdshader")
 	marker.render_priority = 100
 	highlight.material_override = marker
 	highlight.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -1051,7 +1049,7 @@ func _process(delta: float) -> void:
 			if eye:
 				update_closest_gih(eye.global_position)
 		if closest_gih:
-			highlight.global_transform = closest_gih.global_transform.scaled_local(Vector3.ONE * GIH_SIZE * 1.07)
+			highlight.global_transform = closest_gih.global_transform.scaled_local(Vector3.ONE * GIH_SIZE)
 	if not focus_gih_glow:
 		return
 	glow_refresh -= delta
@@ -1093,6 +1091,6 @@ func safe_gih_location() -> Vector3:
 
 func scatter_pickups() -> void:
 	for gem in pickups:
-		var offset := Vector3(randi_range(-200, 200), 0, randi_range(-200, 200)) * 0.005
+		var offset := Vector3(randi_range(-100, 100), 0, randi_range(-100, 100)) * 0.005
 		gem.global_position += offset
 		gem.set_meta(&"rest_position", gem.position)

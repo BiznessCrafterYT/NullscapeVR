@@ -54,6 +54,8 @@ var last_pose := PackedVector3Array()
 const VOID_FIELDS := preload("res://void_implosions.gd")
 const INSANITY := preload("res://insanity.gd")
 const TRAVERSAL := preload("res://traversal_objects.gd")
+const GRINDRAILS := preload("res://grindrails.gd")
+var grindrails: GRINDRAILS
 const TRAVERSAL_UPGRADES := {
 	&"larger_grapple_points": {"title": "Larger Grapple Points", "detail": "Grapple Points are 25% bigger", "icon": preload("res://icons/LargerGrapplePoints.png")},
 	&"grapple_point": {"title": "Grapple Points", "detail": "Touch to launch 12 m up · steer up to 30°", "icon": preload("res://icons/GrapplePoints.png")},
@@ -401,10 +403,11 @@ func _physics_process(delta: float) -> void :
 	if not in_level:
 		recover_intermission_hands()
 	if traversal:
-		update_tria_surfaces(abilities_enabled and not port.bonked)
+		update_tria_surfaces(medal_allows_grip_traversal() and not port.bonked)
 	var was_boosting: bool = port.boost_bonk_window > 0.0
-	port.step(delta, quick_drop, forward_boost or aimed_boost, aimed_boost, abilities_enabled,
-		booster_upgrades.has(&"enhancing_thew"), b_pressed, x_pressed, concussion_remaining <= 0.0)
+	if not step_grindrails(delta):
+		port.step(delta, quick_drop, forward_boost or aimed_boost, aimed_boost, abilities_enabled,
+			booster_upgrades.has(&"enhancing_thew"), b_pressed, x_pressed, concussion_remaining <= 0.0)
 	seamine_bonk_pending = was_boosting or port.boost_bonk_window > 0.0
 	if is_instance_valid(medal):
 		medal.sync_carry_pose()
@@ -1679,6 +1682,7 @@ func discard_geometry() -> void :
 	medal = null
 	fields = null
 	traversal = null
+	grindrails = null
 	for i in 2:
 		clear_tria(i)
 	seamine_bonk_pending = false
@@ -1731,26 +1735,36 @@ func spawn_medal(_beacon_position: Vector3) -> void:
 		previous_medal_hands[i] = hands[i].position
 
 
+func medal_allows_grip_traversal() -> bool:
+	return not is_instance_valid(medal) or medal.holder < 0
+
+
 func update_medal_grab(delta: float) -> bool:
 	if not is_instance_valid(medal):
 		return false
 	var was_holding := medal.holder >= 0
+	var hovering := false
 	for i in hands.size():
 		var hand := hands[i]
 		var current := MEDAL.buttons(hand) if hand.get_is_active() else 0
 		var pressed := current & ~medal_buttons[i]
+		if i == 0 and not booster_upgrades.has(&"shark_tail"):
+			pressed = 0
+		var pose := hand.get_pose()
+		var tracked := hand.get_is_active() and pose != null and pose.tracking_confidence != XRPose.XR_TRACKING_CONFIDENCE_NONE
+		var touching := tracked and medal.touches_hand(hand_visuals[i].global_position, HAND_SIZE.x * 0.5)
+		hovering = hovering or touching
 		var tracked_motion := tracking_origin.global_basis * ((hand.position - previous_medal_hands[i]) / delta)
 		medal_buttons[i] = current
 		previous_medal_hands[i] = hand.position
 		if medal.holder == i and (current & medal.grab_button) == 0:
 			medal.release(rig.velocity + (tracked_motion if hand.get_is_active() else Vector3.ZERO))
-		elif not was_holding and medal.holder == -1 and pressed != 0 and hand_visuals[i].visible and not menu_panel.visible:
-			if medal.touches_hand(hand_visuals[i].global_position, HAND_SIZE.x * 0.5):
-				var follower: CharacterBody3D = port.left_hand_follower if i == 0 else port.right_hand_follower
-				medal.grab(i, pressed & -pressed, follower)
+		elif not was_holding and medal.holder == -1 and pressed != 0 and touching and not menu_panel.visible:
+			var follower: CharacterBody3D = port.left_hand_follower if i == 0 else port.right_hand_follower
+			medal.grab(i, pressed & -pressed, follower)
 	if medal.holder >= 0:
 		medal.align_carry_shape(hands[medal.holder].global_basis)
-	return was_holding or medal.holder >= 0
+	return hovering or was_holding or medal.holder >= 0
 
 func update_medal_delivery(player_entered: bool) -> void:
 	if not is_instance_valid(medal):
@@ -1952,6 +1966,8 @@ func reset_level_spawn() -> void :
 
 
 func place_player(destination: Vector3) -> void :
+	if grindrails:
+		grindrails.detach()
 	rig.global_position += destination + Vector3.UP * (body_depth + 0.002) - head.global_position
 	port.reset_motion()
 	port.recharge_air_abilities()
@@ -2021,6 +2037,48 @@ func setup_traversal() -> void:
 	traversal.tiles.assign(geometry.route_tiles)
 	geometry.add_child(traversal)
 	traversal.populate()
+	if level_number >= 10:
+		grindrails = GRINDRAILS.new()
+		geometry.add_child(grindrails)
+		grindrails.populate(level_number, geometry.get_node("Chunks"))
+
+
+func step_grindrails(delta: float) -> bool:
+	if not grindrails:
+		return false
+	var grip := [false, false]
+	for i in hands.size():
+		grip[i] = hand_visuals[i].visible and hands[i].get_float(&"grip") >= 0.65
+		if not grip[i]:
+			grindrails.regrab_blocked[i] = false
+	if grindrails.riding and (not grip[grindrails.active_hand] or not medal_allows_grip_traversal()):
+		grindrails.detach()
+		for i in hands.size():
+			if not grip[i]:
+				grindrails.regrab_blocked[i] = false
+		port.hand_release_time = 0.10
+	if not grindrails.riding and medal_allows_grip_traversal():
+		for i in hands.size():
+			if grip[i] and not grindrails.regrab_blocked[i] and grindrails.try_grab(i, hand_visuals[i].global_position, rig.velocity):
+				var incoming := rig.velocity
+				port.reset_motion()
+				rig.velocity = incoming
+				port.boost_elapsed = port.BOOST_WINDUP
+				break
+	if not grindrails.riding:
+		return false
+	var target: Node3D = port.left_hand if grindrails.active_hand == 0 else port.right_hand
+	port.quick_dropped = false
+	port.grip_held.assign(grip)
+	port.boost_active_this_step = false
+	port.boost_bonk_window = maxf(0.0, port.boost_bonk_window - delta)
+	port.player_collision.global_position = head.global_position - Vector3.UP * port.collider_center_depth
+	grindrails.advance(delta, rig, target.global_position)
+	port.left_hand_follower.global_position = port.left_hand.global_position
+	port.right_hand_follower.global_position = port.right_hand.global_position
+	port.previous_position = rig.global_position
+	port.hand_release_time = 0.10
+	return true
 
 
 func update_traversal(delta: float, probes: PackedVector3Array, waist: Vector3) -> bool:

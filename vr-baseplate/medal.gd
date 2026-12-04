@@ -2,8 +2,7 @@ extends RigidBody3D
 
 const RADIUS := preload("res://generated_level.gd").GIH_SIZE
 const THICKNESS := 0.012
-const ACTIONS := [&"ax_button", &"by_button", &"trigger_click", &"grip_click"]
-const GRIP_BIT := 1 << 3
+const ACTIONS := [&"ax_button", &"by_button"]
 
 var holder := -1
 var grab_button := 0
@@ -49,7 +48,7 @@ func _ready() -> void:
 			var octagon_slope := sqrt(2.0) - 1.0
 			var edge_y := RADIUS * 0.94 - absf(start.x) * octagon_slope
 			line(surface, start, Vector2(start.x, edge_y), height)
-			var slant := tan(deg_to_rad(10.0))
+			var slant := tan(deg_to_rad(20.0))
 			var length := (edge_y - start.y) / (1.0 + slant * octagon_slope)
 			line(surface, start, start + Vector2(direction * slant, 1.0) * length, height)
 	for vertex in 8:
@@ -73,8 +72,6 @@ static func buttons(controller: XRController3D) -> int:
 	for i in ACTIONS.size():
 		if controller.is_button_pressed(ACTIONS[i]):
 			mask |= 1 << i
-	if controller.get_float(&"grip") >= 0.65:
-		mask |= GRIP_BIT
 	return mask
 
 
