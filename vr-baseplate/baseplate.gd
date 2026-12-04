@@ -2095,7 +2095,7 @@ func update_traversal(delta: float, probes: PackedVector3Array, waist: Vector3) 
 			end_run(&"trih_explosion")
 			return true
 		if distance <= TRAVERSAL.MINE_KNOCKBACK_RADIUS:
-			rig.velocity = offset.normalized() * 10.0
+			rig.velocity = offset.normalized() * TRAVERSAL.MINE_KNOCKBACK_SPEED
 			port.hand_release_time = 0.10
 
 	var hit_grapple_point: bool = &"grapple_point" in events.contacts

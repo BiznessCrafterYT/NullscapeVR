@@ -2,8 +2,9 @@ extends Node3D
 
 const GRID := preload("res://chunk_grid.gd")
 const MODEL := preload("res://models/model_mesh.gd")
-const MINE_RADIUS := 3.0
 const MINE_MODEL_SIZE := 4.5
+const MINE_RADIUS := MINE_MODEL_SIZE * 0.5
+const MINE_KNOCKBACK_SPEED := 50.0
 const MINE_DEATH_RADIUS := 6.0
 const MINE_KNOCKBACK_RADIUS := 12.0
 const MINE_FUSE := 1.0
@@ -15,7 +16,7 @@ const MESH_SCENES := {
 	&"tria_orb": preload("res://models/tria_orb.glb"),
 	&"seamine": preload("res://models/seamine.glb"),
 }
-const SIZE := {&"jump_pad": 1.5, &"grapple_point": 0.85, &"tria_orb": 0.75, &"seamine": 6.0}
+const SIZE := {&"jump_pad": 1.5, &"grapple_point": 0.85, &"tria_orb": 0.75, &"seamine": MINE_MODEL_SIZE}
 const COLOR := {
 	&"jump_pad": Color("#629cff"), &"grapple_point": Color("#e85155"),
 	&"tria_orb": Color("#b1fbff"), &"seamine": Color("#33405a"),
