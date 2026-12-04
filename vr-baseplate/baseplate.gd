@@ -57,7 +57,8 @@ const TRAVERSAL := preload("res://traversal_objects.gd")
 const GRINDRAILS := preload("res://grindrails.gd")
 var grindrails: GRINDRAILS
 const TRAVERSAL_UPGRADES := {
-	&"larger_grapple_points": {"title": "Larger Grapple Points", "detail": "Grapple Points are 25% bigger", "icon": preload("res://icons/LargerGrapplePoints.png")},
+	&"ice_skates": {"title": "Ice Skates", "detail": "Halves the effect of ice on hand and body traction", "minimum": 8, "cost": 325},
+	&"larger_grapple_points": {"title": "Larger Grapple Points", "detail": "Grapple Points are 25% bigger", "minimum": 13, "cost": 300, "icon": preload("res://icons/LargerGrapplePoints.png")},
 	&"grapple_point": {"title": "Grapple Points", "detail": "Touch to launch 12 m up · steer up to 30°", "icon": preload("res://icons/GrapplePoints.png")},
 	&"tria_orb": {"title": "Tria Orbs", "detail": "Grip inside an orb to make temporary solid ground", "icon": preload("res://icons/TriaOrbs.png")},
 	&"better_jump_pads": {"title": "Better Jump Pads", "detail": "Traversal objects spawn more often and farther apart", "icon": preload("res://icons/BetterJumpPads.png")},
@@ -771,11 +772,11 @@ func base_offer(id: StringName, ignore_requirements := false) -> Dictionary:
 	if TRAVERSAL_UPGRADES.has(id):
 		if id == &"larger_grapple_points" and not traversal_upgrades.has(&"grapple_point"):
 			return {}
-		var minimum := 13 if id == &"larger_grapple_points" else 5
+		var minimum: int = TRAVERSAL_UPGRADES[id].get("minimum", 5)
 		if (ignore_requirements or level_number >= minimum) and not traversal_upgrades.has(id):
 			var upgrade: Dictionary = TRAVERSAL_UPGRADES[id].duplicate()
 			upgrade.id = id
-			upgrade.cost = 300 if id == &"larger_grapple_points" else 100
+			upgrade.cost = upgrade.get("cost", 100)
 			return upgrade
 		return {}
 	if id == &"medal" and (ignore_requirements or level_number >= 5) and not medal_equipped:
@@ -835,6 +836,8 @@ func buy_upgrade(id: StringName) -> void :
 func grant_upgrade(id: StringName) -> void:
 	if TRAVERSAL_UPGRADES.has(id):
 		traversal_upgrades[id] = true
+		if id == &"ice_skates":
+			port.ice_effect = 0.5
 		return
 	match id:
 		&"medal": medal_equipped = true
@@ -1938,6 +1941,7 @@ func reset_after_death() -> void :
 	business_stacks = 0
 	gift_magnet_stacks = 0
 	traversal_upgrades.clear()
+	port.ice_effect = 1.0
 	fanny_pack_equipped = false
 	movement_upgrade_stacks.clear()
 	booster_upgrades.clear()

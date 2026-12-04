@@ -122,6 +122,7 @@ func step_charged_boost(delta: float, pressed: bool, aimed: bool, b_held: bool, 
 
 
 const ICE_DECELERATION := 1.0
+var ice_effect := 1.0
 var hand_on_ice := false
 var floor_on_ice := false
 
@@ -141,7 +142,10 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 	var had_ground_hand_contact:= ground_hand_contact
 	move_followers(true, delta)
 	if player.is_on_floor() and floor_on_ice and not hand_on_ice:
-		var horizontal := Vector2(player.velocity.x, player.velocity.z).move_toward(Vector2.ZERO, ICE_DECELERATION * delta)
+		var horizontal := Vector2(player.velocity.x, player.velocity.z)
+		var normal_traction := horizontal * (1.0 - drag * delta * (1.0 - player.get_floor_angle()))
+		var ice_traction := horizontal.move_toward(Vector2.ZERO, ICE_DECELERATION * delta)
+		horizontal = normal_traction.lerp(ice_traction, ice_effect)
 		player.velocity.x = horizontal.x
 		player.velocity.z = horizontal.y
 	if ground_hand_contact and not had_ground_hand_contact:
@@ -167,7 +171,9 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 		player.velocity = air_jump_velocity(patch_push)
 		is_moving = true
 	elif hand_on_ice:
-		player.velocity = player.velocity.move_toward(movement / delta, ICE_DECELERATION * delta)
+		var target: Vector3 = movement / delta
+		var ice_traction := player.velocity.move_toward(target, ICE_DECELERATION * delta)
+		player.velocity = target.lerp(ice_traction, ice_effect)
 		is_moving = false
 	elif is_left_hand_colliding or is_right_hand_colliding:
 		player.velocity = movement / delta
