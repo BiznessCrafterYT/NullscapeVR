@@ -3,6 +3,9 @@ extends Node3D
 const GRID := preload("res://chunk_grid.gd")
 const MODEL := preload("res://models/model_mesh.gd")
 const MINE_RADIUS := 3.0
+const MINE_MODEL_SIZE := 4.5
+const MINE_DEATH_RADIUS := 6.0
+const MINE_KNOCKBACK_RADIUS := 12.0
 const MINE_FUSE := 1.0
 const TRIA_RADIUS := 0.375
 const CELL_SIZE := 8.0
@@ -31,6 +34,8 @@ var touching := {}
 var previous_probes := PackedVector3Array()
 var meshes := {}
 var materials := {}
+var mine_core: SphereMesh
+var mine_ranges: Array[SphereMesh] = []
 var mine_shape := SphereShape3D.new()
 var mine_flash: StandardMaterial3D
 var mine_hot: StandardMaterial3D
@@ -42,10 +47,31 @@ func _ready() -> void:
 		meshes[kind] = MODEL.load_mesh(MESH_SCENES[kind])
 		materials[kind] = make_material(COLOR[kind])
 	mine_shape.radius = MINE_RADIUS
+	# The imported spikes and shell are open geometry. An opaque core closes the gaps.
+	mine_core = sphere_mesh(0.31)
+	mine_core.material = meshes[&"seamine"].surface_get_material(0)
+	for zone in [[MINE_DEATH_RADIUS, Color(1.0, 0.08, 0.05, 0.075)], [MINE_KNOCKBACK_RADIUS, Color(1.0, 0.45, 0.08, 0.05)]]:
+		var shell := sphere_mesh(zone[0])
+		var material := StandardMaterial3D.new()
+		material.albedo_color = zone[1]
+		material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		material.cull_mode = BaseMaterial3D.CULL_DISABLED
+		shell.material = material
+		mine_ranges.append(shell)
 	mine_flash = make_material(Color("#ff1919"))
 	mine_hot = make_material(Color("#ff8a05"))
 	mine_hot.emission_energy_multiplier = 1.2
 	mine_grid = 5 + floori(maxi(0, level_number - 10) / 5.0)
+
+
+func sphere_mesh(radius: float) -> SphereMesh:
+	var sphere := SphereMesh.new()
+	sphere.radius = radius
+	sphere.height = radius * 2.0
+	sphere.radial_segments = 32
+	sphere.rings = 16
+	return sphere
 
 
 func make_material(color: Color) -> StandardMaterial3D:
@@ -187,8 +213,13 @@ func add_object(kind: StringName, point: Vector3) -> Node3D:
 	var size := object_size(kind)
 	if kind == &"seamine":
 		var bounds := visual.mesh.get_aabb()
-		size /= maxf(bounds.size.x, maxf(bounds.size.y, bounds.size.z))
+		size = MINE_MODEL_SIZE / bounds.get_longest_axis_size()
 		visual.material_override = null
+		var core := MeshInstance3D.new()
+		core.name = "OpaqueCore"
+		core.mesh = mine_core
+		core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		visual.add_child(core)
 		var solid := StaticBody3D.new()
 		solid.collision_layer = 1
 		solid.collision_mask = 0
@@ -197,6 +228,11 @@ func add_object(kind: StringName, point: Vector3) -> Node3D:
 		solid.add_child(collider)
 		add_child(solid)
 		solid.global_position = point
+		for mesh in mine_ranges:
+			var shell := MeshInstance3D.new()
+			shell.mesh = mesh
+			shell.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			solid.add_child(shell)
 		visual.set_meta(&"mine_body", solid)
 	visual.scale = Vector3.ONE * size
 	visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -286,6 +322,8 @@ func contact_step(delta: float, probes: PackedVector3Array, boosting: bool, play
 			mine.material_override = mine_hot
 		else:
 			mine.material_override = mine_flash if int(fuse * 14.0) % 2 == 0 else null
+		if fuse > 0.000001:
+			mine.get_node("OpaqueCore").material_override = mine.material_override
 	touching = next_touching
 	previous_probes = probes
 	return {"contacts": contacts, "explosions": explosions, "bonk": mine_bonk}

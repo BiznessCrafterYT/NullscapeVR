@@ -104,7 +104,7 @@ func _ready() -> void:
 	gih_mesh = MODEL_MESH.load_mesh(preload("res://models/gih.glb"))
 	golden_gih_mesh = MODEL_MESH.load_mesh(preload("res://models/golden_gih.glb"))
 	trih_mesh = MODEL_MESH.load_mesh(preload("res://models/trih.glb"))
-	highlight.mesh = preload("res://pickup_outline.gd").silhouette_mesh(gih_mesh)
+	highlight.mesh = preload("res://pickup_outline.gd").silhouette_mesh(preload("res://models/gih_outline_hull.obj"))
 	var marker := ShaderMaterial.new()
 	marker.shader = preload("res://pickup_outline.gdshader")
 	marker.render_priority = 100

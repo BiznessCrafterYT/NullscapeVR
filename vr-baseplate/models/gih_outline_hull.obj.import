@@ -1,0 +1,25 @@
+[remap]
+
+importer="wavefront_obj"
+importer_version=1
+type="Mesh"
+uid="uid://budl51b4im8pr"
+path="res://.godot/imported/gih_outline_hull.obj-1c450f54f05907648222a521a5493a36.mesh"
+
+[deps]
+
+files=["res://.godot/imported/gih_outline_hull.obj-1c450f54f05907648222a521a5493a36.mesh"]
+
+source_file="res://models/gih_outline_hull.obj"
+dest_files=["res://.godot/imported/gih_outline_hull.obj-1c450f54f05907648222a521a5493a36.mesh", "res://.godot/imported/gih_outline_hull.obj-1c450f54f05907648222a521a5493a36.mesh"]
+
+[params]
+
+generate_tangents=true
+generate_lods=true
+generate_shadow_mesh=true
+generate_lightmap_uv2=false
+generate_lightmap_uv2_texel_size=0.2
+scale_mesh=Vector3(1, 1, 1)
+offset_mesh=Vector3(0, 0, 0)
+force_disable_mesh_compression=false
