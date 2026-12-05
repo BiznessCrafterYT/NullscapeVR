@@ -1,6 +1,7 @@
 shader_type spatial;
 render_mode unshaded, cull_disabled, depth_test_disabled, depth_draw_never, shadows_disabled, fog_disabled, skip_vertex_transform;
 
+uniform vec4 outline_color : source_color = vec4(1.0);
 varying flat float silhouette;
 
 void vertex() {
@@ -25,6 +26,6 @@ void fragment() {
 	if (silhouette < 0.5) {
 		discard;
 	}
-	ALBEDO = vec3(1.0);
-	ALPHA = 1.0;
+	ALBEDO = outline_color.rgb;
+	ALPHA = outline_color.a;
 }

@@ -56,7 +56,14 @@ const INSANITY := preload("res://insanity.gd")
 const TRAVERSAL := preload("res://traversal_objects.gd")
 const GRINDRAILS := preload("res://grindrails.gd")
 var grindrails: GRINDRAILS
+const RADAR := preload("res://radar.gd")
+var radar: RADAR
 const TRAVERSAL_UPGRADES := {
+	&"radar": {"title": "Radar", "detail": "Highlights Gihs within 8 m", "cost": 125},
+	&"radar_enemies": {"title": "Radar Module: Enemies", "detail": "Marks trackable enemies", "cost": 150},
+	&"radar_altars": {"title": "Radar Module: Altars", "detail": "Pulses available Altars every 12 s", "cost": 250},
+	&"radar_tripmines": {"title": "Radar Module: Tripmines", "detail": "Marks Trihs through walls", "cost": 300},
+	&"radar_instruments": {"title": "Radar Module: Instruments", "detail": "Marks Cadence’s instruments every 12 s", "minimum": 15, "cost": 750},
 	&"helmet": {"title": "Helmet", "detail": "Redirects Bonk upward · Quick Drop clears Bonk", "minimum": 8, "cost": 325, "icon": preload("res://icons/Helmet.png")},
 	&"ice_skates": {"title": "Ice Skates", "detail": "Halves the effect of ice on hand and body traction", "minimum": 8, "cost": 325},
 	&"larger_grapple_points": {"title": "Larger Grapple Points", "detail": "Grapple Points are 25% bigger", "minimum": 13, "cost": 300, "icon": preload("res://icons/LargerGrapplePoints.png")},
@@ -803,6 +810,10 @@ func upgrade_offer(id: StringName) -> Dictionary:
 	return offer
 
 func base_offer(id: StringName, ignore_requirements := false) -> Dictionary:
+	if String(id).begins_with("radar_") and not traversal_upgrades.has(&"radar"):
+		return {}
+	if id == &"radar_instruments" and enemy_counts[&"cadence"] <= 0 and (not is_instance_valid(intermission_shop) or intermission_shop.selections.get(&"enemy") != &"cadence"):
+		return {}
 	if TRAVERSAL_UPGRADES.has(id):
 		if id == &"larger_grapple_points" and not traversal_upgrades.has(&"grapple_point"):
 			return {}
@@ -1020,6 +1031,9 @@ func enter_level() -> void :
 	geometry.trih_multiplier = (1 << more_trihs) if level_number >= 5 else 0
 	geometry.trih_scale = 1.3 if bigger_trihs else 1.0
 	add_child(geometry)
+	if traversal_upgrades.has(&"radar"):
+		radar = RADAR.new()
+		geometry.add_child(radar)
 	cache_cadence_locations()
 	geometry.gihs_changed.connect(on_gihs_changed)
 	geometry.golden_gihs_collected.connect(add_golden_gihs)
@@ -1304,7 +1318,7 @@ func cache_cadence_locations() -> void:
 		cadence_locations.append(gem.global_position)
 	for altar in geometry.altars:
 		var body: StaticBody3D = altar.get_child(0)
-		var visual := body.get_child(1) as MeshInstance3D
+		var visual := altar.chance_model as MeshInstance3D if is_instance_valid(altar.chance_model) else body.get_child(1) as MeshInstance3D
 		var bounds: AABB = visual.global_transform * visual.get_aabb()
 		cadence_locations.append(Vector3(bounds.get_center().x, bounds.end.y + 0.65, bounds.get_center().z))
 	var blocked := {}
@@ -2702,6 +2716,10 @@ func apply_concussion_from_bell() -> void :
 
 func _process(delta: float) -> void :
 	player_sky.global_position = head.global_position
+	if is_instance_valid(radar):
+		radar.visible = in_level and death_black_remaining <= 0.0 and bell_death_elapsed < 0.0
+		if radar.visible and not level_starting:
+			radar.advance(delta, self)
 	if is_instance_valid(kolona):
 		var fleshed: bool = infection and infection.severity > 0
 		kolona.present(hand_visuals[0].global_position, head, fleshed)

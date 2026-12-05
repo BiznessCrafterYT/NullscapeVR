@@ -1,10 +1,10 @@
 extends RefCounted
 
-static var cached_outline: ArrayMesh
+static var cached_outlines: Dictionary[Mesh, ArrayMesh] = {}
 
-static func silhouette_mesh(source: Mesh) -> ArrayMesh:
-	if cached_outline:
-		return cached_outline
+static func silhouette_mesh(source: Mesh, cache := true) -> ArrayMesh:
+	if cache and cached_outlines.has(source):
+		return cached_outlines[source]
 	var faces := source.get_faces()
 	var edges := {}
 	for i in range(0, faces.size(), 3):
@@ -42,5 +42,7 @@ static func silhouette_mesh(source: Mesh) -> ArrayMesh:
 			mesh.set_custom(1, Color(end.x, end.y, end.z, 0.0))
 			mesh.set_custom(2, Color(other.x, other.y, other.z, 0.0))
 			mesh.add_vertex(start if corner.x == 0 else end)
-	cached_outline = mesh.commit()
-	return cached_outline
+	var outline := mesh.commit()
+	if cache:
+		cached_outlines[source] = outline
+	return outline

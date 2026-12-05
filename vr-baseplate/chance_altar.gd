@@ -28,14 +28,20 @@ func set_pillar_color(color: Color) -> void:
 	get_child(0).get_child(1).material_override.albedo_color = color
 
 func install_chance_model() -> void:
-	var pillar := get_child(0).get_child(1) as MeshInstance3D
+	var body := get_child(0) as StaticBody3D
+	var pillar := body.get_child(1) as MeshInstance3D
 	pillar.hide()
+	var collider := body.get_child(0) as CollisionShape3D
+	var box := collider.shape.duplicate() as BoxShape3D
+	box.size /= 3.0
+	collider.shape = box
+	body.position.y = box.size.y * 0.5
 	chance_model = MeshInstance3D.new()
 	chance_model.name = "ChanceModel"
 	chance_model.mesh = USED_MODEL if used else UNUSED_MODEL
 	var pedestal_height := USED_MODEL.get_aabb().size.y
 	var original_height := pillar.get_aabb().size.y
-	chance_model.scale = Vector3.ONE * (original_height / pedestal_height)
+	chance_model.scale = Vector3.ONE * (original_height / (pedestal_height * 3.0))
 	add_child(chance_model)
 
 
