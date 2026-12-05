@@ -70,7 +70,7 @@ var tria_anchors: Array[Node3D] = [null, null]
 var seamine_bonk_pending := false
 var insanity: INSANITY
 var last_mirage := -1
-const NEGATIVE_CHANCE_EFFECTS := [&"yield_minus", &"all_flesh", &"martpocalypse", &"random_enemies", &"mart_and_springer", &"less_jump_pads", &"more_seamines"]
+const NEGATIVE_CHANCE_EFFECTS := [&"yield_minus", &"all_flesh", &"martpocalypse", &"random_enemies", &"mart_and_springer", &"its_here", &"less_jump_pads", &"more_seamines"]
 var fields: VOID_FIELDS
 const NORMAL_STATE := [&"normal_stacks",&"savory_since",&"husk_curses",&"more_trihs",&"bigger_trihs",&"more_ringing",&"mighty_gong",&"concussion_curse",&"lower_gravity",&"higher_gravity",&"odds_curse",&"jackpot_curse"]
 var shields:= 0
@@ -102,6 +102,13 @@ var flesh_enemies: Array[FLESH] = []
 var infection: INFECTION
 const TELEFRAGGER:= preload("res://telefragger.gd")
 const MART:= preload("res://mart_enemy.gd")
+const SPRINGER_GRID := preload("res://chunk_grid.gd")
+const SPRINGER := preload("res://springer/enemy.gd")
+var springers: Array[SPRINGER] = []
+var springer_spots := PackedVector3Array()
+var springer_jump_speed := 1.0
+var springer_idle_multiplier := 1.0
+var airborne_ability_used := false
 const CADENCE := preload("res://cadence/enemy.gd")
 var cadences: Array[CADENCE] = []
 var cadence_locations := PackedVector3Array()
@@ -149,7 +156,7 @@ const RANDOM_ENEMY_CAP:= 45
 const HUSK:= preload("res://husk/trail.gd")
 var husk: HUSK
 var husk_curses:= {}
-var enemy_counts:= {&"bell": 0, &"mart": 0, &"telefragger": 0, &"flesh": 0, &"husk": 0, &"operator": 0, &"kolona": 0, &"cadence": 0, &"random": 0}
+var enemy_counts:= {&"bell": 0, &"mart": 0, &"telefragger": 0, &"flesh": 0, &"husk": 0, &"operator": 0, &"kolona": 0, &"cadence": 0, &"springer": 0, &"random": 0}
 var more_ringing:= false
 var mighty_gong:= false
 const CONCUSSION_SECONDS:= 7.0
@@ -369,14 +376,14 @@ func _physics_process(delta: float) -> void :
 	if bell_death_elapsed >= 0.0:
 		step_bell_death(delta)
 		return
-	var b_pressed:= hands[1].is_button_pressed(&"by_button")
-	var a_pressed:= hands[1].is_button_pressed(&"ax_button")
+	var b_pressed: bool = not port.squashed_hands[1] and hands[1].is_button_pressed(&"by_button")
+	var a_pressed: bool = not port.squashed_hands[1] and hands[1].is_button_pressed(&"ax_button")
 	var quick_drop:= a_pressed and not a_held
 	var forward_boost:= b_pressed and not b_held
 	a_held = a_pressed
 	b_held = b_pressed
 	var left:= hands[0]
-	var x_pressed:= left.is_button_pressed(&"ax_button")
+	var x_pressed: bool = not port.squashed_hands[0] and left.is_button_pressed(&"ax_button")
 	var medal_blocks_abilities := update_medal_grab(delta)
 	var wish_pressed := not medal_blocks_abilities and x_pressed and not x_held and nearby_altar is CHAOS and not menu_panel.visible
 	var aimed_boost := x_pressed and not x_held and not wish_pressed and booster_upgrades.has(&"shark_tail")
@@ -408,6 +415,8 @@ func _physics_process(delta: float) -> void :
 		recover_intermission_hands()
 	if traversal:
 		update_tria_surfaces(medal_allows_grip_traversal() and not port.bonked)
+	if rig.is_on_floor():
+		airborne_ability_used = false
 	var was_boosting: bool = port.boost_bonk_window > 0.0
 	if not step_grindrails(delta):
 		port.step(delta, quick_drop, forward_boost or aimed_boost, aimed_boost, abilities_enabled,
@@ -415,6 +424,8 @@ func _physics_process(delta: float) -> void :
 	seamine_bonk_pending = was_boosting or port.boost_bonk_window > 0.0
 	if is_instance_valid(medal):
 		medal.sync_carry_pose()
+	if port.quick_dropped or port.boost_active_this_step or wings_active:
+		airborne_ability_used = true
 	if port.quick_dropped:
 		cleanse_booster_debuffs()
 	if in_level:
@@ -427,7 +438,7 @@ func _physics_process(delta: float) -> void :
 			update_operator(delta)
 			if death_black_remaining > 0.0:
 				return
-		var y_pressed:= left.is_button_pressed(&"by_button")
+		var y_pressed: bool = not port.squashed_hands[0] and left.is_button_pressed(&"by_button")
 		update_altar(delta, not medal_blocks_abilities and y_pressed and not altar_button_held and not menu_panel.visible, wish_pressed)
 		altar_button_held = y_pressed
 		update_level(delta)
@@ -574,6 +585,8 @@ func available_enemies(ignore_caps := false, ignore_level := false) -> Array[Dic
 			"icon": preload("res://kolona/Kolona.png"), "min_level": KOLONA.FIRST_LEVEL, "cap": KOLONA.STACK_CAP},
 		{"id": &"cadence", "title": "Cadence", "detail": "Collect instruments before the clock runs out",
 			"icon": preload("res://cadence/icon.png"), "min_level": CADENCE.FIRST_LEVEL, "cap": 1},
+		{"id": &"springer", "title": "Springer", "detail": "Targets a landing spot and sends out a shockwave",
+			"icon": preload("res://springer/Springer.png"), "min_level": 1, "cap": 2},
 		{"id": &"mart", "title": "Mart", "detail": "The Waterimp", 
 			"icon": preload("res://mart/Mart.png"), "min_level": 1, "cap": ENEMY_CAP}, 
 	]:
@@ -747,12 +760,14 @@ func normal_pool(chaos := false) -> Array[Dictionary]:
 	for offer in [
 		{"id":&"weaker_jump_pads","title":"Weaker Jump Pads","level":1,"detail":"Jump Pads and Grapple Points launch 40% slower","icon":preload("res://icons/WeakerJumpPads.png")},
 		{"id":&"airborne_flesh","title":"Airborne Flesh","level":5,"requires_enemy":&"flesh","detail":"Flesh infects Jump Pads and Grapple Points","icon":preload("res://icons/AirborneFlesh.png")},
+		{"id":&"springloaded","title":"Springloaded","level":6,"requires_enemy":&"springer","detail":"Every second jump sends out two shockwaves","icon":preload("res://springer/Springloaded.png")},
+		{"id":&"horse_skipping","title":"Horse Skipping","level":1,"requires_enemy":&"springer","detail":"Every third jump comes two seconds sooner","icon":preload("res://springer/HorseSkipping.png")},
 		{"id":&"random_spawn","title":"Random Spawn","level":5,"icon":preload("res://icons/Random_Spawn.png")},
 		{"id":&"scattered_gihs","title":"Scattered Gihs","level":1,"icon":preload("res://icons/Scattered_Gihs.png")},
 		{"id":&"savory_ring","title":"Savory Ring","level":8,"icon":preload("res://icons/Savory_Ring.png")},
 		{"id":&"nothing","title":"Nothing?","level":8,"icon":preload("res://icons/Nothing.png")},
 		{"id":&"bigger_marts","title":"Bigger Marts","level":1,"requires_mart":true,"icon":preload("res://icons/Bigger_Marts.png")}]:
-		if (chaos or level_number >= offer.level) and (offer.id == &"bigger_marts" or not normal_stacks.has(offer.id)):
+		if (level_number >= offer.level or (chaos and offer.id != &"springloaded")) and (offer.id == &"bigger_marts" or not normal_stacks.has(offer.id)):
 			curses.append(offer)
 	if level_number >= 15 and greater_owned.has(&"void_implosions") and not normal_stacks.has(&"volatile_implosions"):
 		curses.append({"id": &"volatile_implosions", "title": "Volatile Implosions", "detail": "Six implosions per wave · detonate 0.5s sooner",
@@ -1035,7 +1050,7 @@ func apply_greater(id: StringName) -> void:
 
 
 func apply_curse(curse: StringName) -> void:
-	if curse in [&"random_spawn", &"scattered_gihs", &"savory_ring", &"nothing", &"bigger_marts", &"volatile_implosions", &"beacon_mirage", &"weaker_jump_pads", &"airborne_flesh"]:
+	if curse in [&"random_spawn", &"scattered_gihs", &"savory_ring", &"nothing", &"bigger_marts", &"volatile_implosions", &"beacon_mirage", &"weaker_jump_pads", &"airborne_flesh", &"springloaded", &"horse_skipping"]:
 		normal_stacks[curse] = normal_stacks.get(curse,0) + 1
 		if curse == &"savory_ring":
 			savory_since = level_number
@@ -1190,6 +1205,7 @@ func spawn_level_enemies() -> void :
 	var flesh_count: int = enemy_counts[&"flesh"]
 	var tele_count: int = enemy_counts[&"telefragger"]
 	var husk_count: int = enemy_counts[&"husk"]
+	var springer_count: int = enemy_counts[&"springer"]
 	var cadence_count: int = enemy_counts[&"cadence"]
 	var has_operator: bool = malfunction or enemy_counts[&"operator"] > 0
 	var has_kolona: bool = enemy_counts[&"kolona"] > 0
@@ -1208,6 +1224,7 @@ func spawn_level_enemies() -> void :
 			&"telefragger": tele_count += 1
 			&"flesh": flesh_count += 1
 			&"husk": husk_count += 1
+			&"springer": springer_count += 1
 			&"cadence":
 				cadence_count = 1
 				random_enemies.erase(&"cadence")
@@ -1218,7 +1235,7 @@ func spawn_level_enemies() -> void :
 				has_kolona = true
 				random_enemies.erase(&"kolona")
 	if greater_owned.has(&"trap_card"):
-		var counts := [bell_count,mart_count,flesh_count,tele_count,husk_count]
+		var counts := [bell_count,mart_count,flesh_count,tele_count,husk_count,springer_count]
 		var eligible := []
 		for i in counts.size():
 			if counts[i] > 0: eligible.append(i)
@@ -1229,6 +1246,9 @@ func spawn_level_enemies() -> void :
 		flesh_count = counts[2]
 		tele_count = counts[3]
 		husk_count = counts[4]
+		springer_count = counts[5]
+	for i in springer_count:
+		spawn_enemy(&"springer", spawn_point(i % 8))
 	for i in cadence_count:
 		spawn_cadence()
 	mart_count += normal_stacks.get(&"bigger_marts",0)
@@ -1315,6 +1335,8 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scal
 	if not encounter_can_spawn(kind):
 		return
 	match kind:
+		&"springer":
+			spawn_springer(geometry.to_global(at), mart_body_scale)
 		&"cadence":
 			spawn_cadence()
 		&"husk":
@@ -1470,11 +1492,17 @@ func altar_enemy_position(index: int, count: int) -> Vector3:
 
 
 func altar_enemy_pool() -> Array[Dictionary]:
-	return available_enemies().filter(func(enemy): return encounter_can_spawn(enemy.id))
+	var pool := available_enemies().filter(func(enemy): return encounter_can_spawn(enemy.id))
+	if not pool.any(func(enemy): return enemy.id == &"springer"):
+		for option in available_enemies(true):
+			if option.id == &"springer":
+				pool.append(option)
+				break
+	return pool
 
 
 func chance_effects() -> Array[StringName]:
-	var effects: Array[StringName] = [&"yield_50", &"yield_75", &"yield_minus", &"martpocalypse", &"shield", &"mart_and_springer"]
+	var effects: Array[StringName] = [&"yield_50", &"yield_75", &"yield_minus", &"martpocalypse", &"shield", &"mart_and_springer", &"its_here"]
 	if not flesh_enemies.is_empty():
 		effects.append(&"flesh_begone")
 	if level_number >= FLESH_MIN_LEVEL:
@@ -1664,7 +1692,16 @@ func apply_chance_effect(effect: StringName, origin: Vector3, source_tile: Node3
 		&"shield":
 			grant_shield()
 			return "Extra Shield for You"
+		&"its_here":
+			for i in (3 if high else 1):
+				spawn_springer(origin + Vector3.RIGHT * (i - 1) * 3.0, 2.0)
+			return "It's Here"
 		&"mart_and_springer":
+			springer_jump_speed = 2.75 if high else 1.75
+			springer_idle_multiplier = 0.5
+			for springer in springers:
+				springer.jump_speed = springer_jump_speed
+				springer.idle_multiplier = springer_idle_multiplier
 			mart_altar_speed = 3.0 if high else 2.0
 			for mart in marts:
 				mart.speed_multiplier = mart_altar_speed
@@ -1708,6 +1745,7 @@ func make_intermission(lobby:= false, game_over:= false) -> void :
 		settle_duality({})
 		enter_level()
 		return
+	port.squashed_hands.fill(false)
 	if game_over:
 		$Music.play_game_over()
 	elif lobby:
@@ -1747,6 +1785,11 @@ func discard_geometry() -> void :
 	fields = null
 	traversal = null
 	grindrails = null
+	springers.clear()
+	springer_spots.clear()
+	springer_jump_speed = 1.0
+	springer_idle_multiplier = 1.0
+	airborne_ability_used = false
 	cadences.clear()
 	cadence_locations.clear()
 	for i in 2:
@@ -1817,7 +1860,7 @@ func update_medal_grab(delta: float) -> bool:
 		if i == 0 and not booster_upgrades.has(&"shark_tail"):
 			pressed = 0
 		var pose := hand.get_pose()
-		var tracked := hand.get_is_active() and pose != null and pose.tracking_confidence != XRPose.XR_TRACKING_CONFIDENCE_NONE
+		var tracked: bool = not port.squashed_hands[i] and hand.get_is_active() and pose != null and pose.tracking_confidence != XRPose.XR_TRACKING_CONFIDENCE_NONE
 		var touching := tracked and medal.touches_hand(hand_visuals[i].global_position, HAND_SIZE.x * 0.5)
 		hovering = hovering or touching
 		var tracked_motion := tracking_origin.global_basis * ((hand.position - previous_medal_hands[i]) / delta)
@@ -2048,7 +2091,7 @@ func update_tracking(delta: float, medal_blocks_abilities: bool) -> void :
 	for index in hands.size():
 		var hand:= hands[index]
 		var pose_data:= hand.get_pose()
-		hand_visuals[index].visible = hand.get_is_active() and pose_data != null and pose_data.tracking_confidence != XRPose.XR_TRACKING_CONFIDENCE_NONE
+		hand_visuals[index].visible = not port.squashed_hands[index] and hand.get_is_active() and pose_data != null and pose_data.tracking_confidence != XRPose.XR_TRACKING_CONFIDENCE_NONE
 		if hand_visuals[index].visible:
 			if hand.global_position.y > head.global_position.y:
 				raised_hands += 1
@@ -2068,7 +2111,7 @@ func update_wing_momentum(delta: float) -> void :
 	var grounded: bool = port.has_ground_contact()
 	if grounded:
 		wing_recoverable_speed = 0.0
-	var wing_pose: bool = wings and not port.bonked and concussion_remaining <= 0.0 and not grounded and wing_sticks_active(hands[0].get_vector2(&"primary"), hands[1].get_vector2(&"primary"))
+	var wing_pose: bool = wings and not port.squashed_hands.has(true) and not port.bonked and concussion_remaining <= 0.0 and not grounded and wing_sticks_active(hands[0].get_vector2(&"primary"), hands[1].get_vector2(&"primary"))
 	wings_active = wing_pose
 	if wing_pose:
 		var look:= - head.global_basis.z
@@ -2245,6 +2288,93 @@ func update_tria_surfaces(enabled: bool) -> void:
 		port.recharge_air_abilities()
 
 
+func cache_springer_spots() -> void:
+	var space := get_world_3d().direct_space_state
+	for tile in geometry.route_tiles:
+		var bounds := AABB()
+		var has_surface := false
+		for body in tile.get_children():
+			if body is StaticBody3D:
+				var visual := body.get_child(1) as MeshInstance3D
+				var box: AABB = visual.global_transform * visual.get_aabb()
+				bounds = bounds.merge(box) if has_surface else box
+				has_surface = true
+		if not has_surface:
+			continue
+		# Sample a 3×3 grid per chunk covered by the tile and keep walkable top hits.
+		var width := 3 * maxi(1, ceili(bounds.size.x / SPRINGER_GRID.CHUNK_SIZE.x - 0.01))
+		var depth := 3 * maxi(1, ceili(bounds.size.z / SPRINGER_GRID.CHUNK_SIZE.z - 0.01))
+		for x in width:
+			for z in depth:
+				var top := Vector3(lerpf(bounds.position.x, bounds.end.x, (x + 0.5) / width), bounds.end.y + 0.35,
+					lerpf(bounds.position.z, bounds.end.z, (z + 0.5) / depth))
+				var query := PhysicsRayQueryParameters3D.create(top, Vector3(top.x, bounds.position.y - 0.3, top.z), 1)
+				var hit := space.intersect_ray(query)
+				if hit.has("collider") and tile.is_ancestor_of(hit.collider) and hit.normal.y > 0.5:
+					springer_spots.append(hit.position)
+
+
+func spawn_springer(near: Vector3, size_multiplier: float) -> void:
+	if springer_spots.is_empty():
+		cache_springer_spots()
+	if springer_spots.is_empty():
+		return
+	var point := springer_spots[0]
+	for candidate in springer_spots:
+		if candidate.distance_squared_to(near) < point.distance_squared_to(near):
+			point = candidate
+	var enemy := SPRINGER.new()
+	enemy.body_scale = size_multiplier
+	enemy.springloaded = normal_stacks.has(&"springloaded")
+	enemy.horse_skipping = normal_stacks.has(&"horse_skipping")
+	enemy.jump_speed = springer_jump_speed
+	enemy.idle_multiplier = springer_idle_multiplier
+	enemy.spots = springer_spots
+	geometry.add_child(enemy)
+	enemy.global_position = point
+	springers.append(enemy)
+
+
+func update_springers(delta: float, body_probes: PackedVector3Array, probes: PackedVector3Array, waist: Vector3) -> bool:
+	var airborne_flesh := normal_stacks.has(&"airborne_flesh")
+	var duration := 1.5 if level_number >= 28 else 1.0
+	for springer in springers:
+		var landed := springer.advance(delta)
+		if airborne_flesh and not springer.infected:
+			for flesh in flesh_enemies:
+				if flesh.global_position.distance_squared_to(springer.global_position + Vector3.UP * 0.65 * springer.body_scale) <= (flesh.RADIUS + 0.45 * springer.body_scale) ** 2:
+					springer.infected = true
+					break
+		if landed:
+			if springer.infected and infection:
+				for tile in infection.nearby(springer.global_position, 0.16):
+					if infection.immune_until.get(tile, 0.0) <= infection.clock:
+						infection.infect_tile(tile, 1, duration)
+			for point in body_probes:
+				if springer.impact_contains(point) and not shield_blocks_hit():
+					end_run(&"springer_kill")
+					return true
+			for i in hand_visuals.size():
+				if hand_visuals[i].visible and springer.impact_contains(hand_visuals[i].global_position):
+					port.squashed_hands[i] = true
+					hand_visuals[i].hide()
+					clear_tria(i)
+					if port.charge_button == (2 if i == 0 else 1):
+						port.charge_button = 0
+					SPRINGER.play_at(geometry, SPRINGER.KILL, hand_visuals[i].global_position)
+		for wave in springer.advance_waves(delta, probes):
+			if springer.infected and infection and infection.infect_player(1, duration):
+				apply_jump_upgrades()
+			var direction: Vector3 = waist - wave.point
+			direction.y = 0.0
+			if direction.is_zero_approx():
+				direction = Vector3.FORWARD
+			var speed := Vector2(rig.velocity.x, rig.velocity.z).length() if airborne_ability_used else 2.0 * float(wave.strength)
+			rig.velocity = direction.normalized() * speed + Vector3.UP * (8.0 * float(wave.strength))
+			port.hand_release_time = 0.10
+	return false
+
+
 func update_level(delta: float) -> void :
 	if check_void():
 		return
@@ -2260,6 +2390,8 @@ func update_level(delta: float) -> void :
 			hand_probes.append(hand.global_position)
 	var body_probes:= probes.duplicate()
 	probes.append_array(hand_probes)
+	if update_springers(delta, body_probes, probes, waist):
+		return
 	for cadence in cadences:
 		if cadence.advance(delta, waist, probes) and not shield_blocks_hit():
 			end_run(&"cadence_death")
@@ -2482,6 +2614,7 @@ func refresh_wrists() -> void :
 
 
 func on_air_jump_used(charges_before: int) -> void :
+	airborne_ability_used = true
 	if charges_before == 1 and booster_upgrades.has(&"pocket_bell"):
 		flash_bell_ring(0.25)
 

@@ -182,14 +182,20 @@ func advance(delta: float, level: int, enemies: Array, probes: PackedVector3Arra
 		for pad in traversal.touching:
 			if tiles.has(pad):
 				contact = maxi(contact, tiles[pad].rank)
-	if contact > severity:
-		severity = contact
-		remaining = 6.0 * duration
-		sound(HEAVY if severity == 2 else APPLY)
+	infect_player(contact, duration)
 	if severity > 0:
 		for tile in touched:
 			if immune_until.get(tile, 0.0) <= clock:
 				infect_tile(tile, severity, duration)
+
+func infect_player(rank: int, duration: float) -> bool:
+	if immunity > 0.0 or rank <= severity:
+		return false
+	severity = rank
+	remaining = 6.0 * duration
+	sound(HEAVY if rank == 2 else APPLY)
+	return true
+
 
 func infect_tile(tile: Node3D, rank: int, duration: float) -> void:
 	if tiles.has(tile) and tiles[tile].rank >= rank:
