@@ -790,7 +790,7 @@ func normal_pool(chaos := false) -> Array[Dictionary]:
 		{"id":&"weaker_jump_pads","title":"Weaker Jump Pads","level":1,"detail":"Jump Pads and Grapple Points launch 40% slower","icon":preload("res://icons/WeakerJumpPads.png")},
 		{"id":&"airborne_flesh","title":"Airborne Flesh","level":5,"requires_enemy":&"flesh","detail":"Flesh infects Jump Pads and Grapple Points","icon":preload("res://icons/AirborneFlesh.png")},
 		{"id":&"problem_child","title":"Problem Child","level":5,"requires_enemy":&"baby","detail":"40% chance to feint before a dash","icon":preload("res://baby/ProblemChildIcon.png")},
-		{"id":&"big_baby","title":"Big Baby","level":1,"requires_enemy":&"baby","detail":"25% bigger · 7.5 m dashes","icon":preload("res://baby/BigBaby.png")},
+		{"id":&"big_baby","title":"Big Baby","level":1,"requires_enemy":&"baby","detail":"25% bigger · 15 m dashes","icon":preload("res://baby/BigBaby.png")},
 		{"id":&"baby_steps","title":"Baby Steps","level":5,"requires_enemy":&"baby","detail":"Plans and performs two dashes per cycle","icon":preload("res://baby/BabySteps.png")},
 		{"id":&"springloaded","title":"Springloaded","level":6,"requires_enemy":&"springer","detail":"Every second jump sends out two shockwaves","icon":preload("res://springer/Springloaded.png")},
 		{"id":&"horse_skipping","title":"Horse Skipping","level":1,"requires_enemy":&"springer","detail":"Every third jump comes two seconds sooner","icon":preload("res://springer/HorseSkipping.png")},
@@ -2482,7 +2482,7 @@ func update_level(delta: float) -> void :
 			end_run(&"")
 			return
 	for enemy in icbms:
-		if not enemy.advance(delta, waist, normal_stacks.get(&"bigger_blast", 0)):
+		if not enemy.advance(delta, feet + Vector3.UP * 0.04, normal_stacks.get(&"bigger_blast", 0)):
 			continue
 		for point in body_probes:
 			if point.distance_squared_to(enemy.target.global_position) <= enemy.blast_radius ** 2:

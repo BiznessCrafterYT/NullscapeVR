@@ -48,7 +48,7 @@ func _process(_delta: float) -> void:
 
 
 func size_factor() -> float:
-	return 1.25 if big else 1.0
+	return 1.2 * (1.25 if big else 1.0)
 
 
 func set_art(texture: Texture2D, frames: int) -> void:
@@ -67,7 +67,7 @@ func advance(delta: float, aim: Vector3, probes: PackedVector3Array) -> bool:
 		var before := global_position
 		if phase == Phase.DASH:
 			var plan := plans[dash_index]
-			global_position = plan.start.lerp(plan.finish, progress)
+			global_position = plan.start.lerp(plan.finish, dash_progress(progress))
 			hit = touches(before, global_position, probes) or hit
 		elif phase == Phase.LOCK and remaining <= 0.15 and sprite.texture != TRANSITION:
 			set_art(TRANSITION, 4)
@@ -101,6 +101,13 @@ func advance(delta: float, aim: Vector3, probes: PackedVector3Array) -> bool:
 	return hit
 
 
+static func dash_progress(progress: float) -> float:
+	# Integrate logarithmic speed so the dash covers its full marked distance.
+	var x := 10.0 - 9.0 * clampf(progress, 0.0, 1.0)
+	var initial := 10.0 * log(10.0) - 10.0
+	return (initial - (x * log(x) - x)) / (initial + 1.0)
+
+
 func touches(from: Vector3, to: Vector3, probes: PackedVector3Array) -> bool:
 	for point in probes:
 		if point.distance_squared_to(Geometry3D.get_closest_point_to_segment(point, from, to)) <= (RADIUS * size_factor()) ** 2:
@@ -125,21 +132,20 @@ func replace_trajectory(aim: Vector3, material: StandardMaterial3D) -> void:
 	var direction := start.direction_to(aim)
 	if direction.is_zero_approx():
 		direction = Vector3.FORWARD
-	var length := 7.5 if big else 5.0
+	var length := 15.0 if big else 10.0
 	finish = start + direction * length
 	var marker := markers.back() as MeshInstance3D
 	var up := Vector3.UP if absf(direction.dot(Vector3.UP)) < 0.99 else Vector3.RIGHT
 	marker.global_transform = Transform3D(Basis.looking_at(direction, up), start)
 	var mesh := ImmediateMesh.new()
 	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES, material)
-	for distance in range(0, ceili(length * 2.0)):
-		var a := -distance * 0.5
-		var b := maxf(-length, a - 0.34)
-		for angle in [0.0, PI * 0.5]:
-			var side := Vector3(cos(angle), sin(angle), 0.0) * 0.075
-			for vertex in [Vector3(0, 0, a) - side, Vector3(0, 0, b) - side, Vector3(0, 0, b) + side,
-				Vector3(0, 0, a) - side, Vector3(0, 0, b) + side, Vector3(0, 0, a) + side]:
-				mesh.surface_add_vertex(vertex)
+	for distance in range(ceili(length)):
+		var a := -float(distance)
+		var b := maxf(-length, a - 0.74)
+		var side := Vector3.RIGHT * 0.15
+		for vertex in [Vector3(0, 0, a) - side, Vector3(0, 0, b) - side, Vector3(0, 0, b) + side,
+			Vector3(0, 0, a) - side, Vector3(0, 0, b) + side, Vector3(0, 0, a) + side]:
+			mesh.surface_add_vertex(vertex)
 	mesh.surface_end()
 	marker.mesh = mesh
 
