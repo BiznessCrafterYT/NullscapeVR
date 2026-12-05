@@ -1,0 +1,56 @@
+newmtl Dice4Mtl
+Kd 1 1 1
+Ks 0.0627451 0.0627451 0.0627451
+d 1
+Ns 0
+map_Kd Dice4_diff.png
+newmtl Dice1Mtl
+Kd 0.373615 0.368591 0.383775
+Ks 0.0234425 0.0231273 0.02408
+d 1
+Ns 0
+newmtl Union1Mtl
+Kd 0.315763 0 0
+Ks 0.125067 0 0
+d 1
+Ns 0
+newmtl Union2Mtl
+Kd 0.373615 0.368591 0.383775
+Ks 0.147981 0.145991 0.152005
+d 1
+Ns 0
+newmtl Meshparts1Mtl
+Kd 0.0915184 0.0511221 0.0328759
+Ks 0.00502454 0.0028067 0.00180495
+d 1
+Ns 0
+newmtl Dice7Mtl
+Kd 1 1 1
+Ks 0.0627451 0.0627451 0.0627451
+d 1
+Ns 0
+map_Kd Dice7_diff.png
+newmtl Dice2Mtl
+Kd 1 1 1
+Ks 0.0627451 0.0627451 0.0627451
+d 1
+Ns 0
+map_Kd Dice2_diff.png
+newmtl Dice5Mtl
+Kd 1 1 1
+Ks 0.0627451 0.0627451 0.0627451
+d 1
+Ns 0
+map_Kd Dice5_diff.png
+newmtl Dice3Mtl
+Kd 1 1 1
+Ks 0.0627451 0.0627451 0.0627451
+d 1
+Ns 0
+map_Kd Dice3_diff.png
+newmtl Dice6Mtl
+Kd 1 1 1
+Ks 0.0627451 0.0627451 0.0627451
+d 1
+Ns 0
+map_Kd Dice6_diff.png

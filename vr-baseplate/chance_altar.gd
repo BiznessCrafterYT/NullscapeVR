@@ -8,7 +8,10 @@ const WISHABLE := &"negative_only"
 const TAKES_SLOT := true
 const SPAWN_CAP := -1 # Unlimited within the level's altar slots.
 
+const UNUSED_MODEL := preload("res://models/chance/unused.obj")
+const USED_MODEL := preload("res://models/chance/used.obj")
 var used := false
+var chance_model: MeshInstance3D
 
 static func slots_for_level(level: int) -> int:
 	if level < MIN_LEVEL:
@@ -24,6 +27,21 @@ func wrist_name() -> String:
 func set_pillar_color(color: Color) -> void:
 	get_child(0).get_child(1).material_override.albedo_color = color
 
+func install_chance_model() -> void:
+	var pillar := get_child(0).get_child(1) as MeshInstance3D
+	pillar.hide()
+	chance_model = MeshInstance3D.new()
+	chance_model.name = "ChanceModel"
+	chance_model.mesh = USED_MODEL if used else UNUSED_MODEL
+	var pedestal_height := USED_MODEL.get_aabb().size.y
+	var original_height := pillar.get_aabb().size.y
+	chance_model.scale = Vector3.ONE * (original_height / pedestal_height)
+	add_child(chance_model)
+
+
 func consume() -> void:
 	used = true
-	set_pillar_color(Color(0.4,0.4,0.4))
+	if is_instance_valid(chance_model):
+		chance_model.mesh = USED_MODEL
+	else:
+		set_pillar_color(Color(0.4,0.4,0.4))

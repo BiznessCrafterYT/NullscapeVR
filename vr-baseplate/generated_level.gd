@@ -157,6 +157,9 @@ func _ready() -> void:
 			altar.set_script(PURGATORY)
 			purgatory = altar
 			purgatory.setup()
+	for altar in altars:
+		if altar.get_script() == CHANCE_ALTAR:
+			altar.install_chance_model()
 	if scattered:
 		scatter_pickups()
 	var candidates := pickups.duplicate()
