@@ -1,6 +1,7 @@
 extends "res://gorilla/player.gd"
 
 signal air_jump_used(charges_before: int)
+signal helmet_bonk_cleared
 
 var squashed_hands := [false, false]
 var tracked:= [false, false]
@@ -39,6 +40,12 @@ func reset_motion() -> void :
 
 func step(delta: float, quick_drop: bool = false, forward_boost: bool = false, full_direction: bool = false, abilities_enabled: bool = true, charged_boost:= false, b_held:= false, x_held:= false, double_jump_enabled:= true) -> void :
 	boost_bonk_window = maxf(0.0, boost_bonk_window - delta)
+	if bonked and quick_drop:
+		if helmet_equipped and abilities_enabled and not has_ground_contact():
+			bonked = false
+			helmet_bonk_cleared.emit()
+		else:
+			quick_drop = false
 	double_jump_enabled = double_jump_enabled and abilities_enabled and not bonked
 	forward_boost = forward_boost and not bonked
 	if not abilities_enabled:

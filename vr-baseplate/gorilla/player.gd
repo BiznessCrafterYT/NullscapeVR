@@ -1,5 +1,7 @@
 extends Node
 
+signal boost_launched
+
 @export var upward_release_multiplier: float = 1.0
 @export var max_jump_speed: float = 7
 @export var drag: float = 1
@@ -23,6 +25,7 @@ var pad_quick_drop := false
 var boost_active_this_step := false
 var boost_bonk_window := 0.0
 var bonked := false
+var helmet_equipped := false
 const BOOST_BONK_SECONDS := 1.5
 var hourglass_equipped:= false
 var max_air_jumps:= 0
@@ -113,6 +116,7 @@ func step_charged_boost(delta: float, pressed: bool, aimed: bool, b_held: bool, 
 			return true
 	var multiplier:= 1.0 + 0.25 * clampi(floori((charge_elapsed + 1e-05) / 0.3), 0, 4)
 	boost_bonk_window = BOOST_BONK_SECONDS
+	boost_launched.emit()
 	player.velocity = charge_target * multiplier
 	if charge_button == 1:
 		player.velocity.y = charge_target.y
@@ -192,7 +196,7 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 		is_moving = false
 
 	var takeoff_velocity:= player.velocity
-	quick_dropped = quick_drop and not was_grounded and player.velocity.y > -10.0
+	quick_dropped = quick_drop and not bonked and not was_grounded and player.velocity.y > -10.0
 	if quick_dropped:
 		pad_quick_drop = true
 		player.velocity.y = -10.0
@@ -204,6 +208,7 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 		boost_impulse = forward * (5.0 * pow(2.0, - forward_speed / 10.0))
 		boost_elapsed = 0.0
 		boost_bonk_window = BOOST_BONK_SECONDS
+		boost_launched.emit()
 	boost_active_this_step = boost_elapsed < BOOST_WINDUP
 	if boost_active_this_step:
 		var previous:= smoothstep(0.0, BOOST_WINDUP, boost_elapsed)
@@ -252,7 +257,14 @@ func is_bonk_contact(normal: Vector3, incoming: Vector3) -> bool:
 func start_bonk(incoming: Vector3) -> void:
 	if bonked:
 		return
-	player.velocity = Vector3(-incoming.x, absf(incoming.y) * 0.1, -incoming.z)
+	if helmet_equipped:
+		var horizontal := Vector3(incoming.x, 0.0, incoming.z)
+		if horizontal.is_zero_approx():
+			horizontal = -head.global_basis.z
+			horizontal.y = 0.0
+		player.velocity = Vector3.UP * incoming.length() - horizontal.normalized() * 2.0
+	else:
+		player.velocity = Vector3(-incoming.x, absf(incoming.y) * 0.1, -incoming.z)
 	bonked = true
 	pad_quick_drop = false
 	boost_bonk_window = 0.0

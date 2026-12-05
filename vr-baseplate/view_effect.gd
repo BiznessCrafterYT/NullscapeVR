@@ -3,8 +3,8 @@ extends CompositorEffect
 
 var yellowwash := 0.0
 var grayscale := false
-var speed_lines := false
-var widen_xr_view := false
+var speed_lines := 0.0
+var xr_fov_delta := 0.0
 var intensity:= Vector3.ZERO
 var shader:= RID()
 var sampler:= RID()
@@ -52,7 +52,7 @@ func prepare(rd: RenderingDevice) -> void :
 			float line = 1.0 - smoothstep(0.018, 0.070, abs(fract(sector) - 0.5));
 			float inner = 0.64 + 0.22 * variation;
 			float envelope = smoothstep(inner, inner + 0.10, frame_edge);
-			color.rgb = mix(color.rgb, vec3(1.0), line * envelope * (0.36 + 0.44 * variation));
+			color.rgb = mix(color.rgb, vec3(1.0), line * envelope * p.status.y * (0.36 + 0.44 * variation));
 		}
 	}
 """
@@ -96,10 +96,10 @@ func _render_callback(_type: int, data: RenderData) -> void :
 		var scene:= buffers.get_color_layer(eye)
 		var proj:= data.get_render_scene_data().get_view_projection(eye)
 		var widening := 0.0
-		if widen_xr_view:
+		if not is_zero_approx(xr_fov_delta):
 			var vertical_half_angle := atan(1.0 / absf(proj.y.y))
-			widening = tan(vertical_half_angle + deg_to_rad(2.5)) / tan(vertical_half_angle) - 1.0
-		var values:= PackedFloat32Array([intensity.x, intensity.y, intensity.z, yellowwash, 0.5 - proj.z.x * 0.5, 0.5 + proj.z.y * 0.5, absf(proj.x.x) * 0.5, absf(proj.y.y) * 0.5, float(grayscale), float(speed_lines), widening, 0])
+			widening = tan(vertical_half_angle + deg_to_rad(xr_fov_delta * 0.5)) / tan(vertical_half_angle) - 1.0
+		var values:= PackedFloat32Array([intensity.x, intensity.y, intensity.z, yellowwash, 0.5 - proj.z.x * 0.5, 0.5 + proj.z.y * 0.5, absf(proj.x.x) * 0.5, absf(proj.y.y) * 0.5, float(grayscale), speed_lines, widening, 0])
 		draw(rd, scene, temp, values)
 		draw(rd, temp, scene, PackedFloat32Array([0, 0, 0, 0, 0.5, 0.5, 1, 1, 0, 0, 0, 0]))
 

@@ -57,6 +57,7 @@ const TRAVERSAL := preload("res://traversal_objects.gd")
 const GRINDRAILS := preload("res://grindrails.gd")
 var grindrails: GRINDRAILS
 const TRAVERSAL_UPGRADES := {
+	&"helmet": {"title": "Helmet", "detail": "Redirects Bonk upward · Quick Drop clears Bonk", "minimum": 8, "cost": 325, "icon": preload("res://icons/Helmet.png")},
 	&"ice_skates": {"title": "Ice Skates", "detail": "Halves the effect of ice on hand and body traction", "minimum": 8, "cost": 325},
 	&"larger_grapple_points": {"title": "Larger Grapple Points", "detail": "Grapple Points are 25% bigger", "minimum": 13, "cost": 300, "icon": preload("res://icons/LargerGrapplePoints.png")},
 	&"grapple_point": {"title": "Grapple Points", "detail": "Touch to launch 12 m up · steer up to 30°", "icon": preload("res://icons/GrapplePoints.png")},
@@ -67,6 +68,14 @@ var traversal_upgrades := {}
 var traversal: TRAVERSAL
 var tria_surfaces: Array[StaticBody3D] = [null, null]
 var tria_anchors: Array[Node3D] = [null, null]
+const BOOST_VIEW_PEAK := 0.15
+const BOOST_VIEW_LENGTH := 1.5
+const BOOST_FOV_DELTA := -2.0
+var boost_view_time := BOOST_VIEW_LENGTH
+var boost_lines_hidden := false
+var boost_clear_time := BOOST_VIEW_PEAK
+var boost_clear_fov := 0.0
+var boost_clear_lines := 0.0
 var seamine_bonk_pending := false
 var insanity: INSANITY
 var last_mirage := -1
@@ -236,6 +245,8 @@ var gih_wrist:= Label3D.new()
 
 func _ready() -> void :
 	port.air_jump_used.connect(on_air_jump_used)
+	port.boost_launched.connect(start_boost_view)
+	port.helmet_bonk_cleared.connect(fade_boost_view)
 	make_environment()
 	setup_death_black()
 	setup_concussion_stars()
@@ -427,6 +438,7 @@ func _physics_process(delta: float) -> void :
 	if port.quick_dropped or port.boost_active_this_step or wings_active:
 		airborne_ability_used = true
 	if port.quick_dropped:
+		boost_lines_hidden = true
 		cleanse_booster_debuffs()
 	if in_level:
 		if is_instance_valid(kolona):
@@ -856,6 +868,8 @@ func buy_upgrade(id: StringName) -> void :
 func grant_upgrade(id: StringName) -> void:
 	if TRAVERSAL_UPGRADES.has(id):
 		traversal_upgrades[id] = true
+		if id == &"helmet":
+			port.helmet_equipped = true
 		if id == &"ice_skates":
 			port.ice_effect = 0.5
 		return
@@ -1797,6 +1811,8 @@ func discard_geometry() -> void :
 	seamine_bonk_pending = false
 	port.bonked = false
 	port.boost_bonk_window = 0.0
+	boost_view_time = BOOST_VIEW_LENGTH
+	boost_clear_time = BOOST_VIEW_PEAK
 	insanity = null
 	last_mirage = -1
 	spawn_pad = null
@@ -2046,6 +2062,7 @@ func reset_after_death() -> void :
 	business_stacks = 0
 	gift_magnet_stacks = 0
 	traversal_upgrades.clear()
+	port.helmet_equipped = false
 	port.ice_effect = 1.0
 	fanny_pack_equipped = false
 	movement_upgrade_stacks.clear()
@@ -2111,7 +2128,7 @@ func update_wing_momentum(delta: float) -> void :
 	var grounded: bool = port.has_ground_contact()
 	if grounded:
 		wing_recoverable_speed = 0.0
-	var wing_pose: bool = wings and not port.squashed_hands.has(true) and not port.bonked and concussion_remaining <= 0.0 and not grounded and wing_sticks_active(hands[0].get_vector2(&"primary"), hands[1].get_vector2(&"primary"))
+	var wing_pose: bool = wings and not port.squashed_hands.has(true) and (not port.bonked or port.helmet_equipped) and concussion_remaining <= 0.0 and not grounded and wing_sticks_active(hands[0].get_vector2(&"primary"), hands[1].get_vector2(&"primary"))
 	wings_active = wing_pose
 	if wing_pose:
 		var look:= - head.global_basis.z
@@ -2701,11 +2718,46 @@ func _process(delta: float) -> void :
 	view_effect.intensity = Vector3(0.0 if photosensitivity_mode else bell_ring_strength, redwash, bell_ring_strength if photosensitivity_mode else 0.0)
 	view_effect.yellowwash = 0.15 if fields and fields.inside else 0.0
 	view_effect.grayscale = is_instance_valid(insanity) and insanity.remaining > 0.0
-	var bonk_window_active: bool = in_level and port.boost_bonk_window > 0.0 and death_black_remaining <= 0.0 and bell_death_elapsed < 0.0
-	head.fov = normal_head_fov + (5.0 if bonk_window_active and not get_viewport().use_xr else 0.0)
-	view_effect.speed_lines = bonk_window_active
-	view_effect.widen_xr_view = bonk_window_active and get_viewport().use_xr
-	view_effect.enabled = death_black_remaining <= 0.0 and (bonk_window_active or bell_ring_strength > 0.0 or redwash > 0.0 or view_effect.yellowwash > 0.0 or view_effect.grayscale)
+	update_boost_view(delta)
+	view_effect.enabled = death_black_remaining <= 0.0 and (not is_zero_approx(view_effect.xr_fov_delta) or view_effect.speed_lines > 0.0 or bell_ring_strength > 0.0 or redwash > 0.0 or view_effect.yellowwash > 0.0 or view_effect.grayscale)
+
+
+func start_boost_view() -> void:
+	boost_view_time = 0.0
+	boost_lines_hidden = false
+	boost_clear_time = BOOST_VIEW_PEAK
+
+
+func boost_view_strength() -> float:
+	if boost_view_time < BOOST_VIEW_PEAK:
+		return smoothstep(0.0, BOOST_VIEW_PEAK, boost_view_time)
+	return 1.0 - smoothstep(BOOST_VIEW_PEAK, BOOST_VIEW_LENGTH, boost_view_time)
+
+
+func fade_boost_view() -> void:
+	boost_clear_fov = boost_view_strength()
+	boost_clear_lines = 0.0 if boost_lines_hidden else boost_clear_fov
+	boost_clear_time = 0.0
+	boost_view_time = BOOST_VIEW_LENGTH
+
+
+func update_boost_view(delta: float) -> void:
+	boost_view_time = minf(BOOST_VIEW_LENGTH, boost_view_time + delta)
+	var fov_strength := boost_view_strength()
+	var lines := 0.0 if boost_lines_hidden else fov_strength
+	if boost_clear_time < BOOST_VIEW_PEAK:
+		boost_clear_time = minf(BOOST_VIEW_PEAK, boost_clear_time + delta)
+		var fade := 1.0 - smoothstep(0.0, BOOST_VIEW_PEAK, boost_clear_time)
+		fov_strength = boost_clear_fov * fade
+		lines = boost_clear_lines * fade
+	if not in_level or death_black_remaining > 0.0 or bell_death_elapsed >= 0.0:
+		fov_strength = 0.0
+		lines = 0.0
+	var stereo := get_viewport().use_xr
+	var fov_delta := BOOST_FOV_DELTA * fov_strength
+	head.fov = normal_head_fov + (0.0 if stereo else fov_delta)
+	view_effect.speed_lines = lines
+	view_effect.xr_fov_delta = fov_delta if stereo else 0.0
 
 
 func update_overtuned(enabled: bool) -> void :
