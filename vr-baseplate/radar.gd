@@ -76,6 +76,7 @@ func update_enemies(game) -> void:
 	var needed := {}
 	track_enemies(game.babies, "Baby", 0.0, needed)
 	track_enemies(game.marts, "Mart", 0.0, needed)
+	track_enemies(game.red_marts.map(func(enemy): return enemy.sprite), "Red Mart", 0.0, needed)
 	track_enemies(game.flesh_enemies, "Flesh", 0.0, needed)
 	track_enemies(game.telefraggers, "Telefragger", 0.0, needed)
 	track_enemies(game.bells, "Bell", 0.0, needed)

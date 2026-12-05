@@ -117,6 +117,8 @@ var flesh_enemies: Array[FLESH] = []
 var infection: INFECTION
 const TELEFRAGGER:= preload("res://telefragger.gd")
 const MART:= preload("res://mart_enemy.gd")
+const RED_MART := preload("res://mart/red/enemy.gd")
+var red_marts: Array[RED_MART] = []
 const BABY := preload("res://baby/enemy.gd")
 var babies: Array[BABY] = []
 const ICBM := preload("res://icbm/enemy.gd")
@@ -796,6 +798,7 @@ func normal_pool(chaos := false) -> Array[Dictionary]:
 		{"id":&"scattered_gihs","title":"Scattered Gihs","level":1,"icon":preload("res://icons/Scattered_Gihs.png")},
 		{"id":&"savory_ring","title":"Savory Ring","level":8,"icon":preload("res://icons/Savory_Ring.png")},
 		{"id":&"nothing","title":"Nothing?","level":8,"icon":preload("res://icons/Nothing.png")},
+		{"id":&"red_marts","title":"Red Marts","level":1,"requires_mart":true,"detail":"Each Mart spawns an explosive Red Mart","icon":preload("res://mart/red/curse.png")},
 		{"id":&"bigger_marts","title":"Bigger Marts","level":1,"requires_mart":true,"icon":preload("res://icons/Bigger_Marts.png")}]:
 		if (level_number >= offer.level or (chaos and offer.id != &"springloaded")) and (offer.id == &"bigger_marts" or not normal_stacks.has(offer.id)):
 			curses.append(offer)
@@ -1092,7 +1095,7 @@ func apply_greater(id: StringName) -> void:
 
 
 func apply_curse(curse: StringName) -> void:
-	if curse in [&"random_spawn", &"scattered_gihs", &"savory_ring", &"nothing", &"bigger_marts", &"volatile_implosions", &"beacon_mirage", &"weaker_jump_pads", &"airborne_flesh", &"springloaded", &"horse_skipping", &"bigger_blast", &"problem_child", &"big_baby", &"baby_steps"]:
+	if curse in [&"random_spawn", &"scattered_gihs", &"savory_ring", &"nothing", &"bigger_marts", &"volatile_implosions", &"beacon_mirage", &"weaker_jump_pads", &"airborne_flesh", &"springloaded", &"horse_skipping", &"bigger_blast", &"problem_child", &"big_baby", &"baby_steps", &"red_marts"]:
 		normal_stacks[curse] = normal_stacks.get(curse,0) + 1
 		if curse == &"savory_ring":
 			savory_since = level_number
@@ -1469,6 +1472,12 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scal
 			if geometry.beacon_open:
 				mart.open_beacon(geometry.get_node("Spawn").global_position)
 			marts.append(mart)
+			if normal_stacks.has(&"red_marts"):
+				var red := RED_MART.new()
+				red.position = at
+				geometry.add_child(red)
+				geometry.beacon_opened.connect(red.open_beacon)
+				red_marts.append(red)
 
 
 func update_operator(delta: float) -> void :
@@ -1884,6 +1893,7 @@ func discard_geometry() -> void :
 	update_shield_visuals()
 	shield_invincibility = 0.0
 	concussion_remaining = 0.0
+	red_marts.clear()
 	marts.clear()
 	flesh_enemies.clear()
 	infection = null
@@ -2523,6 +2533,11 @@ func update_level(delta: float) -> void :
 			if enemy.global_position.distance_squared_to(probe) <= TELEFRAGGER.RADIUS ** 2 and not shield_blocks_hit():
 				end_run(&"player_death")
 				return
+	for red in red_marts:
+		if red.advance(delta, waist, probes) and not shield_blocks_hit():
+			end_run(&"")
+			red.explosion.play()
+			return
 	if not marts.is_empty() and update_marts(delta, waist, probes) and not shield_blocks_hit():
 		end_run(&"mart_death")
 		return
