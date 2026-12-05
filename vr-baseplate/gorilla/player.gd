@@ -175,9 +175,15 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 		player.velocity = air_jump_velocity(patch_push)
 		is_moving = true
 	elif hand_on_ice:
-		var target: Vector3 = movement / delta
-		var ice_traction := player.velocity.move_toward(target, ICE_DECELERATION * delta)
-		player.velocity = target.lerp(ice_traction, ice_effect)
+		# Hand penetration correction on ice is support, not a launch impulse.
+		var horizontal := Vector2(player.velocity.x, player.velocity.z)
+		var target := Vector2(movement.x, movement.z) / delta
+		var sliding := horizontal.move_toward(target, ICE_DECELERATION * delta)
+		var traction := target.lerp(sliding, ice_effect)
+		player.velocity.x = traction.x
+		player.velocity.z = traction.y
+		if ground_hand_contact:
+			player.velocity.y = maxf(0.0, player.velocity.y)
 		is_moving = false
 	elif is_left_hand_colliding or is_right_hand_colliding:
 		player.velocity = movement / delta

@@ -192,6 +192,7 @@ func nearest_segment(point: Vector3) -> Array:
 
 
 var hand_anchor := Vector3.ZERO
+var jump_gripped := false
 
 
 func try_grab(hand: int, point: Vector3, velocity: Vector3) -> bool:
@@ -200,6 +201,7 @@ func try_grab(hand: int, point: Vector3, velocity: Vector3) -> bool:
 		return false
 	riding = nearest[0]
 	active_hand = hand
+	jump_gripped = false
 	distance = nearest[1]
 	hand_anchor = point
 	speed = velocity.dot(riding.tangent(distance))

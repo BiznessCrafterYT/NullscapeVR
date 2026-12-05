@@ -7,6 +7,7 @@ const MINE_RADIUS := MINE_MODEL_SIZE * 0.5
 const MINE_DEATH_RADIUS := 6.0
 const MINE_KNOCKBACK_RADIUS := 12.0
 const MINE_FUSE := 1.0
+const MINE_QUERY_LAYER := 1 << 12
 const MINE_ARM := preload("res://sfx/Seamine_-_Arm_1.ogg")
 const TRIA_RADIUS := 0.375
 const CELL_SIZE := 8.0
@@ -37,7 +38,9 @@ var meshes := {}
 var materials := {}
 var mine_core: SphereMesh
 var mine_ranges: Array[SphereMesh] = []
-var mine_shape := SphereShape3D.new()
+var mine_shape := ConcavePolygonShape3D.new()
+var mine_core_shape := SphereShape3D.new()
+var mine_scale := 1.0
 var mine_flash: StandardMaterial3D
 var mine_hot: StandardMaterial3D
 var mine_grid := 5
@@ -47,7 +50,14 @@ func _ready() -> void:
 	for kind in MESH_SCENES:
 		meshes[kind] = MODEL.load_mesh(MESH_SCENES[kind])
 		materials[kind] = make_material(COLOR[kind])
-	mine_shape.radius = MINE_RADIUS
+	var mesh: Mesh = meshes[&"seamine"]
+	mine_scale = MINE_MODEL_SIZE / mesh.get_aabb().get_longest_axis_size()
+	var faces := mesh.get_faces()
+	for i in faces.size():
+		faces[i] *= mine_scale
+	mine_shape.set_faces(faces)
+	mine_shape.backface_collision = true
+	mine_core_shape.radius = 0.31 * mine_scale
 	# The imported spikes and shell are open geometry. An opaque core closes the gaps.
 	mine_core = sphere_mesh(0.31)
 	mine_core.material = meshes[&"seamine"].surface_get_material(0)
@@ -213,8 +223,7 @@ func add_object(kind: StringName, point: Vector3) -> Node3D:
 	visual.material_override = materials[kind]
 	var size := object_size(kind)
 	if kind == &"seamine":
-		var bounds := visual.mesh.get_aabb()
-		size = MINE_MODEL_SIZE / bounds.get_longest_axis_size()
+		size = mine_scale
 		visual.material_override = null
 		var core := MeshInstance3D.new()
 		core.name = "OpaqueCore"
@@ -222,16 +231,20 @@ func add_object(kind: StringName, point: Vector3) -> Node3D:
 		core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		visual.add_child(core)
 		var solid := StaticBody3D.new()
-		solid.collision_layer = 1
+		solid.collision_layer = 1 | MINE_QUERY_LAYER
 		solid.collision_mask = 0
 		var collider := CollisionShape3D.new()
 		collider.shape = mine_shape
 		solid.add_child(collider)
+		var core_collider := CollisionShape3D.new()
+		core_collider.shape = mine_core_shape
+		solid.add_child(core_collider)
 		add_child(solid)
 		solid.global_position = point
 		for mesh in mine_ranges:
 			var shell := MeshInstance3D.new()
 			shell.mesh = mesh
+			shell.hide()
 			shell.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			solid.add_child(shell)
 		visual.set_meta(&"mine_body", solid)
@@ -282,25 +295,51 @@ func add_seamines(fraction: float) -> int:
 	return count
 
 
+func collect_mine_contacts(probes: PackedVector3Array, player_collider: CollisionShape3D) -> Dictionary:
+	var contacts := {}
+	if not entries.values().has(&"seamine"):
+		return contacts
+	var space := get_world_3d().direct_space_state
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.collision_mask = MINE_QUERY_LAYER
+	query.margin = 0.025
+	if player_collider:
+		query.shape = player_collider.shape
+		query.transform = player_collider.global_transform
+		for hit in space.intersect_shape(query):
+			contacts[hit.collider] = true
+	var swept := CapsuleShape3D.new()
+	swept.radius = 0.10
+	query.shape = swept
+	for i in probes.size():
+		var from := previous_probes[i] if previous_probes.size() == probes.size() else probes[i]
+		var motion := probes[i] - from
+		var axis := motion.normalized() if motion.length_squared() > 0.000001 else Vector3.UP
+		var side := axis.cross(Vector3.RIGHT if absf(axis.x) < 0.9 else Vector3.FORWARD).normalized()
+		swept.height = motion.length() + 2.0 * swept.radius
+		query.transform = Transform3D(Basis(side, axis, side.cross(axis)), from.lerp(probes[i], 0.5))
+		for hit in space.intersect_shape(query):
+			contacts[hit.collider] = true
+	return contacts
+
+
 func contact_step(delta: float, probes: PackedVector3Array, boosting: bool, player_collider: CollisionShape3D = null) -> Dictionary:
 	var next_touching := {}
 	var contacts: Array[StringName] = []
 	var explosions := PackedVector3Array()
 	var mine_bonk := false
+	var mine_contacts := collect_mine_contacts(probes, player_collider)
 	for object in nearby(probes[0], 9.0):
 		var kind: StringName = entries[object]
 		var radius: float = object_size(kind) * 0.5 + 0.10
-		var touching_capsule := false
-		if kind == &"seamine" and player_collider and player_collider.shape is CapsuleShape3D:
-			var capsule := player_collider.shape as CapsuleShape3D
-			var half_segment := Vector3.UP * (capsule.height * 0.5 - capsule.radius)
-			var center := player_collider.global_position
-			var closest := Geometry3D.get_closest_point_to_segment(object.global_position, center - half_segment, center + half_segment)
-			touching_capsule = closest.distance_squared_to(object.global_position) <= (MINE_RADIUS + capsule.radius + 0.01) ** 2
+		var mine_hit := kind == &"seamine" and mine_contacts.has(object.get_meta(&"mine_body"))
 		for i in probes.size():
 			var previous := previous_probes[i] if previous_probes.size() == probes.size() else probes[i]
 			var nearest := Geometry3D.get_closest_point_to_segment(object.global_position, previous, probes[i])
-			if not touching_capsule and nearest.distance_squared_to(object.global_position) > radius * radius:
+			if kind == &"seamine":
+				if not mine_hit:
+					break
+			elif nearest.distance_squared_to(object.global_position) > radius * radius:
 				continue
 			next_touching[object] = true
 			if kind == &"seamine":
@@ -309,6 +348,9 @@ func contact_step(delta: float, probes: PackedVector3Array, boosting: bool, play
 					mine_bonk = true
 				elif not armed.has(object):
 					armed[object] = MINE_FUSE
+					for child in object.get_meta(&"mine_body").get_children():
+						if child is MeshInstance3D:
+							child.show()
 					var warning := AudioStreamPlayer3D.new()
 					warning.stream = MINE_ARM
 					warning.unit_size = MINE_DEATH_RADIUS

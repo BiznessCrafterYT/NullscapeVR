@@ -2212,7 +2212,8 @@ func step_grindrails(delta: float) -> bool:
 		if not can_ride or held.global_position.distance_to(grindrails.hand_anchor) > 0.24:
 			if can_ride:
 				grindrails.sample_hand_motion(tracking_origin.to_local(held.global_position), tracking_origin.global_basis, delta)
-				rig.velocity += grindrails.release_impulse()
+				if grindrails.jump_gripped:
+					rig.velocity += grindrails.release_impulse()
 			grindrails.detach()
 			port.hand_release_time = 0.10
 			return false
@@ -2228,6 +2229,7 @@ func step_grindrails(delta: float) -> bool:
 	if not grindrails.riding:
 		return false
 	var target: Node3D = port.left_hand if grindrails.active_hand == 0 else port.right_hand
+	grindrails.jump_gripped = grindrails.jump_gripped or hands[grindrails.active_hand].get_float(&"grip") >= 0.65
 	port.quick_dropped = false
 	port.boost_active_this_step = false
 	port.boost_bonk_window = maxf(0.0, port.boost_bonk_window - delta)
