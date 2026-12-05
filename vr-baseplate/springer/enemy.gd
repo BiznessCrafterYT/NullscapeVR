@@ -36,6 +36,7 @@ var infected := false
 
 
 func _ready() -> void:
+	add_to_group(&"springers")
 	collision_layer = 1
 	collision_mask = 0
 	sync_to_physics = false
@@ -127,7 +128,7 @@ func begin_jump() -> void:
 func emit_wave(point: Vector3, charged: bool) -> void:
 	if not charged:
 		play_at(get_parent(), SHOCKWAVE, point)
-	var maximum := 0.5 * body_scale * (2.0 if charged else 1.0)
+	var maximum := 2.5 * body_scale * (2.0 if charged else 1.0)
 	var mesh := TorusMesh.new()
 	mesh.outer_radius = maximum
 	mesh.inner_radius = maximum * 0.86

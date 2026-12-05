@@ -17,7 +17,6 @@ const CONNECTOR_WIDTH := 3.0
 const CONNECTOR_DEPTH := 1.0
 const WALK_Y := 2.0
 const SPAWN_EMBLEM := preload("res://models/environment/Part65_diff.png")
-const BEACON_MODEL := preload("res://models/environment/beacon.obj")
 const BEACON_RADIUS := 4.0 * GRID.FOOT
 const BEACON_HEIGHT := 100.0 * GRID.FOOT
 const GIH_TILES := ["straight", "jump", "ceiling", "turn_left", "turn_right", "turn_45", "turn_45_left"]
@@ -1128,16 +1127,17 @@ func add_mirage_locations() -> void:
 
 static func make_beacon(opacity: float) -> MeshInstance3D:
 	var beacon := MeshInstance3D.new()
-	beacon.mesh = BEACON_MODEL
-	beacon.scale = Vector3(BEACON_RADIUS * 2.0 / 20.0, BEACON_HEIGHT / 117.5, BEACON_RADIUS * 2.0 / 20.0)
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = BEACON_RADIUS
+	mesh.bottom_radius = BEACON_RADIUS
+	mesh.height = BEACON_HEIGHT
+	beacon.mesh = mesh
 	var surface := StandardMaterial3D.new()
 	surface.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	surface.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	surface.cull_mode = BaseMaterial3D.CULL_DISABLED
-	var source := BEACON_MODEL.surface_get_material(0) as StandardMaterial3D
-	surface.albedo_color = Color(source.albedo_color, opacity)
+	surface.albedo_color = Color(1.0, 0.84, 0.16, opacity)
 	beacon.material_override = surface
-	beacon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return beacon
 
 

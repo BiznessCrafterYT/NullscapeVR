@@ -66,8 +66,7 @@ const TRAVERSAL_UPGRADES := {
 }
 var traversal_upgrades := {}
 var traversal: TRAVERSAL
-var tria_surfaces: Array[StaticBody3D] = [null, null]
-var tria_anchors: Array[Node3D] = [null, null]
+var tria_regrab_blocked := [false, false]
 const BOOST_VIEW_PEAK := 0.15
 const BOOST_VIEW_LENGTH := 1.5
 const BOOST_FOV_DELTA := -2.0
@@ -390,14 +389,14 @@ func _physics_process(delta: float) -> void :
 	if bell_death_elapsed >= 0.0:
 		step_bell_death(delta)
 		return
-	var b_pressed: bool = not port.squashed_hands[1] and hands[1].is_button_pressed(&"by_button")
-	var a_pressed: bool = not port.squashed_hands[1] and hands[1].is_button_pressed(&"ax_button")
+	var b_pressed: bool = hands[1].is_button_pressed(&"by_button")
+	var a_pressed: bool = hands[1].is_button_pressed(&"ax_button")
 	var quick_drop:= a_pressed and not a_held
 	var forward_boost:= b_pressed and not b_held
 	a_held = a_pressed
 	b_held = b_pressed
 	var left:= hands[0]
-	var x_pressed: bool = not port.squashed_hands[0] and left.is_button_pressed(&"ax_button")
+	var x_pressed: bool = left.is_button_pressed(&"ax_button")
 	var medal_blocks_abilities := update_medal_grab(delta)
 	var wish_pressed := not medal_blocks_abilities and x_pressed and not x_held and nearby_altar is CHAOS and not menu_panel.visible
 	var aimed_boost := x_pressed and not x_held and not wish_pressed and booster_upgrades.has(&"shark_tail")
@@ -428,7 +427,7 @@ func _physics_process(delta: float) -> void :
 	if not in_level:
 		recover_intermission_hands()
 	if traversal:
-		update_tria_surfaces(medal_allows_grip_traversal() and not port.bonked)
+		update_tria_anchors(medal_allows_grip_traversal() and not port.bonked)
 	if rig.is_on_floor():
 		airborne_ability_used = false
 	var was_boosting: bool = port.boost_bonk_window > 0.0
@@ -453,7 +452,7 @@ func _physics_process(delta: float) -> void :
 			update_operator(delta)
 			if death_black_remaining > 0.0:
 				return
-		var y_pressed: bool = not port.squashed_hands[0] and left.is_button_pressed(&"by_button")
+		var y_pressed: bool = left.is_button_pressed(&"by_button")
 		update_altar(delta, not medal_blocks_abilities and y_pressed and not altar_button_held and not menu_panel.visible, wish_pressed)
 		altar_button_held = y_pressed
 		update_level(delta)
@@ -1434,8 +1433,11 @@ func update_operator(delta: float) -> void :
 		pressed = pressed or controller.get_float(&"trigger") > 0.1 or controller.get_float(&"grip") > 0.1
 		pressed = pressed or controller.get_vector2(&"primary").length_squared() > 0.04
 		pressed = pressed or controller.get_vector2(&"secondary").length_squared() > 0.04
-	var tracked:= hand_visuals[0].visible and hand_visuals[1].visible
-	operator_encounter.advance(delta, positions, pressed, tracked, not is_instance_valid(kolona) or not kolona.is_active())
+	for i in hands.size():
+		if not hand_visuals[i].visible:
+			var previous := operator_encounter.previous_positions
+			positions[i + 1] = previous[i + 1] if previous.size() == positions.size() else Vector3.ZERO
+	operator_encounter.advance(delta, positions, pressed, true, not is_instance_valid(kolona) or not kolona.is_active())
 
 
 func update_kolona(delta: float, ability_active: bool) -> void:
@@ -2136,9 +2138,8 @@ func update_tracking(delta: float, medal_blocks_abilities: bool) -> void :
 		var hand:= hands[index]
 		var pose_data:= hand.get_pose()
 		hand_visuals[index].visible = not port.squashed_hands[index] and hand.get_is_active() and pose_data != null and pose_data.tracking_confidence != XRPose.XR_TRACKING_CONFIDENCE_NONE
-		if hand_visuals[index].visible:
-			if hand.global_position.y > head.global_position.y:
-				raised_hands += 1
+		if hand.get_is_active() and pose_data != null and pose_data.has_tracking_data and hand.global_position.y > head.global_position.y:
+			raised_hands += 1
 	just_raised = not arms_up and raised_hands == hands.size()
 	arms_up = raised_hands == hands.size()
 	wings_active = false
@@ -2155,7 +2156,7 @@ func update_wing_momentum(delta: float) -> void :
 	var grounded: bool = port.has_ground_contact()
 	if grounded:
 		wing_recoverable_speed = 0.0
-	var wing_pose: bool = wings and not port.squashed_hands.has(true) and (not port.bonked or port.helmet_equipped) and concussion_remaining <= 0.0 and not grounded and wing_sticks_active(hands[0].get_vector2(&"primary"), hands[1].get_vector2(&"primary"))
+	var wing_pose: bool = wings and (not port.bonked or port.helmet_equipped) and concussion_remaining <= 0.0 and not grounded and wing_sticks_active(hands[0].get_vector2(&"primary"), hands[1].get_vector2(&"primary"))
 	wings_active = wing_pose
 	if wing_pose:
 		var look:= - head.global_basis.z
@@ -2200,26 +2201,25 @@ func setup_traversal() -> void:
 func step_grindrails(delta: float) -> bool:
 	if not grindrails:
 		return false
-	var grip := [false, false]
 	for i in hands.size():
-		grip[i] = hand_visuals[i].visible and hands[i].get_float(&"grip") >= 0.65
-		if not grip[i]:
+		var target: Node3D = port.left_hand if i == 0 else port.right_hand
+		if grindrails.regrab_blocked[i] and (not hand_visuals[i].visible or not grindrails.is_near_rail(target.global_position)):
 			grindrails.regrab_blocked[i] = false
-	if grindrails.riding and (not grip[grindrails.active_hand] or not medal_allows_grip_traversal()):
-		var released_hand: XRController3D = hands[grindrails.active_hand]
-		if released_hand.get_is_active() and medal_allows_grip_traversal():
-			var target: Node3D = port.left_hand if grindrails.active_hand == 0 else port.right_hand
-			grindrails.sample_hand_motion(tracking_origin.to_local(target.global_position), tracking_origin.global_basis, delta)
-			rig.velocity += grindrails.release_impulse()
-		grindrails.detach()
+	if grindrails.riding:
+		var index: int = grindrails.active_hand
+		var held: Node3D = port.left_hand if index == 0 else port.right_hand
+		var can_ride: bool = hand_visuals[index].visible and medal_allows_grip_traversal() and not port.bonked
+		if not can_ride or held.global_position.distance_to(grindrails.hand_anchor) > 0.24:
+			if can_ride:
+				grindrails.sample_hand_motion(tracking_origin.to_local(held.global_position), tracking_origin.global_basis, delta)
+				rig.velocity += grindrails.release_impulse()
+			grindrails.detach()
+			port.hand_release_time = 0.10
+			return false
+	if not grindrails.riding and medal_allows_grip_traversal() and not port.bonked:
 		for i in hands.size():
-			if not grip[i]:
-				grindrails.regrab_blocked[i] = false
-		port.hand_release_time = 0.10
-		return false
-	if not grindrails.riding and medal_allows_grip_traversal():
-		for i in hands.size():
-			if grip[i] and not grindrails.regrab_blocked[i] and grindrails.try_grab(i, hand_visuals[i].global_position, rig.velocity):
+			var target: Node3D = port.left_hand if i == 0 else port.right_hand
+			if hand_visuals[i].visible and not is_instance_valid(port.tria_anchors[i]) and not is_instance_valid(port.springer_anchors[i]) and not grindrails.regrab_blocked[i] and grindrails.try_grab(i, target.global_position, rig.velocity):
 				port.is_moving = false
 				port.patch_hand = -1
 				port.charge_button = 0
@@ -2229,7 +2229,6 @@ func step_grindrails(delta: float) -> bool:
 		return false
 	var target: Node3D = port.left_hand if grindrails.active_hand == 0 else port.right_hand
 	port.quick_dropped = false
-	port.grip_held.assign(grip)
 	port.boost_active_this_step = false
 	port.boost_bonk_window = maxf(0.0, port.boost_bonk_window - delta)
 	port.player_collision.global_position = head.global_position - Vector3.UP * port.collider_center_depth
@@ -2237,6 +2236,9 @@ func step_grindrails(delta: float) -> bool:
 	grindrails.advance(delta, rig, target.global_position)
 	port.left_hand_follower.global_position = port.left_hand.global_position
 	port.right_hand_follower.global_position = port.right_hand.global_position
+	if grindrails.riding:
+		var follower: CharacterBody3D = port.left_hand_follower if grindrails.active_hand == 0 else port.right_hand_follower
+		follower.global_position = grindrails.hand_anchor
 	port.previous_position = rig.global_position
 	port.hand_release_time = 0.10
 	return true
@@ -2290,46 +2292,28 @@ func launch_from_pad(height: float, steering_degrees: float) -> void:
 
 
 func clear_tria(index: int) -> void:
-	if is_instance_valid(tria_surfaces[index]):
-		tria_surfaces[index].collision_layer = 0
-		tria_surfaces[index].queue_free()
-	tria_surfaces[index] = null
-	tria_anchors[index] = null
-	port.tria_hand_mask[index] = 0
+	port.tria_anchors[index] = null
+	tria_regrab_blocked[index] = false
 
 
-func update_tria_surfaces(enabled: bool) -> void:
+func update_tria_anchors(enabled: bool) -> void:
 	for i in 2:
 		var hand: Node3D = port.left_hand if i == 0 else port.right_hand
 		var point := hand.global_position
-		var radius := TRAVERSAL.TRIA_RADIUS
-		if not enabled or not hand_visuals[i].visible:
+		if not enabled or not hand_visuals[i].visible or (grindrails and grindrails.active_hand == i):
 			clear_tria(i)
-			continue
-		if is_instance_valid(tria_anchors[i]):
-			if tria_anchors[i].global_position.distance_squared_to(point) <= radius * radius:
-				continue
-			clear_tria(i)
-		if hands[i].get_float(&"grip") < 0.65:
 			continue
 		var orb := traversal.tria_at(point)
+		if is_instance_valid(port.tria_anchors[i]):
+			if point.distance_to(port.tria_anchors[i].global_position) <= TRAVERSAL.TRIA_RADIUS:
+				continue
+			clear_tria(i)
+			tria_regrab_blocked[i] = orb != null
 		if not orb:
-			continue
-		var surface := StaticBody3D.new()
-		var layer := 4 << i
-		surface.collision_layer = layer
-		surface.collision_mask = 0
-		var collider := CollisionShape3D.new()
-		var shape := BoxShape3D.new()
-		shape.size = Vector3(radius * 2.0, 0.06, radius * 2.0)
-		collider.shape = shape
-		surface.add_child(collider)
-		geometry.add_child(surface)
-		surface.global_position = Vector3(orb.global_position.x, point.y - 0.08, orb.global_position.z)
-		tria_surfaces[i] = surface
-		tria_anchors[i] = orb
-		port.tria_hand_mask[i] = layer
-		port.recharge_air_abilities()
+			tria_regrab_blocked[i] = false
+		elif not tria_regrab_blocked[i]:
+			port.tria_anchors[i] = orb
+			port.recharge_air_abilities()
 
 
 func cache_springer_spots(size_multiplier: float) -> PackedVector3Array:
@@ -2400,10 +2384,9 @@ func update_springers(delta: float, body_probes: PackedVector3Array, probes: Pac
 			for i in hand_visuals.size():
 				if hand_visuals[i].visible and springer.impact_contains(hand_visuals[i].global_position):
 					port.squashed_hands[i] = true
+					port.springer_anchors[i] = null
 					hand_visuals[i].hide()
 					clear_tria(i)
-					if port.charge_button == (2 if i == 0 else 1):
-						port.charge_button = 0
 					SPRINGER.play_at(geometry, SPRINGER.KILL, hand_visuals[i].global_position)
 		for wave in springer.advance_waves(delta, probes):
 			if springer.infected and infection and infection.infect_player(1, duration):

@@ -6,7 +6,12 @@ signal helmet_bonk_cleared
 var squashed_hands := [false, false]
 var tracked:= [false, false]
 var grip_held:= [false, false]
-var tria_hand_mask := [0, 0]
+var patch_grip_index := -1
+const SPRINGER_BODY := preload("res://springer/enemy.gd")
+var tria_anchors: Array[Node3D] = [null, null]
+var springer_anchors: Array[Node3D] = [null, null]
+var springer_contact_points := [Vector3.ZERO, Vector3.ZERO]
+var springer_regrab_blocked := [false, false]
 
 func _ready() -> void :
 	super ()
@@ -14,6 +19,8 @@ func _ready() -> void :
 	set_process(false)
 
 func reset_motion() -> void :
+	springer_anchors.fill(null)
+	springer_regrab_blocked.fill(false)
 	floor_on_ice = false
 	hand_on_ice = false
 	pad_quick_drop = false
@@ -61,20 +68,27 @@ func step(delta: float, quick_drop: bool = false, forward_boost: bool = false, f
 		var active: bool = not squashed_hands[i] and controller.get_is_active() and pose != null and pose.tracking_confidence != XRPose.XR_TRACKING_CONFIDENCE_NONE
 		if active and not tracked[i]:
 			follower.global_position = target.global_position
-		follower.collision_mask = (1 | tria_hand_mask[i]) if active else 0
+		follower.collision_mask = 1 if active else 0
 		tracked[i] = active
-		var gripping:= active and controller.get_float(&"grip") >= 0.65
-		var pressed: bool = gripping and not grip_held[i]
-		grip_held[i] = gripping
-		if patch_hand == i and ( not gripping or not double_jump_enabled or patch_time <= 0.0):
+	for input_hand in 2:
+		var target := left_hand if input_hand == 0 else right_hand
+		var controller := target.get_parent() as XRController3D
+		var gripping := controller.get_is_active() and controller.get_float(&"grip") >= 0.65
+		var pressed: bool = gripping and not grip_held[input_hand]
+		grip_held[input_hand] = gripping
+		if patch_grip_index == input_hand and (not gripping or not double_jump_enabled or patch_time <= 0.0):
 			patch_hand = -1
-		if pressed and tria_hand_mask[i] == 0 and double_jump_enabled and patch_hand < 0 and air_jumps > 0 and not has_ground_contact():
-			air_jump_used.emit(air_jumps)
-			air_jumps -= 1
-			patch_hand = i
-			patch_position = target.global_position
-			patch_velocity = player.velocity
-			patch_time = 1.0
+			patch_grip_index = -1
+		var support := 1 - input_hand if squashed_hands[input_hand] else input_hand
+		if not pressed or not tracked[support] or not double_jump_enabled or patch_hand >= 0 or air_jumps <= 0 or has_ground_contact():
+			continue
+		air_jump_used.emit(air_jumps)
+		air_jumps -= 1
+		patch_grip_index = input_hand
+		patch_hand = support
+		patch_position = (left_hand if support == 0 else right_hand).global_position
+		patch_velocity = player.velocity
+		patch_time = 1.0
 	var grounded:= has_ground_contact()
 	if grounded:
 		recharge_air_abilities()
@@ -94,9 +108,60 @@ func hands_on_floor() -> bool:
 	for index in 2:
 		if not tracked[index]:
 			continue
+		if is_instance_valid(tria_anchors[index]) or is_instance_valid(springer_anchors[index]):
+			return true
 		var hand:= left_hand_follower if index == 0 else right_hand_follower
 		if hand.test_move(hand.global_transform, Vector3.DOWN * 0.002, contact, 0.0001, true, 4):
 			for hit in contact.get_collision_count():
 				if contact.get_normal(hit).dot(Vector3.UP) >= cos(player.floor_max_angle):
 					return true
 	return false
+
+
+func apply_hand_anchors(left_contact: KinematicCollision3D, right_contact: KinematicCollision3D, previous_hands: PackedVector3Array) -> void:
+	var contacts := [left_contact, right_contact]
+	for i in 2:
+		var follower := left_hand_follower if i == 0 else right_hand_follower
+		var target := left_hand if i == 0 else right_hand
+		var springer := springer_anchors[i]
+		if not tracked[i] or squashed_hands[i] or bonked:
+			springer_anchors[i] = null
+			continue
+		var point: Vector3
+		var tria := tria_anchors[i]
+		if is_instance_valid(tria):
+			springer_anchors[i] = null
+			point = tria.global_position
+		else:
+			var contact: KinematicCollision3D = contacts[i]
+			var touched := contact.get_collider() as SPRINGER_BODY if contact else null
+			var contact_point := follower.global_position
+			if not contact and not is_instance_valid(springer) and get_tree().has_group(&"springers"):
+				var reach := target.global_position - previous_hands[i]
+				if not reach.is_zero_approx():
+					var direction := reach.normalized()
+					var ray := PhysicsRayQueryParameters3D.create(previous_hands[i] - direction * 0.02, target.global_position + direction * 0.06, 1)
+					var hit := get_viewport().world_3d.direct_space_state.intersect_ray(ray)
+					touched = hit.get("collider") as SPRINGER_BODY
+					if touched:
+						contact_point = hit.position + hit.normal * 0.05
+			if not touched:
+				springer_regrab_blocked[i] = false
+			if not is_instance_valid(springer) and touched and not springer_regrab_blocked[i]:
+				springer = touched
+				springer_anchors[i] = springer
+				springer_contact_points[i] = springer.to_local(contact_point)
+			if not is_instance_valid(springer):
+				continue
+			point = springer.to_global(springer_contact_points[i])
+			if target.global_position.distance_to(point) > 0.35:
+				springer_anchors[i] = null
+				springer_regrab_blocked[i] = true
+				continue
+		follower.global_position = point
+		hand_on_ice = false
+		ground_hand_contact = true
+		if i == 0:
+			is_left_hand_colliding = true
+		else:
+			is_right_hand_colliding = true

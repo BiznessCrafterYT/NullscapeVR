@@ -286,6 +286,7 @@ func move_followers(include_velocity: bool, delta: float) -> void :
 	left_hand_follower.velocity = (left_hand.global_position - left_hand_follower.global_position) + additional_force
 	right_hand_follower.velocity = (right_hand.global_position - right_hand_follower.global_position) + additional_force
 
+	var previous_hands := PackedVector3Array([left_hand_follower.global_position, right_hand_follower.global_position])
 	var left_hand_collision = left_hand_follower.move_and_collide(left_hand_follower.velocity, false, 1e-07, true)
 	var right_hand_collision = right_hand_follower.move_and_collide(right_hand_follower.velocity, false, 1e-07, true)
 
@@ -301,6 +302,7 @@ func move_followers(include_velocity: bool, delta: float) -> void :
 		(not is_left_hand_colliding or is_ice_contact(left_hand_collision)) and
 		(not is_right_hand_colliding or is_ice_contact(right_hand_collision)))
 	ground_hand_contact = is_floor_contact(left_hand_collision) or is_floor_contact(right_hand_collision)
+	apply_hand_anchors(left_hand_collision, right_hand_collision, previous_hands)
 	patch_contact = false
 	if patch_hand < 0:
 		return
@@ -317,6 +319,10 @@ func move_followers(include_velocity: bool, delta: float) -> void :
 		is_left_hand_colliding = true
 	else:
 		is_right_hand_colliding = true
+
+func apply_hand_anchors(_left_contact: KinematicCollision3D, _right_contact: KinematicCollision3D, _previous_hands: PackedVector3Array) -> void:
+	pass
+
 
 func is_floor_contact(contact: KinematicCollision3D) -> bool:
 	return contact != null and contact.get_normal().dot(Vector3.UP) >= cos(player.floor_max_angle)

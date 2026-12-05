@@ -168,7 +168,11 @@ func add_batch(transforms: Array[Transform3D], color: Color) -> void:
 	add_child(visual)
 
 
-func try_grab(hand: int, point: Vector3, velocity: Vector3) -> bool:
+func is_near_rail(point: Vector3) -> bool:
+	return not nearest_segment(point).is_empty()
+
+
+func nearest_segment(point: Vector3) -> Array:
 	var best := INF
 	var nearest_rail: Rail
 	var nearest_distance := 0.0
@@ -184,11 +188,20 @@ func try_grab(hand: int, point: Vector3, velocity: Vector3) -> bool:
 			best = separation
 			nearest_rail = entry[0]
 			nearest_distance = lerpf(entry[1], entry[2], a.distance_to(closest) / a.distance_to(b))
-	if not nearest_rail:
+	return [nearest_rail, nearest_distance] if nearest_rail else []
+
+
+var hand_anchor := Vector3.ZERO
+
+
+func try_grab(hand: int, point: Vector3, velocity: Vector3) -> bool:
+	var nearest := nearest_segment(point)
+	if nearest.is_empty():
 		return false
-	riding = nearest_rail
+	riding = nearest[0]
 	active_hand = hand
-	distance = nearest_distance
+	distance = nearest[1]
+	hand_anchor = point
 	speed = velocity.dot(riding.tangent(distance))
 	if is_zero_approx(speed):
 		speed = 0.05 if randf() < 0.5 else -0.05
@@ -221,6 +234,7 @@ func advance(delta: float, rig: CharacterBody3D, hand_position: Vector3) -> void
 	if mount_weight < 1.0:
 		# Ease the hand onto the rail without carrying across-rail momentum.
 		point += mount_offset * (1.0 - smoothstep(0.0, 1.0, mount_weight))
+	hand_anchor = point
 	rig.velocity = tangent * speed
 	var collision := rig.move_and_collide(point - hand_position)
 	if collision or is_equal_approx(distance, end):
