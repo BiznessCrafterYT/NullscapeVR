@@ -16,7 +16,7 @@ const HAND_CONTACT_RADIUS := GIH_SIZE * 0.5 + 0.05
 const CONNECTOR_WIDTH := 3.0
 const CONNECTOR_DEPTH := 1.0
 const WALK_Y := 2.0
-const SPAWN_MODEL := preload("res://models/environment/spawn_platform.obj")
+const SPAWN_EMBLEM := preload("res://models/environment/Part65_diff.png")
 const BEACON_MODEL := preload("res://models/environment/beacon.obj")
 const BEACON_RADIUS := 4.0 * GRID.FOOT
 const BEACON_HEIGHT := 100.0 * GRID.FOOT
@@ -236,7 +236,7 @@ func generate() -> void:
 	for attempt in 24:
 		if build_routes(plan, junction_count, attempt >= 8):
 			place_altars(altar_slots)
-			install_spawn_model()
+			install_spawn_emblem()
 			return
 		for tile in $Chunks.get_children():
 			tile.free()
@@ -253,49 +253,19 @@ func generate() -> void:
 	push_error("Could not build a connected level")
 
 
-func install_spawn_model() -> void:
-	var scale_xz := 6.0 * TILE_FOOT.x / 47.0
-	var fit := Vector3(scale_xz, TILE_FOOT.y / 3.0, scale_xz)
-	var spawn := $Chunks.get_node("SpawnPlatform")
-	for tile in $Chunks.get_children():
-		if tile != spawn and not String(tile.name).begins_with("SpawnBranch"):
-			continue
-		for original: StaticBody3D in tile.get_children():
-			original.collision_layer = 0
-			original.get_child(1).hide()
-	var model_body := StaticBody3D.new()
-	spawn.add_child(model_body)
-	var collider := CollisionShape3D.new()
-	var shape := ConcavePolygonShape3D.new()
-	var faces := PackedVector3Array()
-	for index in SPAWN_MODEL.get_surface_count():
-		var surface := SPAWN_MODEL.surface_get_material(index) as StandardMaterial3D
-		if surface.albedo_texture == null:
-			var arrays := SPAWN_MODEL.surface_get_arrays(index)
-			var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
-			var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
-			if indices.is_empty():
-				faces.append_array(vertices)
-			else:
-				for vertex in indices:
-					faces.append(vertices[vertex])
-	for i in faces.size():
-		faces[i] *= fit
-	shape.set_faces(faces)
-	shape.backface_collision = true
-	collider.shape = shape
-	model_body.add_child(collider)
-	var visual := MeshInstance3D.new()
-	visual.mesh = SPAWN_MODEL
-	visual.scale = fit
-	visual.set_meta(&"spawn_artwork", true)
-	for index in SPAWN_MODEL.get_surface_count():
-		var surface := SPAWN_MODEL.surface_get_material(index) as StandardMaterial3D
-		if surface.albedo_texture:
-			var decal := surface.duplicate() as StandardMaterial3D
-			decal.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			visual.set_surface_override_material(index, decal)
-	model_body.add_child(visual)
+func install_spawn_emblem() -> void:
+	var emblem := MeshInstance3D.new()
+	var quad := QuadMesh.new()
+	quad.size = Vector2.ONE * 3.0 * TILE_FOOT.x
+	emblem.mesh = quad
+	emblem.rotation.x = -PI / 2.0
+	emblem.position.y = TILE_FOOT.y + 0.003
+	emblem.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var material := StandardMaterial3D.new()
+	material.albedo_texture = SPAWN_EMBLEM
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	emblem.material_override = material
+	$Chunks/SpawnPlatform.add_child(emblem)
 
 
 func altar_slot_count() -> int:

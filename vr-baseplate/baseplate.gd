@@ -111,10 +111,11 @@ var flesh_enemies: Array[FLESH] = []
 var infection: INFECTION
 const TELEFRAGGER:= preload("res://telefragger.gd")
 const MART:= preload("res://mart_enemy.gd")
-const SPRINGER_GRID := preload("res://chunk_grid.gd")
 const SPRINGER := preload("res://springer/enemy.gd")
 var springers: Array[SPRINGER] = []
-var springer_spots := PackedVector3Array()
+var springer_spots := {}
+var check_spawn_hands := false
+var spawn_surface_y := 0.0
 var springer_jump_speed := 1.0
 var springer_idle_multiplier := 1.0
 var airborne_ability_used := false
@@ -384,6 +385,8 @@ func _physics_process(delta: float) -> void :
 		height_calibrated = true
 		menu_panel.hide()
 		place_player(geometry.get_node("Spawn").global_position if in_level else Vector3.ZERO)
+	if check_spawn_hands:
+		clear_spawn_hand_overlap()
 	if bell_death_elapsed >= 0.0:
 		step_bell_death(delta)
 		return
@@ -2093,6 +2096,8 @@ func reset_level_spawn() -> void :
 
 
 func place_player(destination: Vector3) -> void :
+	check_spawn_hands = true
+	spawn_surface_y = destination.y
 	if grindrails:
 		grindrails.detach()
 	rig.global_position += destination + Vector3.UP * (body_depth + 0.002) - head.global_position
@@ -2101,6 +2106,28 @@ func place_player(destination: Vector3) -> void :
 	port.ground_jump_speed = 0.0
 	port.ground_jump_up = 0.0
 	wing_recoverable_speed = 0.0
+
+
+func clear_spawn_hand_overlap() -> void:
+	check_spawn_hands = false
+	var space := get_world_3d().direct_space_state
+	var lift := 0.0
+	var clearance := HAND_SIZE.length() * 0.5 + 0.005
+	for i in hands.size():
+		var controller := hands[i]
+		var pose := controller.get_pose()
+		if not controller.get_is_active() or pose == null or not pose.has_tracking_data:
+			continue
+		var point: Vector3 = (port.left_hand if i == 0 else port.right_hand).global_position
+		var top := Vector3(point.x, spawn_surface_y + 0.24, point.z)
+		if point.y >= top.y:
+			continue
+		var floor := space.intersect_ray(PhysicsRayQueryParameters3D.create(top, point - Vector3.UP * clearance, 1))
+		if not floor.is_empty() and floor.normal.y > 0.5:
+			lift = maxf(lift, floor.position.y + clearance - point.y)
+	if lift > 0.0:
+		rig.global_position.y += lift
+		port.reset_motion()
 
 
 func update_tracking(delta: float, medal_blocks_abilities: bool) -> void :
@@ -2305,39 +2332,37 @@ func update_tria_surfaces(enabled: bool) -> void:
 		port.recharge_air_abilities()
 
 
-func cache_springer_spots() -> void:
+func cache_springer_spots(size_multiplier: float) -> PackedVector3Array:
+	var spots := PackedVector3Array()
 	var space := get_world_3d().direct_space_state
-	for tile in geometry.route_tiles:
-		var bounds := AABB()
-		var has_surface := false
-		for body in tile.get_children():
-			if body is StaticBody3D:
-				var visual := body.get_child(1) as MeshInstance3D
-				var box: AABB = visual.global_transform * visual.get_aabb()
-				bounds = bounds.merge(box) if has_surface else box
-				has_surface = true
-		if not has_surface:
+	var bounds: AABB = SPRINGER.MODEL.get_aabb()
+	var fit := SPRINGER.MODEL_SCALE * size_multiplier
+	var shape := BoxShape3D.new()
+	shape.size = bounds.size * fit
+	var clearance := PhysicsShapeQueryParameters3D.new()
+	clearance.shape = shape
+	clearance.collision_mask = 1
+	for gem: Node3D in geometry.pickups + geometry.trihs.keys():
+		var center: Vector3 = gem.get_parent().to_global(gem.get_meta(&"rest_position"))
+		var ray := PhysicsRayQueryParameters3D.create(center + Vector3.UP * 0.03, center - Vector3.UP * 0.65, 1)
+		var ground := space.intersect_ray(ray)
+		if ground.is_empty() or ground.normal.y <= 0.5 or not gem.get_parent().is_ancestor_of(ground.collider):
 			continue
-		# Sample a 3×3 grid per chunk covered by the tile and keep walkable top hits.
-		var width := 3 * maxi(1, ceili(bounds.size.x / SPRINGER_GRID.CHUNK_SIZE.x - 0.01))
-		var depth := 3 * maxi(1, ceili(bounds.size.z / SPRINGER_GRID.CHUNK_SIZE.z - 0.01))
-		for x in width:
-			for z in depth:
-				var top := Vector3(lerpf(bounds.position.x, bounds.end.x, (x + 0.5) / width), bounds.end.y + 0.35,
-					lerpf(bounds.position.z, bounds.end.z, (z + 0.5) / depth))
-				var query := PhysicsRayQueryParameters3D.create(top, Vector3(top.x, bounds.position.y - 0.3, top.z), 1)
-				var hit := space.intersect_ray(query)
-				if hit.has("collider") and tile.is_ancestor_of(hit.collider) and hit.normal.y > 0.5:
-					springer_spots.append(hit.position)
+		clearance.exclude = [ground.rid]
+		clearance.transform.origin = ground.position + bounds.get_center() * fit + Vector3.UP * 0.02
+		if space.intersect_shape(clearance, 1).is_empty():
+			spots.append(ground.position)
+	return spots
 
 
 func spawn_springer(near: Vector3, size_multiplier: float) -> void:
-	if springer_spots.is_empty():
-		cache_springer_spots()
-	if springer_spots.is_empty():
+	if not springer_spots.has(size_multiplier):
+		springer_spots[size_multiplier] = cache_springer_spots(size_multiplier)
+	var spots: PackedVector3Array = springer_spots[size_multiplier]
+	if spots.is_empty():
 		return
-	var point := springer_spots[0]
-	for candidate in springer_spots:
+	var point := spots[0]
+	for candidate in spots:
 		if candidate.distance_squared_to(near) < point.distance_squared_to(near):
 			point = candidate
 	var enemy := SPRINGER.new()
@@ -2346,9 +2371,10 @@ func spawn_springer(near: Vector3, size_multiplier: float) -> void:
 	enemy.horse_skipping = normal_stacks.has(&"horse_skipping")
 	enemy.jump_speed = springer_jump_speed
 	enemy.idle_multiplier = springer_idle_multiplier
-	enemy.spots = springer_spots
+	enemy.spots = spots
 	geometry.add_child(enemy)
 	enemy.global_position = point
+	enemy.reset_physics_interpolation()
 	springers.append(enemy)
 
 

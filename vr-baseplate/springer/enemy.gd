@@ -1,4 +1,4 @@
-extends Node3D
+extends AnimatableBody3D
 
 const LAND_ONE := preload("res://springer/Springer_-_JumpLand1.ogg")
 const LAND_TWO := preload("res://springer/Springer_-_Jumpland2.ogg")
@@ -11,7 +11,12 @@ const KILL := preload("res://springer/Springer_-_JumpKill_Layer.ogg")
 const JUMP_SECONDS := 2.75
 const WAVE_SECONDS := 0.25
 const WAVE_HEIGHT := 0.2
-const IMPACT_RADIUS := 0.34
+const MODEL := preload("res://springer/Springer.obj")
+const GRID := preload("res://chunk_grid.gd")
+# The widest horizontal span of the model's bottom contact surface.
+const MODEL_BASE_WIDTH := 7.90
+const BASE_WIDTH := 1.5 * GRID.TILE_FOOT.x
+const MODEL_SCALE := BASE_WIDTH / MODEL_BASE_WIDTH
 
 var body_scale := 1.0
 var springloaded := false
@@ -31,9 +36,22 @@ var infected := false
 
 
 func _ready() -> void:
+	collision_layer = 1
+	collision_mask = 0
+	sync_to_physics = false
 	var visual := MeshInstance3D.new()
-	visual.mesh = preload("res://springer/Springer.obj")
-	visual.scale = Vector3.ONE * (1.5 * body_scale / visual.mesh.get_aabb().size.y)
+	visual.mesh = MODEL
+	var model_scale := MODEL_SCALE * body_scale
+	visual.scale = Vector3.ONE * model_scale
+	var collider := CollisionShape3D.new()
+	var shape := ConcavePolygonShape3D.new()
+	var faces := MODEL.get_faces()
+	for i in faces.size():
+		faces[i] *= model_scale
+	shape.set_faces(faces)
+	shape.backface_collision = true
+	collider.shape = shape
+	add_child(collider)
 	add_child(visual)
 	marker = Node3D.new()
 	get_parent().add_child(marker)
@@ -48,6 +66,15 @@ func _ready() -> void:
 		line.rotation.y = angle
 		line.material_override = marker_material
 		marker.add_child(line)
+	var ring := MeshInstance3D.new()
+	var ring_mesh := TorusMesh.new()
+	ring_mesh.outer_radius = 0.394
+	ring_mesh.inner_radius = 0.356
+	ring_mesh.rings = 32
+	ring_mesh.ring_segments = 8
+	ring.mesh = ring_mesh
+	ring.material_override = marker_material
+	marker.add_child(ring)
 	marker.hide()
 
 
@@ -62,8 +89,8 @@ func advance(delta: float) -> bool:
 	var before := flight
 	flight += delta * jump_speed
 	if before < 0.12 and flight >= 0.12:
-		play_at(get_parent(), MOVE, origin)
-		play_at(get_parent(), LOCK_ON, destination)
+		play_at(self, MOVE, global_position)
+		play_at(self, LOCK_ON, global_position)
 	var t := clampf(flight / JUMP_SECONDS, 0.0, 1.0)
 	global_position = origin.lerp(destination, t) + Vector3.UP * (sin(t * PI) * 6.0)
 	marker.scale = Vector3.ONE * lerpf(0.55, 1.55, t) * body_scale
@@ -144,7 +171,7 @@ func advance_waves(delta: float, probes: PackedVector3Array) -> Array[Dictionary
 
 func impact_contains(point: Vector3) -> bool:
 	var offset := point - global_position
-	return offset.y >= -0.08 and offset.y <= 1.5 * body_scale and Vector2(offset.x, offset.z).length() <= IMPACT_RADIUS * body_scale
+	return offset.y >= -0.08 and offset.y <= 0.30 * body_scale and Vector2(offset.x, offset.z).length() <= BASE_WIDTH * 0.5 * body_scale
 
 
 static func play_at(level: Node3D, clip: AudioStream, point: Vector3) -> void:
