@@ -117,6 +117,8 @@ var flesh_enemies: Array[FLESH] = []
 var infection: INFECTION
 const TELEFRAGGER:= preload("res://telefragger.gd")
 const MART:= preload("res://mart_enemy.gd")
+const ICBM := preload("res://icbm/enemy.gd")
+var icbms: Array[ICBM] = []
 const SPRINGER := preload("res://springer/enemy.gd")
 var springers: Array[SPRINGER] = []
 var springer_spots := {}
@@ -172,7 +174,7 @@ const RANDOM_ENEMY_CAP:= 45
 const HUSK:= preload("res://husk/trail.gd")
 var husk: HUSK
 var husk_curses:= {}
-var enemy_counts:= {&"bell": 0, &"mart": 0, &"telefragger": 0, &"flesh": 0, &"husk": 0, &"operator": 0, &"kolona": 0, &"cadence": 0, &"springer": 0, &"random": 0}
+var enemy_counts:= {&"bell": 0, &"mart": 0, &"telefragger": 0, &"flesh": 0, &"husk": 0, &"operator": 0, &"kolona": 0, &"cadence": 0, &"springer": 0, &"icbm": 0, &"random": 0}
 var more_ringing:= false
 var mighty_gong:= false
 const CONCUSSION_SECONDS:= 7.0
@@ -606,6 +608,7 @@ func available_enemies(ignore_caps := false, ignore_level := false) -> Array[Dic
 			"icon": preload("res://kolona/Kolona.png"), "min_level": KOLONA.FIRST_LEVEL, "cap": KOLONA.STACK_CAP},
 		{"id": &"cadence", "title": "Cadence", "detail": "Collect instruments before the clock runs out",
 			"icon": preload("res://cadence/icon.png"), "min_level": CADENCE.FIRST_LEVEL, "cap": 1},
+		{"id": &"icbm", "title": "ICBM", "detail": "Tracks your position before striking", "icon": preload("res://icbm/icon.png"), "min_level": 1, "cap": 2},
 		{"id": &"springer", "title": "Springer", "detail": "Targets a landing spot and sends out a shockwave",
 			"icon": preload("res://springer/Springer.png"), "min_level": 1, "cap": 2},
 		{"id": &"mart", "title": "Mart", "detail": "The Waterimp", 
@@ -790,6 +793,9 @@ func normal_pool(chaos := false) -> Array[Dictionary]:
 		{"id":&"bigger_marts","title":"Bigger Marts","level":1,"requires_mart":true,"icon":preload("res://icons/Bigger_Marts.png")}]:
 		if (level_number >= offer.level or (chaos and offer.id != &"springloaded")) and (offer.id == &"bigger_marts" or not normal_stacks.has(offer.id)):
 			curses.append(offer)
+	if (level_number >= 5 or chaos) and (chaos or normal_stacks.get(&"bigger_blast", 0) < 2):
+		curses.append({"id": &"bigger_blast", "title": "Bigger Blast", "requires_enemy": &"icbm",
+			"detail": "+30% ICBM blast radius", "icon": preload("res://icbm/bigger_blast.png")})
 	if level_number >= 15 and greater_owned.has(&"void_implosions") and not normal_stacks.has(&"volatile_implosions"):
 		curses.append({"id": &"volatile_implosions", "title": "Volatile Implosions", "detail": "Six implosions per wave · detonate 0.5s sooner",
 			"icon": preload("res://icons/Volatile_Implosions.png")})
@@ -1080,7 +1086,7 @@ func apply_greater(id: StringName) -> void:
 
 
 func apply_curse(curse: StringName) -> void:
-	if curse in [&"random_spawn", &"scattered_gihs", &"savory_ring", &"nothing", &"bigger_marts", &"volatile_implosions", &"beacon_mirage", &"weaker_jump_pads", &"airborne_flesh", &"springloaded", &"horse_skipping"]:
+	if curse in [&"random_spawn", &"scattered_gihs", &"savory_ring", &"nothing", &"bigger_marts", &"volatile_implosions", &"beacon_mirage", &"weaker_jump_pads", &"airborne_flesh", &"springloaded", &"horse_skipping", &"bigger_blast"]:
 		normal_stacks[curse] = normal_stacks.get(curse,0) + 1
 		if curse == &"savory_ring":
 			savory_since = level_number
@@ -1235,6 +1241,7 @@ func spawn_level_enemies() -> void :
 	var flesh_count: int = enemy_counts[&"flesh"]
 	var tele_count: int = enemy_counts[&"telefragger"]
 	var husk_count: int = enemy_counts[&"husk"]
+	var icbm_count: int = enemy_counts[&"icbm"]
 	var springer_count: int = enemy_counts[&"springer"]
 	var cadence_count: int = enemy_counts[&"cadence"]
 	var has_operator: bool = malfunction or enemy_counts[&"operator"] > 0
@@ -1255,6 +1262,7 @@ func spawn_level_enemies() -> void :
 			&"flesh": flesh_count += 1
 			&"husk": husk_count += 1
 			&"springer": springer_count += 1
+			&"icbm": icbm_count += 1
 			&"cadence":
 				cadence_count = 1
 				random_enemies.erase(&"cadence")
@@ -1265,7 +1273,7 @@ func spawn_level_enemies() -> void :
 				has_kolona = true
 				random_enemies.erase(&"kolona")
 	if greater_owned.has(&"trap_card"):
-		var counts := [bell_count,mart_count,flesh_count,tele_count,husk_count,springer_count]
+		var counts := [bell_count,mart_count,flesh_count,tele_count,husk_count,springer_count,icbm_count]
 		var eligible := []
 		for i in counts.size():
 			if counts[i] > 0: eligible.append(i)
@@ -1277,6 +1285,9 @@ func spawn_level_enemies() -> void :
 		tele_count = counts[3]
 		husk_count = counts[4]
 		springer_count = counts[5]
+		icbm_count = counts[6]
+	for i in icbm_count:
+		spawn_enemy(&"icbm", Vector3.ZERO)
 	for i in springer_count:
 		spawn_enemy(&"springer", spawn_point(i % 8))
 	for i in cadence_count:
@@ -1365,6 +1376,10 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scal
 	if not encounter_can_spawn(kind):
 		return
 	match kind:
+		&"icbm":
+			var enemy := ICBM.new()
+			geometry.add_child(enemy)
+			icbms.append(enemy)
 		&"springer":
 			spawn_springer(geometry.to_global(at), mart_body_scale)
 		&"cadence":
@@ -1818,6 +1833,7 @@ func discard_geometry() -> void :
 	fields = null
 	traversal = null
 	grindrails = null
+	icbms.clear()
 	springers.clear()
 	springer_spots.clear()
 	springer_jump_speed = 1.0
@@ -2431,6 +2447,17 @@ func update_level(delta: float) -> void :
 			hand_probes.append(hand.global_position)
 	var body_probes:= probes.duplicate()
 	probes.append_array(hand_probes)
+	for enemy in icbms:
+		if not enemy.advance(delta, waist, normal_stacks.get(&"bigger_blast", 0)):
+			continue
+		for point in body_probes:
+			if point.distance_squared_to(enemy.target.global_position) <= enemy.blast_radius ** 2:
+				var voice := enemy.strike_audio
+				var playback := voice.get_playback_position() if is_instance_valid(voice) else 0.0
+				end_run(&"")
+				if is_instance_valid(voice):
+					voice.play(playback)
+				return
 	if update_springers(delta, body_probes, probes, waist):
 		return
 	for cadence in cadences:

@@ -78,6 +78,7 @@ func update_enemies(game) -> void:
 	track_enemies(game.flesh_enemies, "Flesh", 0.0, needed)
 	track_enemies(game.telefraggers, "Telefragger", 0.0, needed)
 	track_enemies(game.bells, "Bell", 0.0, needed)
+	track_enemies(game.icbms.map(func(enemy): return enemy.missile), "ICBM", 0.0, needed)
 	track_enemies(game.springers, "Springer", 2.0, needed)
 	track_enemies(game.cadences, "Cadence", 0.0, needed)
 	if is_instance_valid(game.husk):

@@ -8,6 +8,7 @@ const CUES := [
 	preload("res://sfx/BeaconSpawn.ogg"),
 	preload("res://husk/Husk_Spawn.ogg"),
 	preload("res://telefragger/Teleport.mp3"),
+	preload("res://icbm/ICBM_NuclearBomb_Explosion.ogg"),
 ]
 
 var remaining := 0.0
@@ -93,9 +94,10 @@ func show_hallucination(feet: Vector3, forward: Vector3) -> void:
 			telefragger.pixel_size = 0.006
 			appearance = telefragger
 			origin.y += 0.7
-	add_child(appearance)
-	appearance.global_position = origin
-	appearance_time = 0.0
+	if appearance:
+		add_child(appearance)
+		appearance.global_position = origin
+		appearance_time = 0.0
 
 	var sound := AudioStreamPlayer3D.new()
 	active_sound = sound
