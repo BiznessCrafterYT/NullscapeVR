@@ -1918,7 +1918,6 @@ func update_medal_delivery(player_entered: bool) -> void:
 	if (player_entered and medal.holder >= 0) or geometry.beacon_crossed(medal.previous_position, point):
 		golden_gihs += medal_curses.beacon_payout()
 		medal_curses.pending = true
-		$SoundEffects.play_cue(&"all_gold")
 		refresh_wrists()
 	elif not geometry.is_below_void(medal.global_position):
 		medal.previous_position = point
@@ -2616,7 +2615,6 @@ func add_golden_gihs(amount: int) -> void :
 
 
 func add_fanny_pack_bonus(gift_amount: int) -> void:
-	$SoundEffects.play_cue(&"fanny_pack")
 	credit_golden_gihs(gift_amount * 2)
 
 

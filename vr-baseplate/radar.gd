@@ -3,7 +3,6 @@ extends Node3D
 const OUTLINE := preload("res://pickup_outline.gd")
 const OUTLINE_SHADER := preload("res://pickup_outline.gdshader")
 const GIH_HULL := preload("res://models/gih_outline_hull.obj")
-const PING := preload("res://sfx/Pick-upgrade.ogg")
 const ENEMY_COLORS := {
 	"Mart": "#0593FF", "Baby": "#FF0000", "ICBM": "#FF5100",
 	"Flesh": "#AF0000", "Guardian": "#FF589B", "Voidbound Baby": "#DCB4FF",
@@ -121,11 +120,9 @@ func enemy_center(target: Node3D, offset: float) -> Vector3:
 
 
 func ping_altars(altars: Array) -> void:
-	var found := false
 	for altar in altars:
 		if not altar.can_activate():
 			continue
-		found = true
 		var visual: MeshInstance3D = altar.chance_model if is_instance_valid(altar.chance_model) else altar.get_child(0).get_child(1)
 		var effect := add_outline(visual, visual.mesh, outline_material, false)
 		altar_marks[altar] = effect
@@ -149,14 +146,6 @@ func ping_altars(altars: Array) -> void:
 		var timer := effect.create_tween()
 		timer.tween_interval(3.0)
 		timer.tween_callback(expire_altar.bind(altar, effect))
-	if found:
-		var audio := AudioStreamPlayer.new()
-		audio.stream = PING
-		audio.pitch_scale = 1.4
-		add_child(audio)
-		audio.finished.connect(audio.queue_free)
-		audio.play()
-
 
 func expire_altar(altar: Node3D, marker: Node3D) -> void:
 	altar_marks.erase(altar)
