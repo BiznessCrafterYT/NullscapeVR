@@ -16,6 +16,8 @@ const HAND_CONTACT_RADIUS := GIH_SIZE * 0.5 + 0.05
 const CONNECTOR_WIDTH := 3.0
 const CONNECTOR_DEPTH := 1.0
 const WALK_Y := 2.0
+const SPAWN_MODEL := preload("res://models/environment/spawn_platform.obj")
+const BEACON_MODEL := preload("res://models/environment/beacon.obj")
 const BEACON_RADIUS := 4.0 * GRID.FOOT
 const BEACON_HEIGHT := 100.0 * GRID.FOOT
 const GIH_TILES := ["straight", "jump", "ceiling", "turn_left", "turn_right", "turn_45", "turn_45_left"]
@@ -231,6 +233,7 @@ func generate() -> void:
 	for attempt in 24:
 		if build_routes(plan, junction_count, attempt >= 8):
 			place_altars(altar_slots)
+			install_spawn_model()
 			return
 		for tile in $Chunks.get_children():
 			tile.free()
@@ -245,6 +248,51 @@ func generate() -> void:
 				plan.append(true)
 			plan.shuffle()
 	push_error("Could not build a connected level")
+
+
+func install_spawn_model() -> void:
+	var scale_xz := 6.0 * TILE_FOOT.x / 47.0
+	var fit := Vector3(scale_xz, TILE_FOOT.y / 3.0, scale_xz)
+	var spawn := $Chunks.get_node("SpawnPlatform")
+	for tile in $Chunks.get_children():
+		if tile != spawn and not String(tile.name).begins_with("SpawnBranch"):
+			continue
+		for original: StaticBody3D in tile.get_children():
+			original.collision_layer = 0
+			original.get_child(1).hide()
+	var model_body := StaticBody3D.new()
+	spawn.add_child(model_body)
+	var collider := CollisionShape3D.new()
+	var shape := ConcavePolygonShape3D.new()
+	var faces := PackedVector3Array()
+	for index in SPAWN_MODEL.get_surface_count():
+		var surface := SPAWN_MODEL.surface_get_material(index) as StandardMaterial3D
+		if surface.albedo_texture == null:
+			var arrays := SPAWN_MODEL.surface_get_arrays(index)
+			var vertices: PackedVector3Array = arrays[Mesh.ARRAY_VERTEX]
+			var indices: PackedInt32Array = arrays[Mesh.ARRAY_INDEX]
+			if indices.is_empty():
+				faces.append_array(vertices)
+			else:
+				for vertex in indices:
+					faces.append(vertices[vertex])
+	for i in faces.size():
+		faces[i] *= fit
+	shape.set_faces(faces)
+	shape.backface_collision = true
+	collider.shape = shape
+	model_body.add_child(collider)
+	var visual := MeshInstance3D.new()
+	visual.mesh = SPAWN_MODEL
+	visual.scale = fit
+	visual.set_meta(&"spawn_artwork", true)
+	for index in SPAWN_MODEL.get_surface_count():
+		var surface := SPAWN_MODEL.surface_get_material(index) as StandardMaterial3D
+		if surface.albedo_texture:
+			var decal := surface.duplicate() as StandardMaterial3D
+			decal.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			visual.set_surface_override_material(index, decal)
+	model_body.add_child(visual)
 
 
 func altar_slot_count() -> int:
@@ -1075,7 +1123,7 @@ func open_beacon() -> void:
 	real_beacon = randi_range(0, beacon_bases.size() - 1)
 	for i in beacon_bases.size():
 		var beacon := make_beacon(0.25 if i == real_beacon else 0.275)
-		beacon.position = beacon_bases[i] + Vector3.UP * BEACON_HEIGHT * 0.5
+		beacon.position = beacon_bases[i]
 		add_child(beacon)
 	beacon_opened.emit(to_global(beacon_bases[real_beacon]))
 
@@ -1107,17 +1155,16 @@ func add_mirage_locations() -> void:
 
 static func make_beacon(opacity: float) -> MeshInstance3D:
 	var beacon := MeshInstance3D.new()
-	var mesh := CylinderMesh.new()
-	mesh.top_radius = BEACON_RADIUS
-	mesh.bottom_radius = BEACON_RADIUS
-	mesh.height = BEACON_HEIGHT
-	beacon.mesh = mesh
+	beacon.mesh = BEACON_MODEL
+	beacon.scale = Vector3(BEACON_RADIUS * 2.0 / 20.0, BEACON_HEIGHT / 117.5, BEACON_RADIUS * 2.0 / 20.0)
 	var surface := StandardMaterial3D.new()
 	surface.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	surface.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	surface.cull_mode = BaseMaterial3D.CULL_DISABLED
-	surface.albedo_color = Color(1.0, 0.84, 0.16, opacity)
+	var source := BEACON_MODEL.surface_get_material(0) as StandardMaterial3D
+	surface.albedo_color = Color(source.albedo_color, opacity)
 	beacon.material_override = surface
+	beacon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return beacon
 
 

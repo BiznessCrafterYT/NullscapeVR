@@ -1,0 +1,25 @@
+[remap]
+
+importer="wavefront_obj"
+importer_version=1
+type="Mesh"
+uid="uid://dpsjon3jirsks"
+path="res://.godot/imported/beacon.obj-3a3571e4fd646a750c7fde0b4bce29db.mesh"
+
+[deps]
+
+files=["res://.godot/imported/beacon.obj-3a3571e4fd646a750c7fde0b4bce29db.mesh"]
+
+source_file="res://models/environment/beacon.obj"
+dest_files=["res://.godot/imported/beacon.obj-3a3571e4fd646a750c7fde0b4bce29db.mesh", "res://.godot/imported/beacon.obj-3a3571e4fd646a750c7fde0b4bce29db.mesh"]
+
+[params]
+
+generate_tangents=true
+generate_lods=true
+generate_shadow_mesh=true
+generate_lightmap_uv2=false
+generate_lightmap_uv2_texel_size=0.2
+scale_mesh=Vector3(1, 1, 1)
+offset_mesh=Vector3(0, 0, 0)
+force_disable_mesh_compression=false

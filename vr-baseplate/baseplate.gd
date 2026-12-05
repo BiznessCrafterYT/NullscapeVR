@@ -2540,6 +2540,7 @@ func apply_concussion_from_bell() -> void :
 
 
 func _process(delta: float) -> void :
+	player_sky.global_position = head.global_position
 	if is_instance_valid(kolona):
 		var fleshed: bool = infection and infection.severity > 0
 		kolona.present(hand_visuals[0].global_position, head, fleshed)
@@ -2584,25 +2585,37 @@ func update_overtuned(enabled: bool) -> void :
 		$SoundEffects.play_cue(&"overtuned_clear")
 
 
+var player_sky: MeshInstance3D
+
+
 func make_environment() -> void :
 	var world:= WorldEnvironment.new()
 	world.environment = Environment.new()
 	world.compositor = Compositor.new()
 	world.compositor.compositor_effects = [view_effect]
-	var gradient:= ProceduralSkyMaterial.new()
-	gradient.sky_top_color = Color("#040927")
-	gradient.sky_horizon_color = Color("#214b9a")
-	gradient.ground_horizon_color = gradient.sky_horizon_color
-	gradient.ground_bottom_color = Color("#020518")
-	gradient.sun_angle_max = 0.0
-	var sky:= Sky.new()
-	sky.sky_material = gradient
-	world.environment.sky = sky
-	world.environment.background_mode = Environment.BG_SKY
+	world.environment.background_mode = Environment.BG_COLOR
+	world.environment.background_color = Color("#091322")
 	world.environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	world.environment.ambient_light_color = Color("#c8deef")
 	world.environment.ambient_light_energy = 0.75
 	add_child(world)
+
+	player_sky = MeshInstance3D.new()
+	player_sky.mesh = preload("res://models/environment/skybox.obj")
+	player_sky.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	player_sky.ignore_occlusion_culling = true
+	for index in player_sky.mesh.get_surface_count():
+		var original := player_sky.mesh.surface_get_material(index) as StandardMaterial3D
+		var surface := ShaderMaterial.new()
+		surface.shader = preload("res://models/environment/player_sky.gdshader")
+		surface.set_shader_parameter("shell_color", original.albedo_color)
+		if original.albedo_texture:
+			surface.set_shader_parameter("textured", true)
+			surface.set_shader_parameter("sky_texture", original.albedo_texture)
+		surface.render_priority = -100 if not original.albedo_texture else -99
+		player_sky.set_surface_override_material(index, surface)
+	add_child(player_sky)
+	player_sky.global_position = head.global_position
 
 	var sun:= DirectionalLight3D.new()
 	sun.rotation_degrees = Vector3(-55, -25, 0)

@@ -47,14 +47,14 @@ func surface_distance_squared(body: StaticBody3D, point: Vector3) -> float:
 	if shape_resource is BoxShape3D:
 		var half_size: Vector3 = shape_resource.size * 0.5
 		return local.distance_squared_to(local.clamp(-half_size, half_size))
-	# The remaining generated surfaces are convex triangular meshes (ramps and turns).
+	# The spawn platform uses a concave mesh with vertices baked to world scale.
 	var mesh: Mesh = body.get_child(1).mesh
 	if not mesh.has_meta("infection_faces"):
 		mesh.set_meta("infection_faces", mesh.get_faces())
-	var faces: PackedVector3Array = mesh.get_meta("infection_faces")
+	var faces: PackedVector3Array = shape_resource.get_faces() if shape_resource is ConcavePolygonShape3D else mesh.get_meta("infection_faces")
 	var center := mesh.get_aabb().get_center()
 	var best := INF
-	var inside := true
+	var inside: bool = shape_resource is ConvexPolygonShape3D
 	for i in range(0, faces.size(), 3):
 		var a := faces[i]
 		var b := faces[i + 1]
@@ -77,7 +77,9 @@ func paint(tile: Node3D, infected: bool) -> void:
 		return
 	for body in tile.get_children():
 		if body is StaticBody3D:
-			body.get_child(1).material_override = infected_material if infected else get_parent().tile_material
+			var visual := body.get_child(1) as MeshInstance3D
+			var clean_material: Material = null if visual.has_meta(&"spawn_artwork") else get_parent().tile_material
+			visual.material_override = infected_material if infected else clean_material
 
 func sound(clip: AudioStream, point: Variant = null) -> void:
 	var player = AudioStreamPlayer.new() if point == null else AudioStreamPlayer3D.new()

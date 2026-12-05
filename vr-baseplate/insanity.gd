@@ -73,7 +73,6 @@ func show_hallucination(feet: Vector3, forward: Vector3) -> void:
 	match cue:
 		0:
 			appearance = LEVEL.make_beacon(0.25)
-			origin.y += LEVEL.BEACON_HEIGHT * 0.5
 		1:
 			var mesh := CapsuleMesh.new()
 			mesh.radius = 0.3

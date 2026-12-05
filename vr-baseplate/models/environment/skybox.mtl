@@ -1,0 +1,11 @@
+newmtl Skysphere1Mtl
+Kd 0.373615 0.368591 0.383775
+Ks 0.0336986 0.0332455 0.034615
+d 1
+Ns 0
+newmtl Skysphere2Mtl
+Kd 0 0.173439 0.101145
+Ks 0 0.0156435 0.0091229
+d 1
+Ns 0
+map_Kd Skysphere2_diff.png
