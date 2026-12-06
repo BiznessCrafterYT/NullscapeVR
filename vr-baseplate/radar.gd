@@ -74,6 +74,7 @@ func advance(delta: float, game) -> void:
 
 func update_enemies(game) -> void:
 	var needed := {}
+	track_enemies(game.guardians, "Guardian", 0.0, needed)
 	track_enemies(game.babies, "Baby", 0.0, needed)
 	track_enemies(game.marts, "Mart", 0.0, needed)
 	track_enemies(game.red_marts.map(func(enemy): return enemy.sprite), "Red Mart", 0.0, needed)

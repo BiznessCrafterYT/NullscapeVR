@@ -120,6 +120,9 @@ const TELEFRAGGER:= preload("res://telefragger.gd")
 const MART:= preload("res://mart_enemy.gd")
 const RED_MART := preload("res://mart/red/enemy.gd")
 var red_marts: Array[RED_MART] = []
+const GUARDIAN := preload("res://guardian/enemy.gd")
+var guardians: Array[GUARDIAN] = []
+var guardian_enraged := false
 const BABY := preload("res://baby/enemy.gd")
 var babies: Array[BABY] = []
 const ICBM := preload("res://icbm/enemy.gd")
@@ -179,7 +182,7 @@ const RANDOM_ENEMY_CAP:= 45
 const HUSK:= preload("res://husk/trail.gd")
 var husk: HUSK
 var husk_curses:= {}
-var enemy_counts:= {&"bell": 0, &"mart": 0, &"telefragger": 0, &"flesh": 0, &"husk": 0, &"operator": 0, &"kolona": 0, &"cadence": 0, &"springer": 0, &"icbm": 0, &"baby": 0, &"random": 0}
+var enemy_counts:= {&"bell": 0, &"mart": 0, &"telefragger": 0, &"flesh": 0, &"husk": 0, &"operator": 0, &"kolona": 0, &"cadence": 0, &"springer": 0, &"icbm": 0, &"baby": 0, &"guardian": 0, &"random": 0}
 var more_ringing:= false
 var mighty_gong:= false
 const CONCUSSION_SECONDS:= 7.0
@@ -614,6 +617,7 @@ func available_enemies(ignore_caps := false, ignore_level := false) -> Array[Dic
 			"icon": preload("res://kolona/Kolona.png"), "min_level": KOLONA.FIRST_LEVEL, "cap": KOLONA.STACK_CAP},
 		{"id": &"cadence", "title": "Cadence", "detail": "Collect instruments before the clock runs out",
 			"icon": preload("res://cadence/icon.png"), "min_level": CADENCE.FIRST_LEVEL, "cap": 1},
+		{"id": &"guardian", "title": "Guardian", "detail": "Dashes in and fires predicted shots", "icon": preload("res://guardian/Guardian.png"), "min_level": 8, "cap": ENEMY_CAP},
 		{"id": &"baby", "title": "Baby", "detail": "Telegraphs lethal dashes", "icon": preload("res://baby/icon.png"), "min_level": 1, "cap": 2},
 		{"id": &"icbm", "title": "ICBM", "detail": "Tracks your position before striking", "icon": preload("res://icbm/icon.png"), "min_level": 1, "cap": 2},
 		{"id": &"springer", "title": "Springer", "detail": "Targets a landing spot and sends out a shockwave",
@@ -793,6 +797,7 @@ func normal_pool(chaos := false) -> Array[Dictionary]:
 		{"id":&"airborne_flesh","title":"Airborne Flesh","level":5,"requires_enemy":&"flesh","detail":"Flesh infects Jump Pads and Grapple Points","icon":preload("res://icons/AirborneFlesh.png")},
 		{"id":&"problem_child","title":"Problem Child","level":5,"requires_enemy":&"baby","detail":"40% chance to feint before a dash","icon":preload("res://baby/ProblemChildIcon.png")},
 		{"id":&"big_baby","title":"Big Baby","level":1,"requires_enemy":&"baby","detail":"25% bigger · 15 m dashes","icon":preload("res://baby/BigBaby.png")},
+		{"id":&"shotgun","title":"Shotgun","level":5,"requires_enemy":&"guardian","detail":"Adds six spreading bullets","icon":preload("res://guardian/ShotgunIcon.png")},
 		{"id":&"baby_steps","title":"Baby Steps","level":5,"requires_enemy":&"baby","detail":"Plans and performs two dashes per cycle","icon":preload("res://baby/BabySteps.png")},
 		{"id":&"springloaded","title":"Springloaded","level":6,"requires_enemy":&"springer","detail":"Every second jump sends out two shockwaves","icon":preload("res://springer/Springloaded.png")},
 		{"id":&"horse_skipping","title":"Horse Skipping","level":1,"requires_enemy":&"springer","detail":"Every third jump comes two seconds sooner","icon":preload("res://springer/HorseSkipping.png")},
@@ -1097,7 +1102,7 @@ func apply_greater(id: StringName) -> void:
 
 
 func apply_curse(curse: StringName) -> void:
-	if curse in [&"random_spawn", &"scattered_gihs", &"savory_ring", &"nothing", &"bigger_marts", &"volatile_implosions", &"beacon_mirage", &"weaker_jump_pads", &"airborne_flesh", &"springloaded", &"horse_skipping", &"bigger_blast", &"problem_child", &"big_baby", &"baby_steps", &"red_marts"]:
+	if curse in [&"random_spawn", &"scattered_gihs", &"savory_ring", &"nothing", &"bigger_marts", &"volatile_implosions", &"beacon_mirage", &"weaker_jump_pads", &"airborne_flesh", &"springloaded", &"horse_skipping", &"bigger_blast", &"problem_child", &"big_baby", &"baby_steps", &"red_marts", &"shotgun"]:
 		normal_stacks[curse] = normal_stacks.get(curse,0) + 1
 		if curse == &"savory_ring":
 			savory_since = level_number
@@ -1253,6 +1258,7 @@ func spawn_level_enemies() -> void :
 	var flesh_count: int = enemy_counts[&"flesh"]
 	var tele_count: int = enemy_counts[&"telefragger"]
 	var husk_count: int = enemy_counts[&"husk"]
+	var guardian_count: int = enemy_counts[&"guardian"]
 	var baby_count: int = enemy_counts[&"baby"]
 	var icbm_count: int = enemy_counts[&"icbm"]
 	var springer_count: int = enemy_counts[&"springer"]
@@ -1277,6 +1283,7 @@ func spawn_level_enemies() -> void :
 			&"springer": springer_count += 1
 			&"icbm": icbm_count += 1
 			&"baby": baby_count += 1
+			&"guardian": guardian_count += 1
 			&"cadence":
 				cadence_count = 1
 				random_enemies.erase(&"cadence")
@@ -1287,7 +1294,7 @@ func spawn_level_enemies() -> void :
 				has_kolona = true
 				random_enemies.erase(&"kolona")
 	if greater_owned.has(&"trap_card"):
-		var counts := [bell_count,mart_count,flesh_count,tele_count,husk_count,springer_count,icbm_count,baby_count]
+		var counts := [bell_count,mart_count,flesh_count,tele_count,husk_count,springer_count,icbm_count,baby_count,guardian_count]
 		var eligible := []
 		for i in counts.size():
 			if counts[i] > 0: eligible.append(i)
@@ -1301,6 +1308,9 @@ func spawn_level_enemies() -> void :
 		springer_count = counts[5]
 		icbm_count = counts[6]
 		baby_count = counts[7]
+		guardian_count = counts[8]
+	for i in guardian_count:
+		spawn_enemy(&"guardian", spawn_point(i % 8))
 	for i in baby_count:
 		spawn_enemy(&"baby", spawn_point(i % 8))
 	for i in icbm_count:
@@ -1393,6 +1403,14 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scal
 	if not encounter_can_spawn(kind):
 		return
 	match kind:
+		&"guardian":
+			var enemy := GUARDIAN.new()
+			enemy.shotgun = normal_stacks.has(&"shotgun")
+			enemy.position = at
+			geometry.add_child(enemy)
+			if guardian_enraged:
+				enemy.enrage()
+			guardians.append(enemy)
 		&"baby":
 			var enemy := BABY.new()
 			enemy.big = normal_stacks.has(&"big_baby")
@@ -1646,6 +1664,9 @@ func update_altar(delta: float, pressed: bool, wished := false) -> void :
 
 
 func show_passage_result() -> void:
+	guardian_enraged = true
+	for guardian in guardians:
+		guardian.enrage()
 	var count: int = geometry.generate_passage(level_number)
 	altar_popup.text = "Altar of Passage · %d extra tiles" % count
 
@@ -1879,6 +1900,8 @@ func discard_geometry() -> void :
 	fields = null
 	traversal = null
 	grindrails = null
+	guardians.clear()
+	guardian_enraged = false
 	babies.clear()
 	icbms.clear()
 	springers.clear()
@@ -2497,6 +2520,10 @@ func update_level(delta: float) -> void :
 			hand_probes.append(hand.global_position)
 	var body_probes:= probes.duplicate()
 	probes.append_array(hand_probes)
+	for guardian in guardians:
+		if guardian.advance(delta, waist, rig.velocity, probes) and not shield_blocks_hit():
+			end_run(&"")
+			return
 	for baby in babies:
 		if baby.advance(delta, waist, probes) and not shield_blocks_hit():
 			end_run(&"")

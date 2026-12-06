@@ -59,7 +59,7 @@ func advance(delta: float, target: Vector3, forward: Vector3, speed: float) -> v
 			var axis := heading.cross(desired)
 			if axis.is_zero_approx():
 				axis = heading.cross(Vector3.RIGHT if absf(heading.x) < 0.9 else Vector3.UP)
-			direction = heading.rotated(axis.normalized(), minf(heading.angle_to(desired), 0.55 * 5.0 * delta))
+			direction = heading.rotated(axis.normalized(), minf(heading.angle_to(desired), 0.55 * 5.0 * 1.75 * delta))
 		velocity = direction * current_speed
 		global_position += velocity * delta
 	animation_time = fmod(animation_time + delta, 1.0)

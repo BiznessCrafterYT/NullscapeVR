@@ -59,7 +59,15 @@ func advance(delta: float, target: Vector3, grounded: bool, arms_up: bool, just_
 	var speed := size * speed_multiplier * (0.15 if dancing else 1.0)
 	if dancing:
 		velocity = velocity.limit_length(speed)
-	velocity = velocity.move_toward(offset.normalized() * speed, 0.55 * size * speed_multiplier * delta)
+	var desired := offset.normalized()
+	var heading := velocity.normalized()
+	if not heading.is_zero_approx() and not desired.is_zero_approx():
+		var axis := heading.cross(desired)
+		if axis.is_zero_approx():
+			axis = heading.cross(Vector3.RIGHT if absf(heading.x) < 0.9 else Vector3.UP)
+		desired = heading.rotated(axis.normalized(), minf(heading.angle_to(desired), 0.55 * 1.75 * delta))
+	var target_speed := speed if not offset.is_zero_approx() else 0.0
+	velocity = desired * move_toward(velocity.length(), target_speed, 0.55 * size * speed_multiplier * delta)
 	global_position += velocity * delta
 
 func size_factor() -> float:

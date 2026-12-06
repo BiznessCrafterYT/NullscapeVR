@@ -1,0 +1,196 @@
+extends Node3D
+
+const IDLE := preload("res://guardian/idle.png")
+const FIRE := preload("res://guardian/fire.png")
+const RAGE := preload("res://guardian/rage.png")
+const MOVES := [preload("res://guardian/Patch5_Guardian_Move.ogg"), preload("res://guardian/Patch5_Guardian_Move_2.ogg"), preload("res://guardian/Patch5_Guardian_Move_3.ogg")]
+const ENRAGES := [preload("res://guardian/Guardian_Enrage.ogg"), preload("res://guardian/Guardian_enrage2.ogg")]
+const NORMAL_SHOT := preload("res://guardian/Patch5_Guardian_Shoot.ogg")
+const SHOTGUN_SHOT := preload("res://guardian/Patch5_Guardian_Shotgun.ogg")
+const COLLIDE := preload("res://guardian/Patch5_Guardian_BulletCollide.ogg")
+const FACING := preload("res://enemy_facing.gd")
+const BULLET_RADIUS := 0.12
+const BULLET_SPEED := 8.0
+const BULLET_LIFETIME := 4.0
+const DASH_TIME := 0.28
+const VOLLEY_INTERVAL := 3.0
+
+var shotgun := false
+var enraged := false
+var remaining := 1.0
+var dash_left := 0.0
+var dash_from := Vector3.ZERO
+var dash_direction := Vector3.FORWARD
+var animation_time := 0.0
+var animation_frames := 60
+var sprite := Sprite3D.new()
+var projectiles: Array[Dictionary] = []
+var bullet_mesh := SphereMesh.new()
+var bullet_shape := SphereShape3D.new()
+var trail_mesh := ImmediateMesh.new()
+
+
+func _ready() -> void:
+	sprite.shaded = false
+	sprite.pixel_size = 0.012
+	sprite.hframes = 8
+	add_child(sprite)
+	set_art(IDLE, 60)
+	var pink := StandardMaterial3D.new()
+	pink.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	pink.albedo_color = Color("#ff589b")
+	bullet_mesh.radius = BULLET_RADIUS
+	bullet_mesh.height = 2.0 * BULLET_RADIUS
+	bullet_mesh.material = pink
+	bullet_shape.radius = BULLET_RADIUS
+	var yellow := StandardMaterial3D.new()
+	yellow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	yellow.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	yellow.vertex_color_use_as_albedo = true
+	yellow.cull_mode = BaseMaterial3D.CULL_DISABLED
+	trail_mesh.surface_begin(Mesh.PRIMITIVE_LINES, yellow)
+	trail_mesh.surface_set_color(Color(1.0, 0.88, 0.15, 1.0))
+	trail_mesh.surface_add_vertex(Vector3.ZERO)
+	trail_mesh.surface_set_color(Color(1.0, 0.88, 0.15, 0.0))
+	trail_mesh.surface_add_vertex(Vector3.FORWARD)
+	trail_mesh.surface_end()
+
+
+func speed_factor() -> float:
+	return 1.5 if enraged else 1.0
+
+
+func enrage() -> void:
+	if enraged:
+		return
+	enraged = true
+	set_art(RAGE, 59)
+	play_cue(ENRAGES.pick_random(), global_position)
+
+
+func advance(delta: float, player: Vector3, velocity: Vector3, probes: PackedVector3Array) -> bool:
+	var space := get_world_3d().direct_space_state
+	var hit := advance_projectiles(delta, probes, space)
+	var elapsed := delta * speed_factor()
+	if dash_left > 0.0:
+		dash_left = maxf(0.0, dash_left - elapsed)
+		var destination := player + dash_direction * 2.0
+		global_position = dash_from.lerp(destination, smoothstep(0.0, DASH_TIME, DASH_TIME - dash_left))
+		if dash_left == 0.0:
+			shoot(player, velocity)
+			remaining = VOLLEY_INTERVAL
+	else:
+		remaining -= elapsed
+		if remaining <= 0.0:
+			dash_from = global_position
+			dash_direction = player.direction_to(dash_from)
+			if dash_direction.is_zero_approx():
+				dash_direction = Vector3.FORWARD
+			dash_left = DASH_TIME
+			play_cue(MOVES.pick_random(), global_position)
+	return hit
+
+
+func shoot(player: Vector3, velocity: Vector3) -> void:
+	set_art(FIRE, 50)
+	play_cue(SHOTGUN_SHOT if shotgun else NORMAL_SHOT, global_position)
+	var speed := BULLET_SPEED * speed_factor()
+	var travel := global_position.distance_to(player) / speed
+	var first_direction := Vector3.FORWARD
+	for i in 3:
+		var direction := global_position.direction_to(player + velocity * clampf(travel + i * 0.12, 0.0, 0.65))
+		if direction.is_zero_approx():
+			direction = -dash_direction
+		if i == 0:
+			first_direction = direction
+		spawn_bullet(direction * speed)
+	if shotgun:
+		var up := Vector3.UP if absf(first_direction.y) < 0.98 else Vector3.RIGHT
+		var frame := Basis.looking_at(first_direction, up)
+		# A slope of 0.2 puts each pellet one meter off-axis at five meters forward.
+		for i in 6:
+			var angle := TAU * i / 6.0
+			var spread := (frame.x * cos(angle) + frame.y * sin(angle)) * 0.2
+			spawn_bullet((first_direction + spread).normalized() * speed)
+
+
+func spawn_bullet(velocity: Vector3) -> void:
+	var bullet := MeshInstance3D.new()
+	bullet.mesh = bullet_mesh
+	bullet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(bullet)
+	bullet.top_level = true
+	bullet.global_position = global_position
+	var trail := MeshInstance3D.new()
+	trail.mesh = trail_mesh
+	trail.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	bullet.add_child(trail)
+	var direction := velocity.normalized()
+	var up := Vector3.UP if absf(direction.y) < 0.98 else Vector3.RIGHT
+	trail.basis = Basis.looking_at(direction, up).scaled_local(Vector3(1.0, 1.0, 4.0))
+	projectiles.append({"body": bullet, "trail": trail, "velocity": velocity, "time": BULLET_LIFETIME})
+
+
+func advance_projectiles(delta: float, probes: PackedVector3Array, space: PhysicsDirectSpaceState3D) -> bool:
+	var player_hit := false
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = bullet_shape
+	query.collision_mask = 1
+	for i in range(projectiles.size() - 1, -1, -1):
+		var shot := projectiles[i]
+		var bullet := shot.body as MeshInstance3D
+		var start := bullet.global_position
+		var motion: Vector3 = shot.velocity * minf(delta, shot.time)
+		query.transform = Transform3D(Basis.IDENTITY, start)
+		query.motion = motion
+		var inside := not space.intersect_shape(query, 1).is_empty()
+		var fraction := 0.0 if inside else space.cast_motion(query)[0]
+		var finish := start + motion * fraction
+		var touched := false
+		if not inside:
+			for probe in probes:
+				if probe.distance_squared_to(Geometry3D.get_closest_point_to_segment(probe, start, finish)) <= BULLET_RADIUS ** 2:
+					touched = true
+					break
+		player_hit = player_hit or touched
+		shot.time -= delta
+		if touched or fraction < 1.0 or shot.time <= 0.0:
+			if fraction < 1.0:
+				play_cue(COLLIDE, finish)
+			bullet.queue_free()
+			projectiles.remove_at(i)
+			continue
+		bullet.global_position = finish
+		var direction: Vector3 = shot.velocity.normalized()
+		var path_length := minf(4.0, shot.velocity.length() * shot.time)
+		var wall := space.intersect_ray(PhysicsRayQueryParameters3D.create(finish, finish + direction * path_length, 1))
+		shot.trail.scale.z = path_length if wall.is_empty() else finish.distance_to(wall.position)
+	return player_hit
+
+
+func _process(delta: float) -> void:
+	FACING.update(sprite)
+	animation_time += delta * speed_factor()
+	var frame := floori(animation_time * 28.0)
+	if frame >= animation_frames and sprite.texture != IDLE:
+		set_art(IDLE, 60)
+	sprite.frame = frame % animation_frames
+
+
+func set_art(texture: Texture2D, frames: int) -> void:
+	sprite.frame = 0
+	sprite.vframes = ceili(frames / 8.0)
+	sprite.texture = texture
+	animation_frames = frames
+	animation_time = 0.0
+
+
+func play_cue(stream: AudioStream, point: Vector3) -> void:
+	var voice := AudioStreamPlayer3D.new()
+	voice.stream = stream
+	voice.unit_size = 7.0
+	add_child(voice)
+	voice.top_level = true
+	voice.global_position = point
+	voice.finished.connect(voice.queue_free)
+	voice.play()
