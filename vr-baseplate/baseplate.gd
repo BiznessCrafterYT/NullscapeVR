@@ -62,7 +62,7 @@ var radar: RADAR
 const HAND_LOSS_FX := preload("res://hand_loss_fx.gd")
 const TRAVERSAL_UPGRADES := {
 	&"high_pain_tolerance": {"title": "High Pain Tolerance", "detail": "Survive certain hand hits by losing the hand for the level", "minimum": 8, "cost": 225},
-	&"nano_fiber": {"title": "Nano-Fiber", "detail": "Each shield protects your body and each hand separately", "minimum": 28, "cost": 450},
+	&"nano_fiber": {"title": "Nano-Fiber", "detail": "Each shield protects your body and each hand separately", "minimum": 28, "cost": 11000},
 	&"radar": {"title": "Radar", "detail": "Highlights Gihs within 8 m", "cost": 125},
 	&"radar_enemies": {"title": "Radar Module: Enemies", "detail": "Marks trackable enemies", "cost": 150},
 	&"radar_altars": {"title": "Radar Module: Altars", "detail": "Pulses available Altars every 12 s", "cost": 250},
