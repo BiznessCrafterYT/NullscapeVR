@@ -259,6 +259,7 @@ var gih_wrist:= Label3D.new()
 func _ready() -> void :
 	port.air_jump_used.connect(on_air_jump_used)
 	port.boost_launched.connect(start_boost_view)
+	port.boost_launched.connect($SoundEffects.play_cue.bind(&"booster_boost"))
 	port.helmet_bonk_cleared.connect(fade_boost_view)
 	make_environment()
 	setup_death_black()
