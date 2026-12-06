@@ -14,11 +14,14 @@ const BULLET_SPEED := 8.0
 const BULLET_LIFETIME := 4.0
 const DASH_TIME := 0.28
 const VOLLEY_INTERVAL := 3.0
+const SHOT_INTERVAL := 0.75
 
 var shotgun := false
 var enraged := false
 var remaining := 1.0
 var dash_left := 0.0
+var shots_pending := 0
+var next_shot := 0.0
 var dash_from := Vector3.ZERO
 var dash_direction := Vector3.FORWARD
 var animation_time := 0.0
@@ -77,9 +80,17 @@ func advance(delta: float, player: Vector3, velocity: Vector3, probes: PackedVec
 		var destination := player + dash_direction * 2.0
 		global_position = dash_from.lerp(destination, smoothstep(0.0, DASH_TIME, DASH_TIME - dash_left))
 		if dash_left == 0.0:
-			shoot(player, velocity)
+			shoot(player, velocity, true)
+			shots_pending = 2
+			next_shot = SHOT_INTERVAL
 			remaining = VOLLEY_INTERVAL
 	else:
+		if shots_pending > 0:
+			next_shot -= elapsed
+			while shots_pending > 0 and next_shot <= 0.000001:
+				shoot(player, velocity, false)
+				shots_pending -= 1
+				next_shot += SHOT_INTERVAL
 		remaining -= elapsed
 		if remaining <= 0.0:
 			dash_from = global_position
@@ -91,27 +102,24 @@ func advance(delta: float, player: Vector3, velocity: Vector3, probes: PackedVec
 	return hit
 
 
-func shoot(player: Vector3, velocity: Vector3) -> void:
+func shoot(player: Vector3, velocity: Vector3, first_shot: bool) -> void:
 	set_art(FIRE, 50)
-	play_cue(SHOTGUN_SHOT if shotgun else NORMAL_SHOT, global_position)
+	var spread_shot := shotgun and first_shot
+	play_cue(SHOTGUN_SHOT if spread_shot else NORMAL_SHOT, global_position)
 	var speed := BULLET_SPEED * speed_factor()
 	var travel := global_position.distance_to(player) / speed
-	var first_direction := Vector3.FORWARD
-	for i in 3:
-		var direction := global_position.direction_to(player + velocity * clampf(travel + i * 0.12, 0.0, 0.65))
-		if direction.is_zero_approx():
-			direction = -dash_direction
-		if i == 0:
-			first_direction = direction
-		spawn_bullet(direction * speed)
-	if shotgun:
-		var up := Vector3.UP if absf(first_direction.y) < 0.98 else Vector3.RIGHT
-		var frame := Basis.looking_at(first_direction, up)
-		# A slope of 0.2 puts each pellet one meter off-axis at five meters forward.
-		for i in 6:
-			var angle := TAU * i / 6.0
-			var spread := (frame.x * cos(angle) + frame.y * sin(angle)) * 0.2
-			spawn_bullet((first_direction + spread).normalized() * speed)
+	var direction := global_position.direction_to(player + velocity * minf(travel, 0.65))
+	if direction.is_zero_approx():
+		direction = -dash_direction
+	spawn_bullet(direction * speed)
+	if not spread_shot:
+		return
+	var up := Vector3.UP if absf(direction.y) < 0.98 else Vector3.RIGHT
+	var frame := Basis.looking_at(direction, up)
+	for i in 6:
+		var angle := TAU * i / 6.0
+		var spread := (frame.x * cos(angle) + frame.y * sin(angle)) / randf_range(5.0, 8.0)
+		spawn_bullet((direction + spread).normalized() * speed)
 
 
 func spawn_bullet(velocity: Vector3) -> void:
