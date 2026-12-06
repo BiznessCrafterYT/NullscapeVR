@@ -257,6 +257,7 @@ var menu_axis_held:= 0
 var menu_row:= 0
 var classes_open:= false
 const MENU_CLASSES:= ["Booster"]
+const PLAYER_SETTINGS := "user://player_settings.cfg"
 var class_cursor:= 0
 var selected_class:= "Booster"
 var menu_panel: Label3D
@@ -268,6 +269,8 @@ var gih_wrist:= Label3D.new()
 
 
 func _ready() -> void :
+	if OS.has_feature("android"):
+		load_player_settings()
 	port.air_jump_used.connect(on_air_jump_used)
 	port.boost_launched.connect(start_boost_view)
 	port.boost_launched.connect($SoundEffects.play_cue.bind(&"booster_boost"))
@@ -429,10 +432,10 @@ func _physics_process(delta: float) -> void :
 	var menu_pressed:= left.is_button_pressed(&"menu_button")
 	var menu_edge:= menu_pressed and not menu_held
 	menu_held = menu_pressed
-	update_prompt.visible = not in_level and not update_prompt.download_url.is_empty()
+	update_prompt.visible = not in_level and update_prompt.has_update_prompt()
 	if update_prompt.visible:
 		menu_panel.hide()
-		update_prompt.handle_choice(left.get_vector2(&"primary"), quick_drop)
+		update_prompt.handle_choice(left.get_vector2(&"primary"), quick_drop, save_player_settings)
 		quick_drop = false
 		menu_edge = false
 	if menu_edge:
@@ -548,6 +551,30 @@ func refresh_menu() -> void :
 		menu_panel.text += "\nQueued altar: " + forced_altar
 
 
+func load_player_settings() -> void:
+	var settings := ConfigFile.new()
+	if settings.load(PLAYER_SETTINGS) != OK:
+		return
+	alternate_colors = bool(settings.get_value("player", "alternate_colors", false))
+	photosensitivity_mode = bool(settings.get_value("player", "photosensitivity_mode", false))
+	var saved_class := str(settings.get_value("player", "selected_class", selected_class))
+	if saved_class in MENU_CLASSES:
+		selected_class = saved_class
+
+
+func save_player_settings() -> Error:
+	var settings := ConfigFile.new()
+	settings.load(PLAYER_SETTINGS)
+	settings.set_value("player", "alternate_colors", alternate_colors)
+	settings.set_value("player", "photosensitivity_mode", photosensitivity_mode)
+	settings.set_value("player", "selected_class", selected_class)
+	var temporary := PLAYER_SETTINGS + ".tmp"
+	var result := settings.save(temporary)
+	if result != OK:
+		return result
+	return DirAccess.rename_absolute(temporary, PLAYER_SETTINGS)
+
+
 func set_alternate_colors(enabled: bool) -> void :
 	alternate_colors = enabled
 	if in_level and is_instance_valid(geometry):
@@ -596,6 +623,8 @@ func recover_intermission_hands() -> void :
 
 
 func update_intermission() -> void :
+	if update_prompt.visible:
+		return
 	if head.global_position.y - body_depth < -2.0:
 		place_player(Vector3.ZERO)
 		return

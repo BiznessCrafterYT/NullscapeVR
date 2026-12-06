@@ -7,6 +7,10 @@ const PROMPT := "Looks like there's another new build, Player. I guess we should
 
 var download_url := ""
 var proceed_selected := true
+var release_size := ""
+var release_digest := ""
+var updater: Object
+var settings_save_failed := false
 
 
 func _ready() -> void:
@@ -17,6 +21,8 @@ func _ready() -> void:
 	render_priority = 121
 	position = Vector3(0.0, 0.03, -1.1)
 	hide()
+	if Engine.has_singleton("QuestUpdater"):
+		updater = Engine.get_singleton("QuestUpdater")
 
 
 func check(current_version: String) -> void:
@@ -28,7 +34,14 @@ func check(current_version: String) -> void:
 		func(result: int, code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
 			request.queue_free()
 			if result == HTTPRequest.RESULT_SUCCESS and code == 200:
-				download_url = find_update(JSON.parse_string(body.get_string_from_utf8()), current_version)
+				var release: Variant = JSON.parse_string(body.get_string_from_utf8())
+				download_url = find_update(release, current_version)
+				if not download_url.is_empty():
+					for asset in release.assets:
+						if asset is Dictionary and asset.get("browser_download_url") == download_url:
+							release_size = str(int(asset.get("size", 0)))
+							release_digest = str(asset.get("digest", ""))
+							break
 				refresh_prompt(),
 		CONNECT_ONE_SHOT
 	)
@@ -63,20 +76,75 @@ static func find_update(release: Variant, current_version: String) -> String:
 	return ""
 
 
-func handle_choice(stick: Vector2, confirm: bool) -> void:
+func has_update_prompt() -> bool:
+	return not download_url.is_empty() or (updater != null and updater.updateStatus() != "idle")
+
+
+func handle_choice(stick: Vector2, confirm: bool, save_settings: Callable) -> void:
+	var state: String = updater.updateStatus() if updater != null else "idle"
+	match state:
+		"downloading":
+			text = "Downloading NullscapeVR…\n" + updater.downloadProgress()
+			return
+		"verifying":
+			text = "Verifying the downloaded APK…"
+			return
+		"ready":
+			if settings_save_failed and not confirm:
+				text = "Couldn’t save player settings. Free up space and press A to retry."
+				return
+			settings_save_failed = save_settings.call() != OK
+			if not settings_save_failed:
+				updater.installVerified()
+			return
+		"authorization":
+			text = "Allow NullscapeVR to install apps in headset settings.\nReturn to the game to continue."
+			return
+		"installing":
+			text = "Android is installing NullscapeVR…"
+			return
+		"confirmation":
+			text = "Select Update in the headset’s installer.\nPress A to bring the installer back."
+			if confirm:
+				updater.openConfirmation()
+			return
+		"installed":
+			text = "Update installed.\nIf the game stays closed, reopen it from your app library."
+			return
+	if download_url.is_empty():
+		return
 	if absf(stick.x) >= 0.55:
 		proceed_selected = stick.x < 0.0
 	refresh_prompt()
+	if state == "error":
+		text = updater.updateMessage() + "\n\n" + choice_text("Retry")
+	elif state == "unsupported":
+		text = updater.updateMessage() + "\n\n" + choice_text("Open manual download")
 	if not confirm:
 		return
-	if proceed_selected and OS.shell_open(download_url) != OK:
+	if not proceed_selected:
+		download_url = ""
+		if updater != null:
+			updater.dismissResult()
+		hide()
+		return
+	if updater != null and state != "unsupported":
+		updater.startUpdate(download_url, release_size, release_digest)
+		return
+	if OS.shell_open(download_url) != OK:
 		text += "\nCouldn't open the download. Press A to retry."
 		return
 	download_url = ""
+	if updater != null:
+		updater.dismissResult()
 	hide()
+
+
+func choice_text(action: String) -> String:
+	var choices := "› %s        Do not" % action if proceed_selected else "%s        › Do not" % action
+	return choices + "\n\nLeft stick to select · A to confirm"
 
 
 func refresh_prompt() -> void:
 	var line_break := PROMPT.find(" I guess")
-	var choices := "› Proceed        Do not" if proceed_selected else "Proceed        › Do not"
-	text = PROMPT.insert(line_break + 1, "\n") + "\n\n" + choices + "\n\nLeft stick to select · A to confirm"
+	text = PROMPT.insert(line_break + 1, "\n") + "\n\n" + choice_text("Proceed")
