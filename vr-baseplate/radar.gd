@@ -54,7 +54,7 @@ func advance(delta: float, game) -> void:
 			continue
 		needed[gem] = true
 		if not pickup_marks.has(gem):
-			var source: Mesh = level.golden_gih_mesh if level.beacon_open else GIH_HULL
+			var source: Mesh = level.golden_gih_mesh if level.beacon_open or gem.has_meta(&"passage_gold") else GIH_HULL
 			var visual := gem.get_child(0) as MeshInstance3D
 			pickup_marks[gem] = add_outline(visual, source, outline_material)
 		elif level.beacon_open:

@@ -25,6 +25,7 @@ var duality_next_level := DUALITY.FIRST_LEVEL
 var duality_activated_level := 0
 const PROTECTION := preload("res://protection_altar.gd")
 const CHAOS := preload("res://chaos_altar.gd")
+const PASSAGE := preload("res://passage_altar.gd")
 const ECHO := preload("res://echo_altar.gd")
 var previous_altar: StringName = &""
 const PURGATORY := preload("res://purgatory_altar.gd")
@@ -189,7 +190,7 @@ var concussion_material: ShaderMaterial
 var odds_curse: Dictionary = {}
 var chaos_pending: StringName = &""
 var infinite_gihconomy := false
-const DEBUG_ALTARS := ["None", "Chance", "Purgatory", "Echo", "Chaos", "Protection", "Duality"]
+const DEBUG_ALTARS := ["None", "Chance", "Purgatory", "Echo", "Chaos", "Protection", "Duality", "Passage"]
 var debug_altar := 0
 var debug_level := 1
 var forced_altar := ""
@@ -1207,6 +1208,7 @@ func activate_echo(altar: ECHO, wished := false) -> void:
 	$SoundEffects.play_cue(&"altar_activate")
 	match target:
 		&"Greed": altar_popup.text = apply_greed(wished)
+		&"Passage": show_passage_result()
 		&"Echo": altar_popup.text = "Infinite Feedback Loop"
 		&"Protection":
 			grant_shield()
@@ -1622,6 +1624,16 @@ func update_altar(delta: float, pressed: bool, wished := false) -> void :
 		if altar is ECHO:
 			activate_echo(altar)
 			return
+		if altar is PASSAGE:
+			altar.consume()
+			nearby_altar = null
+			previous_altar = &"Passage"
+			$SoundEffects.play_cue(&"altar_activate")
+			show_passage_result()
+			altar_result_time = ALTAR_POPUP_SECONDS
+			altar_popup.show()
+			refresh_wrists()
+			return
 		if altar is PURGATORY:
 			activate_purgatory(altar)
 			return
@@ -1631,6 +1643,11 @@ func update_altar(delta: float, pressed: bool, wished := false) -> void :
 		roll_chance("Altar of Chance", altar.global_position, altar.get_parent())
 	elif nearby_altar != previous:
 		refresh_wrists()
+
+
+func show_passage_result() -> void:
+	var count: int = geometry.generate_passage(level_number)
+	altar_popup.text = "Altar of Passage · %d extra tiles" % count
 
 
 func activate_duality(altar: DUALITY) -> void:
@@ -1975,6 +1992,7 @@ func update_medal_delivery(player_entered: bool) -> void:
 
 
 func on_beacons_opened(real_position: Vector3) -> void:
+	geometry.schedule_collapse(level_number)
 	var decoys := PackedVector3Array()
 	for i in geometry.beacon_bases.size():
 		if i != geometry.real_beacon:
@@ -2464,6 +2482,7 @@ func update_springers(delta: float, body_probes: PackedVector3Array, probes: Pac
 
 
 func update_level(delta: float) -> void :
+	geometry.advance_collapse(delta)
 	if check_void():
 		return
 

@@ -6,6 +6,7 @@ uniform float whitening = 0.0;
 instance uniform bool icy = false;
 instance uniform vec4 fanny_pack_tint : source_color = vec4(0.0);
 
+instance uniform float breaking_age = -1.0;
 varying vec3 tile_position;
 varying float top;
 
@@ -35,5 +36,16 @@ void fragment() {
 	}
 	if (fanny_pack_tint.a > 0.0) {
 		ALBEDO = mix(fanny_pack_tint.rgb, vec3(1.0), whitening);
+	}
+	if (breaking_age >= 0.0) {
+		vec2 moving = (tile_position.xz - normalize(vec2(1.0, 1.0)) * breaking_age * 1.5) * 2.2;
+		vec2 cell = floor(moving);
+		vec2 uv = fract(moving);
+		float flip = step(0.5, fract(sin(dot(cell, vec2(27.13, 59.41))) * 15371.89));
+		float crack = abs(uv.y - mix(uv.x, 1.0 - uv.x, flip));
+		float seam = min(crack, min(uv.x, uv.y));
+		float damage = clamp(breaking_age / 6.0, 0.0, 1.0);
+		float lines = 1.0 - smoothstep(0.012, 0.035 + damage * 0.13, seam);
+		ALBEDO = mix(ALBEDO * (1.0 - damage * 0.52), vec3(0.12, 0.015, 0.028), lines * (0.55 + 0.45 * damage));
 	}
 }

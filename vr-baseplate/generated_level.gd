@@ -15,6 +15,17 @@ const BODY_PICKUP_RADIUS := 0.26
 const HAND_CONTACT_RADIUS := GIH_SIZE * 0.5 + 0.05
 const CONNECTOR_WIDTH := 3.0
 const CONNECTOR_DEPTH := 1.0
+const PASSAGE := preload("res://passage_altar.gd")
+const BREAK_SECONDS := 6.0
+const PASSAGE_WIDTH := 3.0
+const PASSAGE_GAP := 1.8
+var collapse_clock := 0.0
+var collapse_queue: Array[Dictionary] = []
+var collapsing: Array[Dictionary] = []
+var collapse_index := 0
+var passage_bounds: Array[AABB] = []
+var passage_tiles: Array[Node3D] = []
+var golden_required := 0
 const WALK_Y := 2.0
 const SPAWN_EMBLEM := preload("res://models/environment/Part65_diff.png")
 const BEACON_RADIUS := 4.0 * GRID.FOOT
@@ -129,10 +140,13 @@ func _ready() -> void:
 		var chaos_pillar: CHANCE_ALTAR = altar_order.pop_back()
 		chaos_pillar.set_script(CHAOS)
 		chaos_pillar.setup()
-	if not altar_order.is_empty() and forced_altar in ["Chance", "Echo", "Purgatory", "Protection"]:
+	if not altar_order.is_empty() and forced_altar in ["Chance", "Echo", "Passage", "Purgatory", "Protection"]:
 		var forced: CHANCE_ALTAR = altar_order.pop_back()
 		if forced_altar == "Echo":
 			forced.set_script(ECHO)
+			forced.setup()
+		elif forced_altar == "Passage":
+			forced.set_script(PASSAGE)
 			forced.setup()
 		elif forced_altar == "Protection":
 			configure_protection(forced)
@@ -144,13 +158,16 @@ func _ready() -> void:
 		var echo_weight := 2 if echo_allowed else 0
 		var purgatory_weight := 3 if purgatory_allowed and not purgatory else 0
 		var protection_weight := PROTECTION.WEIGHT if protection_allowed and not protection else 0
-		var roll := randi_range(1, 1 + echo_weight + purgatory_weight + protection_weight)
+		var roll := randi_range(1, 1 + 2 * echo_weight + purgatory_weight + protection_weight)
 		if roll == 1:
 			continue
 		if roll <= 1 + echo_weight:
 			altar.set_script(ECHO)
 			altar.setup()
-		elif roll <= 1 + echo_weight + protection_weight:
+		elif roll <= 1 + 2 * echo_weight:
+			altar.set_script(PASSAGE)
+			altar.setup()
+		elif roll <= 1 + 2 * echo_weight + protection_weight:
 			configure_protection(altar)
 		else:
 			altar.set_script(PURGATORY)
@@ -268,7 +285,7 @@ func install_spawn_emblem() -> void:
 
 
 func altar_slot_count() -> int:
-	var normal_slots := maxi(altar_count, 1) if forced_altar in ["Chance", "Echo", "Purgatory", "Protection"] else altar_count
+	var normal_slots := maxi(altar_count, 1) if forced_altar in ["Chance", "Echo", "Passage", "Purgatory", "Protection"] else altar_count
 	return normal_slots + int(chaos_spawn or forced_altar == "Chaos") + int(has_duality_slot())
 
 
@@ -1034,6 +1051,7 @@ func collect_in_bounds(bounds: AABB) -> void:
 
 func collect_matching(candidates: Dictionary, matches: Callable) -> void:
 	var collected := 0
+	var passage_gold := 0
 	var completed_tiles: Array[int] = []
 	for gem in candidates:
 		if gem.visible and not trihs.has(gem) and matches.call(gem):
@@ -1043,6 +1061,9 @@ func collect_matching(candidates: Dictionary, matches: Callable) -> void:
 				highlight_refresh = 0.0
 				highlight.hide()
 			drifting_pickups.erase(gem)
+			if gem.has_meta(&"passage_gold"):
+				passage_gold += 1
+				continue
 			collected += 1
 			if beacon_open:
 				var tile := gem.get_parent() as Node3D
@@ -1056,6 +1077,8 @@ func collect_matching(candidates: Dictionary, matches: Callable) -> void:
 					else:
 						fanny_pack_tiles[tile] = counts
 
+	if passage_gold > 0:
+		golden_gihs_collected.emit(passage_gold)
 	if collected == 0:
 		return
 	if beacon_open:
@@ -1063,7 +1086,7 @@ func collect_matching(candidates: Dictionary, matches: Callable) -> void:
 		golden_gihs_collected.emit(collected)
 		for gift_amount in completed_tiles:
 			fanny_pack_tile_completed.emit(gift_amount)
-		if golden_gihs_picked_up == required_gihs:
+		if golden_gihs_picked_up == golden_required:
 			all_golden_gihs_collected.emit()
 		return
 	total += collected
@@ -1076,6 +1099,7 @@ func open_beacon() -> void:
 	if beacon_open:
 		return
 	beacon_open = true
+	golden_required = pickups.size()
 	closest_gih = null
 	highlight.hide()
 	drifting_pickups.clear()
@@ -1291,3 +1315,162 @@ func scatter_pickups() -> void:
 		var offset := Vector3(randi_range(-100, 100), 0, randi_range(-100, 100)) * 0.005
 		gem.global_position += offset
 		gem.set_meta(&"rest_position", gem.position)
+
+
+static func collapse_half_time(level: int) -> float:
+	if level <= 5:
+		return 50.0 * pow(55.0 / 50.0, (level - 1.0) / 4.0)
+	var milestone := floori(level / 5.0)
+	var low := 50.0 + 2.5 * milestone * (milestone + 1)
+	return low * pow((low + (milestone + 1) * 5.0) / low, (level % 5) / 5.0)
+
+
+func schedule_collapse(level: int) -> void:
+	var ordered := route_tiles.duplicate()
+	ordered.sort_custom(func(a: Node3D, b: Node3D): return edge_distance(a) > edge_distance(b))
+	var half := collapse_half_time(level)
+	for i in ordered.size():
+		var fraction := float(i + 1) / ceili(ordered.size() / 2.0)
+		var warning_start := (half - BREAK_SECONDS) * pow(fraction, 1.25)
+		collapse_queue.append({"tile": ordered[i], "at": collapse_clock + warning_start})
+	sort_collapse_queue()
+
+
+func edge_distance(tile: Node3D) -> float:
+	return Vector2(tile.position.x, tile.position.z).length_squared()
+
+
+func sort_collapse_queue() -> void:
+	# Started entries stay out of the active queue when Passage adds new islands.
+	collapse_queue = collapse_queue.slice(collapse_index)
+	collapse_index = 0
+	collapse_queue.sort_custom(func(a: Dictionary, b: Dictionary): return a.at < b.at)
+
+
+func advance_collapse(delta: float) -> void:
+	collapse_clock += delta
+	while collapse_index < collapse_queue.size() and collapse_queue[collapse_index].at <= collapse_clock:
+		var entry := collapse_queue[collapse_index]
+		collapse_index += 1
+		collapsing.append(entry)
+	for i in range(collapsing.size() - 1, -1, -1):
+		var entry := collapsing[i]
+		var tile: Node3D = entry.tile
+		var elapsed: float = collapse_clock - entry.at
+		if elapsed + 0.000001 >= BREAK_SECONDS:
+			collapse_tile(tile)
+			collapsing.remove_at(i)
+			continue
+		for child in tile.get_children():
+			if child is StaticBody3D:
+				child.get_child(1).set_instance_shader_parameter("breaking_age", elapsed)
+
+
+func collapse_tile(tile: Node3D) -> void:
+	tile.hide()
+	fanny_pack_tiles.erase(tile)
+	for child in tile.get_children():
+		if child is StaticBody3D:
+			child.collision_layer = 0
+		elif child is CHANCE_ALTAR:
+			child.consume()
+			altars.erase(child)
+			child.get_child(0).collision_layer = 0
+		elif child.has_meta(&"rest_position"):
+			var rest: Vector3 = child.get_meta(&"rest_position")
+			var cell := pickup_cell(tile.to_global(rest))
+			if pickup_cells.has(cell):
+				pickup_cells[cell].erase(child)
+			drifting_pickups.erase(child)
+			trihs.erase(child)
+			child.hide()
+
+
+func generate_passage(level: int) -> int:
+	var wanted := maxi(1, roundi(route_tiles.size() / 3.0))
+	var surfaces: Array[AABB] = []
+	var edges := [[], [], [], []]
+	var directions := [Vector3.RIGHT, Vector3.BACK, Vector3.LEFT, Vector3.FORWARD]
+	for tile in $Chunks.get_children():
+		if not tile.visible:
+			continue
+		for body in tile.get_children():
+			if not body is StaticBody3D:
+				continue
+			var mesh := body.get_child(1) as MeshInstance3D
+			var bounds: AABB = mesh.global_transform * mesh.get_aabb()
+			surfaces.append(bounds)
+			if not route_tiles.has(tile) or minf(bounds.size.x, bounds.size.z) < 1.0:
+				continue
+			for i in 4:
+				edges[i].append(bounds)
+	for i in 4:
+		var direction: Vector3 = directions[i]
+		edges[i].sort_custom(func(a: AABB, b: AABB): return a.get_center().dot(direction) > b.get_center().dot(direction))
+	var built := 0
+	var group := 0
+	var cursor := [0, 0, 0, 0]
+	while built < wanted:
+		var added := false
+		for i in 4:
+			var side := (i + group) % 4
+			var outward: Vector3 = directions[side]
+			var tangent := outward.cross(Vector3.UP)
+			while cursor[side] < edges[side].size():
+				var edge: AABB = edges[side][cursor[side]]
+				cursor[side] += 1
+				var reach := absf(edge.size.dot(outward)) * 0.5
+				var anchor := edge.get_center() + outward * (reach + PASSAGE_GAP + PASSAGE_WIDTH * 0.5)
+				anchor.y = edge.end.y
+				if not passage_clear(anchor, surfaces):
+					continue
+				var count := mini(wanted - built, randi_range(1, 4))
+				for j in count:
+					var position := anchor + tangent * (float(j) * PASSAGE_WIDTH)
+					if not passage_clear(position, surfaces):
+						break
+					add_passage_tile(position, level)
+					built += 1
+				added = true
+				break
+			if built >= wanted:
+				break
+		if not added:
+			break
+		group += 1
+	sort_collapse_queue()
+	return built
+
+
+func passage_clear(point: Vector3, surfaces: Array[AABB]) -> bool:
+	var space := AABB(point + Vector3(-1.49, -0.46, -1.49), Vector3(2.98, 2.5, 2.98))
+	for bounds in surfaces:
+		if space.intersects(bounds.grow(0.05)):
+			return false
+	for bounds in passage_bounds:
+		if space.intersects(bounds):
+			return false
+	return true
+
+
+func add_passage_tile(world_point: Vector3, level: int) -> void:
+	var tile := tile_at("Passage", to_local(world_point) / TILE_FOOT, Vector3.RIGHT)
+	slab(tile, 0, 0, WALK_Y, PASSAGE_WIDTH / TILE_FOOT.x, PASSAGE_WIDTH / TILE_FOOT.z)
+	passage_tiles.append(tile)
+	passage_bounds.append(AABB(world_point + Vector3(-1.5, -0.46, -1.5), Vector3(3.0, 2.5, 3.0)))
+	tint_fanny_pack_tile(tile, PASSAGE.PILLAR_COLOR)
+	for offset in [Vector3.ZERO, Vector3(-0.85, 0, -0.85), Vector3(-0.85, 0, 0.85), Vector3(0.85, 0, -0.85), Vector3(0.85, 0, 0.85)]:
+		var gem := gih(tile, offset / TILE_FOOT)
+		pickups.pop_back()
+		gem.set_meta(&"passage_gold", true)
+		var visual := gem.get_child(0) as MeshInstance3D
+		visual.mesh = golden_gih_mesh
+		visual.material_override = golden_gih_material
+		var glow := visual.get_child(0) as MeshInstance3D
+		glow.material_override = golden_glow
+		glow.show()
+		var cell := pickup_cell(gem.global_position)
+		if not pickup_cells.has(cell):
+			pickup_cells[cell] = []
+		pickup_cells[cell].append(gem)
+	collapse_queue.append({"tile": tile, "at": collapse_clock + 20.0 + level * 2.0})

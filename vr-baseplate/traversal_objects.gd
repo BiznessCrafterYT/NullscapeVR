@@ -143,6 +143,8 @@ func points_for(kind: StringName) -> PackedVector3Array:
 
 
 func place_one(tile: Node3D, kind: StringName) -> bool:
+	if not tile.visible:
+		return false
 	var radius: float = object_size(kind) * 0.5
 	var points := points_for(kind)
 	var shuffled := range(points.size())
