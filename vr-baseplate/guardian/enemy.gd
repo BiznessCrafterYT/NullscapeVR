@@ -14,7 +14,7 @@ const BULLET_SPEED := 8.0
 const BULLET_LIFETIME := 4.0
 const DASH_TIME := 0.28
 const VOLLEY_INTERVAL := 3.0
-const SHOT_INTERVAL := 0.75
+const SHOT_INTERVAL := 0.3
 
 var shotgun := false
 var enraged := false
