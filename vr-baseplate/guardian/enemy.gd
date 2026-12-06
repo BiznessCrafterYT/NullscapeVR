@@ -10,20 +10,25 @@ const SHOTGUN_SHOT := preload("res://guardian/Patch5_Guardian_Shotgun.ogg")
 const COLLIDE := preload("res://guardian/Patch5_Guardian_BulletCollide.ogg")
 const FACING := preload("res://enemy_facing.gd")
 const BULLET_RADIUS := 0.12
-const BULLET_SPEED := 8.0
+const BULLET_SPEED := 4.0
 const BULLET_LIFETIME := 4.0
 const DASH_TIME := 0.28
-const VOLLEY_INTERVAL := 3.0
-const SHOT_INTERVAL := 0.3
+const DASH_RADIUS := 4.0
+const MIN_DASH_HEIGHT := 2.0
+const OPENING_DELAY := 8.0
+const VOLLEY_INTERVAL := 6.0
+const SHOT_INTERVAL := 0.35
+const ENRAGED_SHOT_INTERVAL := 0.2
 
 var shotgun := false
 var enraged := false
-var remaining := 1.0
+var remaining := OPENING_DELAY
+var opening_dash := true
 var dash_left := 0.0
 var shots_pending := 0
 var next_shot := 0.0
 var dash_from := Vector3.ZERO
-var dash_direction := Vector3.FORWARD
+var dash_offset := Vector3.UP * DASH_RADIUS
 var animation_time := 0.0
 var animation_frames := 60
 var sprite := Sprite3D.new()
@@ -67,6 +72,8 @@ func enrage() -> void:
 	if enraged:
 		return
 	enraged = true
+	if shots_pending > 0:
+		next_shot *= ENRAGED_SHOT_INTERVAL / SHOT_INTERVAL
 	set_art(RAGE, 59)
 	play_cue(ENRAGES.pick_random(), global_position)
 
@@ -77,29 +84,43 @@ func advance(delta: float, player: Vector3, velocity: Vector3, probes: PackedVec
 	var elapsed := delta * speed_factor()
 	if dash_left > 0.0:
 		dash_left = maxf(0.0, dash_left - elapsed)
-		var destination := player + dash_direction * 2.0
+		var destination := player + dash_offset
 		global_position = dash_from.lerp(destination, smoothstep(0.0, DASH_TIME, DASH_TIME - dash_left))
 		if dash_left == 0.0:
 			shoot(player, velocity, true)
 			shots_pending = 2
-			next_shot = SHOT_INTERVAL
+			next_shot = shot_interval()
 			remaining = VOLLEY_INTERVAL
 	else:
 		if shots_pending > 0:
-			next_shot -= elapsed
+			next_shot -= delta
 			while shots_pending > 0 and next_shot <= 0.000001:
 				shoot(player, velocity, false)
 				shots_pending -= 1
-				next_shot += SHOT_INTERVAL
-		remaining -= elapsed
-		if remaining <= 0.0:
+				next_shot += shot_interval()
+		remaining -= delta if opening_dash else elapsed
+		if remaining <= 0.000001:
+			opening_dash = false
 			dash_from = global_position
-			dash_direction = player.direction_to(dash_from)
-			if dash_direction.is_zero_approx():
-				dash_direction = Vector3.FORWARD
+			dash_offset = approach_offset(dash_from - player)
 			dash_left = DASH_TIME
 			play_cue(MOVES.pick_random(), global_position)
 	return hit
+
+
+func shot_interval() -> float:
+	return ENRAGED_SHOT_INTERVAL if enraged else SHOT_INTERVAL
+
+
+static func approach_offset(from_player: Vector3) -> Vector3:
+	var direction := from_player.normalized()
+	if direction.y * DASH_RADIUS >= MIN_DASH_HEIGHT:
+		return direction * DASH_RADIUS
+	var horizontal := Vector3(direction.x, 0.0, direction.z).normalized()
+	if horizontal.is_zero_approx():
+		horizontal = Vector3.FORWARD
+	var horizontal_radius := sqrt(DASH_RADIUS ** 2 - MIN_DASH_HEIGHT ** 2)
+	return horizontal * horizontal_radius + Vector3.UP * MIN_DASH_HEIGHT
 
 
 func shoot(player: Vector3, velocity: Vector3, first_shot: bool) -> void:
@@ -110,7 +131,7 @@ func shoot(player: Vector3, velocity: Vector3, first_shot: bool) -> void:
 	var travel := global_position.distance_to(player) / speed
 	var direction := global_position.direction_to(player + velocity * minf(travel, 0.65))
 	if direction.is_zero_approx():
-		direction = -dash_direction
+		direction = -dash_offset.normalized()
 	spawn_bullet(direction * speed)
 	if not spread_shot:
 		return
