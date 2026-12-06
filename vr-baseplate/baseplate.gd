@@ -59,7 +59,10 @@ const GRINDRAILS := preload("res://grindrails.gd")
 var grindrails: GRINDRAILS
 const RADAR := preload("res://radar.gd")
 var radar: RADAR
+const HAND_LOSS_FX := preload("res://hand_loss_fx.gd")
 const TRAVERSAL_UPGRADES := {
+	&"high_pain_tolerance": {"title": "High Pain Tolerance", "detail": "Survive certain hand hits by losing the hand for the level", "minimum": 8, "cost": 225},
+	&"nano_fiber": {"title": "Nano-Fiber", "detail": "Each shield protects your body and each hand separately", "minimum": 28, "cost": 450},
 	&"radar": {"title": "Radar", "detail": "Highlights Gihs within 8 m", "cost": 125},
 	&"radar_enemies": {"title": "Radar Module: Enemies", "detail": "Marks trackable enemies", "cost": 150},
 	&"radar_altars": {"title": "Radar Module: Altars", "detail": "Pulses available Altars every 12 s", "cost": 250},
@@ -90,6 +93,8 @@ const NEGATIVE_CHANCE_EFFECTS := [&"yield_minus", &"all_flesh", &"martpocalypse"
 var fields: VOID_FIELDS
 const NORMAL_STATE := [&"normal_stacks",&"savory_since",&"husk_curses",&"more_trihs",&"bigger_trihs",&"more_ringing",&"mighty_gong",&"concussion_curse",&"lower_gravity",&"higher_gravity",&"odds_curse",&"jackpot_curse"]
 var shields:= 0
+var hand_shields := [0, 0]
+var hand_shield_invincibility := [0.0, 0.0]
 var level_start_golden_gihs := 0
 # Class and Wish systems can update these when implemented.
 var wish_charges := 0
@@ -301,7 +306,7 @@ func _ready() -> void :
 		var shell:= MeshInstance3D.new()
 		shell.mesh = hand_visuals[i].mesh
 		shell.scale = Vector3.ONE * 1.14
-		shell.material_override = shield_material
+		shell.material_override = shield_material.duplicate()
 		shell.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		hand_visuals[i].add_child(shell)
 		shell.hide()
@@ -1046,6 +1051,8 @@ func enter_level() -> void :
 	geometry.beacon_mirage = normal_stacks.has(&"beacon_mirage")
 	barrier_hits = barrier_stacks
 	shields = int(shield_upgrade)
+	hand_shields.fill(shields)
+	hand_shield_invincibility.fill(0.0)
 	update_shield_visuals()
 	if savory_since >= 0:
 		golden_multiplier += 0.15 + 0.05 * floori((level_number - savory_since) / 5.0)
@@ -1618,6 +1625,8 @@ func chance_effects() -> Array[StringName]:
 
 func update_altar(delta: float, pressed: bool, wished := false) -> void :
 	shield_invincibility = maxf(0.0, shield_invincibility - delta)
+	for i in 2:
+		hand_shield_invincibility[i] = maxf(0.0, hand_shield_invincibility[i] - delta)
 	var previous:= nearby_altar
 	nearby_altar = null
 	var best:= CHANCE_ALTAR.ACTIVATION_RADIUS ** 2
@@ -1825,31 +1834,106 @@ func apply_chance_effect(effect: StringName, origin: Vector3, source_tile: Node3
 	return ""
 
 
-func update_shield_visuals() -> void :
-	if shields > 0:
-		var color: Color = SHIELD_COLORS[mini(shields, 5) - 1]
-		shield_material.albedo_color = color
-		shield_material.emission = color
-	for shell in shield_shells:
-		shell.visible = shields > 0
+func update_shield_visuals() -> void:
+	var split := traversal_upgrades.has(&"nano_fiber")
+	for i in shield_shells.size():
+		var shell := shield_shells[i]
+		var count: int = hand_shields[i] if split else shields
+		shell.visible = count > 0
+		if count > 0:
+			var color: Color = SHIELD_COLORS[mini(count, 5) - 1]
+			var surface := shell.material_override as StandardMaterial3D
+			surface.albedo_color = color
+			surface.emission = color
 
 
 func grant_shield() -> void:
 	shields += 1
+	for i in 2:
+		hand_shields[i] += 1
 	update_shield_visuals()
 
 
-func shield_blocks_hit() -> bool:
+func shield_blocks_hit(hand := -1) -> bool:
 	if spirit_form_active:
 		return false
-	if shield_invincibility > 0.0:
-		return true
-	if shields == 0:
-		return false
-	shields -= 1
-	shield_invincibility = 0.5
+	if hand >= 0 and traversal_upgrades.has(&"nano_fiber"):
+		if hand_shield_invincibility[hand] > 0.0:
+			return true
+		if hand_shields[hand] == 0:
+			return false
+		hand_shields[hand] -= 1
+		hand_shield_invincibility[hand] = 0.5
+	else:
+		if shield_invincibility > 0.0:
+			return true
+		if shields == 0:
+			return false
+		shields -= 1
+		shield_invincibility = 0.5
 	update_shield_visuals()
 	return true
+
+
+func sphere_probe_hits(probes: PackedVector3Array, center: Vector3, radius: float) -> Dictionary:
+	var contacts := {}
+	for i in probes.size():
+		if probes[i].distance_squared_to(center) <= radius ** 2:
+			contacts[i] = Vector3.ZERO
+	return contacts
+
+
+func damage_is_lethal(contacts: Dictionary, parts: PackedInt32Array, cause: StringName = &"",
+		use_shield := true, springer: SPRINGER = null) -> bool:
+	var by_part := {}
+	for probe in contacts:
+		by_part[parts[probe]] = contacts[probe]
+	for part in [-1, 0, 1]:
+		if not by_part.has(part) or (part >= 0 and port.lost_hands[part]):
+			continue
+		if use_shield and shield_blocks_hit(part):
+			continue
+		if part < 0 or cause == &"" or not traversal_upgrades.has(&"high_pain_tolerance"):
+			return true
+		lose_hand(part, cause, by_part[part], springer)
+	return false
+
+
+func lose_hand(index: int, cause: StringName, direction: Vector3, springer: SPRINGER) -> void:
+	var hand := hand_visuals[index]
+	if cause in [&"springer", &"mart", &"baby", &"guardian"]:
+		var effect := HAND_LOSS_FX.new()
+		effect.cause = cause
+		effect.mesh = hand.mesh
+		effect.material_override = hand.material_override
+		effect.velocity = direction.normalized() * 8.0
+		var transform := hand.global_transform
+		if cause == &"springer":
+			var pos := transform.origin
+			var query := PhysicsRayQueryParameters3D.create(pos + Vector3.UP * 0.25, pos - Vector3.UP * 5.0, 1, [springer.get_rid()])
+			var tile := get_world_3d().direct_space_state.intersect_ray(query)
+			if not tile.is_empty():
+				transform.origin = tile.position + Vector3.UP * 0.016
+		geometry.add_child(effect)
+		if cause == &"springer":
+			effect.global_position = transform.origin
+		else:
+			effect.global_transform = transform
+			if cause == &"mart":
+				effect.basis = Basis.IDENTITY
+	port.lost_hands[index] = true
+	port.tracked[index] = false
+	var follower: CharacterBody3D = port.left_hand_follower if index == 0 else port.right_hand_follower
+	follower.collision_mask = 0
+	hand.hide()
+	port.springer_anchors[index] = null
+	clear_tria(index)
+	if port.patch_hand == index:
+		port.patch_hand = -1
+	if is_instance_valid(grindrails) and grindrails.active_hand == index:
+		grindrails.detach()
+	if is_instance_valid(medal) and medal.holder == index:
+		medal.release(rig.velocity)
 
 
 func make_intermission(lobby:= false, game_over:= false) -> void :
@@ -1930,6 +2014,9 @@ func discard_geometry() -> void :
 	golden_multiplier = float(INITIAL_GOLDEN_MULTIPLIER) + business_stacks * 0.25
 	mart_altar_speed = 1.0
 	shields = 0
+	hand_shields.fill(0)
+	hand_shield_invincibility.fill(0.0)
+	port.lost_hands.fill(false)
 	update_shield_visuals()
 	shield_invincibility = 0.0
 	concussion_remaining = 0.0
@@ -1981,7 +2068,7 @@ func update_medal_grab(delta: float) -> bool:
 		if i == 0 and not booster_upgrades.has(&"shark_tail"):
 			pressed = 0
 		var pose := hand.get_pose()
-		var tracked: bool = hand.get_is_active() and pose != null and pose.tracking_confidence != XRPose.XR_TRACKING_CONFIDENCE_NONE
+		var tracked: bool = not port.lost_hands[i] and hand.get_is_active() and pose != null and pose.tracking_confidence != XRPose.XR_TRACKING_CONFIDENCE_NONE
 		var touching := tracked and medal.touches_hand(hand_visuals[i].global_position, HAND_SIZE.x * 0.5)
 		hovering = hovering or touching
 		var tracked_motion := tracking_origin.global_basis * ((hand.position - previous_medal_hands[i]) / delta)
@@ -2237,7 +2324,7 @@ func update_tracking(delta: float, medal_blocks_abilities: bool) -> void :
 	for index in hands.size():
 		var hand:= hands[index]
 		var pose_data:= hand.get_pose()
-		hand_visuals[index].visible = hand.get_is_active() and pose_data != null and pose_data.tracking_confidence != XRPose.XR_TRACKING_CONFIDENCE_NONE
+		hand_visuals[index].visible = not port.lost_hands[index] and hand.get_is_active() and pose_data != null and pose_data.tracking_confidence != XRPose.XR_TRACKING_CONFIDENCE_NONE
 		if hand.get_is_active() and pose_data != null and pose_data.has_tracking_data and hand.global_position.y > head.global_position.y:
 			raised_hands += 1
 	just_raised = not arms_up and raised_hands == hands.size()
@@ -2464,7 +2551,7 @@ func spawn_springer(near: Vector3, size_multiplier: float) -> void:
 	springers.append(enemy)
 
 
-func update_springers(delta: float, probes: PackedVector3Array, waist: Vector3) -> bool:
+func update_springers(delta: float, probes: PackedVector3Array, waist: Vector3, parts: PackedInt32Array) -> bool:
 	var airborne_flesh := normal_stacks.has(&"airborne_flesh")
 	var duration := 1.5 if level_number >= 28 else 1.0
 	for springer in springers:
@@ -2479,12 +2566,13 @@ func update_springers(delta: float, probes: PackedVector3Array, waist: Vector3) 
 				for tile in infection.nearby(springer.global_position, 0.16):
 					if infection.immune_until.get(tile, 0.0) <= infection.clock:
 						infection.infect_tile(tile, 1, duration)
-			for point in probes:
-				if springer.impact_contains(point):
-					if not shield_blocks_hit():
-						end_run(&"springer_kill")
-						return true
-					break
+			var contacts := {}
+			for i in probes.size():
+				if springer.impact_contains(probes[i]):
+					contacts[i] = Vector3.ZERO
+			if damage_is_lethal(contacts, parts, &"springer", true, springer):
+				end_run(&"springer_kill")
+				return true
 		for wave in springer.advance_waves(delta, probes):
 			if springer.infected and infection and infection.infect_player(1, duration):
 				apply_jump_upgrades()
@@ -2509,17 +2597,23 @@ func update_level(delta: float) -> void :
 	probes.append(waist)
 	probes.append(feet)
 	var hand_probes:= PackedVector3Array()
-	for hand in hand_visuals:
-		if hand.visible:
-			hand_probes.append(hand.global_position)
-	var body_probes:= probes.duplicate()
+	var parts := PackedInt32Array([-1, -1, -1])
+	for i in hand_visuals.size():
+		if hand_visuals[i].visible:
+			hand_probes.append(hand_visuals[i].global_position)
+			parts.append(i)
+	var body_probes := probes.duplicate()
 	probes.append_array(hand_probes)
 	for guardian in guardians:
-		if guardian.advance(delta, waist, rig.velocity, probes) and not shield_blocks_hit():
+		var contacts := {}
+		guardian.advance(delta, waist, rig.velocity, probes, contacts)
+		if damage_is_lethal(contacts, parts, &"guardian"):
 			end_run(&"")
 			return
 	for baby in babies:
-		if baby.advance(delta, waist, probes) and not shield_blocks_hit():
+		var contacts := {}
+		baby.advance(delta, waist, probes, contacts)
+		if damage_is_lethal(contacts, parts, &"baby"):
 			end_run(&"")
 			return
 	for enemy in icbms:
@@ -2533,31 +2627,46 @@ func update_level(delta: float) -> void :
 				if is_instance_valid(voice):
 					voice.play(playback)
 				return
-	if update_springers(delta, probes, waist):
+	if update_springers(delta, probes, waist, parts):
 		return
 	for cadence in cadences:
-		if cadence.advance(delta, waist, probes) and not shield_blocks_hit():
+		var contacts := {}
+		if cadence.advance(delta, waist, probes, contacts) and damage_is_lethal(contacts, parts):
 			end_run(&"cadence_death")
 			return
 	if traversal and update_traversal(delta, probes, waist):
 		return
 	if geometry.protection and geometry.protection.step_bubble(delta, probes):
 		grant_shield()
-	if husk and husk.advance(delta, head.global_position, hand_visuals[0].global_position, hand_visuals[1].global_position, probes) and not shield_blocks_hit():
-		end_run(&"husk_death")
-		return
+	if husk:
+		var contacts := {}
+		if husk.advance(delta, head.global_position, hand_visuals[0].global_position, hand_visuals[1].global_position, probes, contacts) and damage_is_lethal(contacts, parts):
+			end_run(&"husk_death")
+			return
 	update_spawn_pad(delta)
 	if greater_owned.has(&"void_implosions") and geometry.required_gihs > 0 and geometry.total * 10 >= geometry.required_gihs * 9:
 		if fields == null:
 			fields = VOID_FIELDS.new()
 			fields.volatile = normal_stacks.has(&"volatile_implosions")
 			geometry.add_child(fields)
-		for hit in fields.step(delta,head.global_position):
-			if not spend_barrier():
+		var implosions: Array[Dictionary] = []
+		fields.step(delta, head.global_position, probes, implosions)
+		for hit in implosions:
+			if hit.keys().all(func(probe): return parts[probe] >= 0 and port.lost_hands[parts[probe]]):
+				continue
+			if not spend_barrier() and damage_is_lethal(hit, parts, &"implosion", false):
 				end_run(&"")
 				return
+	hand_probes.clear()
+	var trih_parts := PackedInt32Array([-1, -1, -1])
+	for i in hand_visuals.size():
+		if hand_visuals[i].visible:
+			hand_probes.append(hand_visuals[i].global_position)
+			trih_parts.append(i)
 	for hit in geometry.trigger_trihs(body_probes, hand_probes):
-		if not spend_barrier() and not shield_blocks_hit():
+		if hit.keys().all(func(probe): return trih_parts[probe] >= 0 and port.lost_hands[trih_parts[probe]]):
+			continue
+		if not spend_barrier() and damage_is_lethal(hit, trih_parts, &"trih"):
 			end_run(&"trih_explosion")
 			return
 		$SoundEffects.play_cue(&"trih_explosion")
@@ -2570,18 +2679,29 @@ func update_level(delta: float) -> void :
 			apply_jump_upgrades()
 	for enemy in telefraggers:
 		enemy.advance(delta, waist, - head.global_basis.z, rig.velocity.length())
-		for probe in probes:
-			if enemy.global_position.distance_squared_to(probe) <= TELEFRAGGER.RADIUS ** 2 and not shield_blocks_hit():
-				end_run(&"player_death")
-				return
+		if damage_is_lethal(sphere_probe_hits(probes, enemy.global_position, TELEFRAGGER.RADIUS), parts):
+			end_run(&"player_death")
+			return
 	for red in red_marts:
-		if red.advance(delta, waist, probes) and not shield_blocks_hit():
+		var contacts := {}
+		if red.advance(delta, waist, probes, contacts) and damage_is_lethal(contacts, parts):
 			end_run(&"")
 			red.explosion.play()
 			return
-	if not marts.is_empty() and update_marts(delta, waist, probes) and not shield_blocks_hit():
-		end_run(&"mart_death")
-		return
+	if not marts.is_empty():
+		update_marts(delta, waist)
+		for mart in marts:
+			if damage_is_lethal(sphere_probe_hits(probes, mart.global_position, mart.radius()), parts, &"mart"):
+				end_run(&"mart_death")
+				return
+	probes = body_probes.duplicate()
+	parts = PackedInt32Array([-1, -1, -1])
+	hand_probes.clear()
+	for i in hand_visuals.size():
+		if hand_visuals[i].visible:
+			hand_probes.append(hand_visuals[i].global_position)
+			parts.append(i)
+	probes.append_array(hand_probes)
 	for bell in bells:
 		bell.advance(delta, feet, rig.velocity, - head.global_basis.z)
 		if bell_death_elapsed >= 0.0:
@@ -2591,7 +2711,12 @@ func update_level(delta: float) -> void :
 			infection.cleanse(bell.global_position + Vector3.UP * bell.sprite_height(), BELL.GONG_RADIUS)
 		match contact:
 			BELL.Contact.FATAL:
-				if not shield_blocks_hit():
+				var contacts := {}
+				var bounds: AABB = bell.gift_bounds().grow(0.055)
+				for i in probes.size():
+					if bounds.has_point(probes[i]):
+						contacts[i] = Vector3.ZERO
+				if damage_is_lethal(contacts, parts):
 					start_bell_death()
 					return
 			BELL.Contact.RING:
@@ -2671,7 +2796,7 @@ func enemy_touches_bell(bell: Node3D) -> bool:
 	return false
 
 
-func update_marts(delta: float, target: Vector3, probes: PackedVector3Array) -> bool:
+func update_marts(delta: float, target: Vector3) -> void:
 	for mart in marts:
 		mart.advance(delta, target, rig.is_on_floor(), arms_up, just_raised)
 	for i in range(marts.size() - 1, -1, -1):
@@ -2689,12 +2814,6 @@ func update_marts(delta: float, target: Vector3, probes: PackedVector3Array) -> 
 			loser.hide()
 			loser.queue_free()
 			break
-	for mart in marts:
-		for probe in probes:
-			if mart.global_position.distance_to(probe) <= mart.radius():
-				return true
-	return false
-
 
 func update_gih_wrist() -> void :
 	var wrist:= gih_wrist

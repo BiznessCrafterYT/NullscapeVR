@@ -57,8 +57,8 @@ func set_art(texture: Texture2D, frames: int) -> void:
 	sprite.texture = texture
 
 
-func advance(delta: float, aim: Vector3, probes: PackedVector3Array) -> bool:
-	var hit := touches(global_position, global_position, probes)
+func advance(delta: float, aim: Vector3, probes: PackedVector3Array, contacts: Dictionary = {}) -> bool:
+	var hit := touches(global_position, global_position, probes, contacts)
 	while delta > 0.0:
 		var step := minf(delta, remaining)
 		remaining = maxf(0.0, remaining - step)
@@ -68,7 +68,7 @@ func advance(delta: float, aim: Vector3, probes: PackedVector3Array) -> bool:
 		if phase == Phase.DASH:
 			var plan := plans[dash_index]
 			global_position = plan.start.lerp(plan.finish, dash_progress(progress))
-			hit = touches(before, global_position, probes) or hit
+			hit = touches(before, global_position, probes, contacts) or hit
 		elif phase == Phase.LOCK and remaining <= 0.15 and sprite.texture != TRANSITION:
 			set_art(TRANSITION, 4)
 		sprite.frame = mini(sprite.hframes - 1, int(progress * sprite.hframes))
@@ -108,11 +108,14 @@ static func dash_progress(progress: float) -> float:
 	return (initial - (x * log(x) - x)) / (initial + 1.0)
 
 
-func touches(from: Vector3, to: Vector3, probes: PackedVector3Array) -> bool:
-	for point in probes:
+func touches(from: Vector3, to: Vector3, probes: PackedVector3Array, contacts: Dictionary = {}) -> bool:
+	var hit := false
+	for i in probes.size():
+		var point := probes[i]
 		if point.distance_squared_to(Geometry3D.get_closest_point_to_segment(point, from, to)) <= (RADIUS * size_factor()) ** 2:
-			return true
-	return false
+			contacts[i] = Vector3.ZERO
+			hit = true
+	return hit
 
 
 func begin_lock(aim: Vector3) -> void:

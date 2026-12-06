@@ -58,7 +58,7 @@ func pair_at(t: float) -> PackedVector3Array:
 	var weight:= clampf((t - timestamps[lo]) / maxf(1e-06, timestamps[hi] - timestamps[lo]), 0, 1)
 	return PackedVector3Array([pairs[lo][0].lerp(pairs[hi][0], weight), pairs[lo][1].lerp(pairs[hi][1], weight)])
 
-func segment(visual: MeshInstance3D, a: Vector3, b: Vector3, probes: PackedVector3Array) -> bool:
+func segment(visual: MeshInstance3D, a: Vector3, b: Vector3, probes: PackedVector3Array, contacts: Dictionary = {}) -> bool:
 
 	var stretch:= Vector3(1, base_height * height_scale / (2.0 * RADIUS), 1)
 	var mid:= (a + b) * 0.5
@@ -68,12 +68,14 @@ func segment(visual: MeshInstance3D, a: Vector3, b: Vector3, probes: PackedVecto
 	mesh.height = half.length() * 2.0 + RADIUS * 2.0
 	visual.global_transform = Transform3D(Basis(Quaternion(Vector3.UP, axis)).scaled(stretch), mid)
 	visual.show()
-	for probe in probes:
-		var local:= (probe - mid) / stretch
+	var hit := false
+	for i in probes.size():
+		var local := (probes[i] - mid) / stretch
 		var nearest:= axis * clampf(local.dot(axis), - half.length(), half.length())
 		if local.distance_squared_to(nearest) <= RADIUS * RADIUS:
-			return true
-	return false
+			contacts[i] = Vector3.ZERO
+			hit = true
+	return hit
 
 func sound(at: Node3D, stream: AudioStream, looping: bool) -> void :
 	var audio:= AudioStreamPlayer3D.new()
@@ -84,7 +86,7 @@ func sound(at: Node3D, stream: AudioStream, looping: bool) -> void :
 		audio.finished.connect(audio.queue_free)
 	audio.play()
 
-func advance(delta: float, head: Vector3, left: Vector3, right: Vector3, probes: PackedVector3Array) -> bool:
+func advance(delta: float, head: Vector3, left: Vector3, right: Vector3, probes: PackedVector3Array, contacts: Dictionary = {}) -> bool:
 	if not initialized:
 		initial = PackedVector3Array([head, left, right])
 		initialized = true
@@ -118,8 +120,8 @@ func advance(delta: float, head: Vector3, left: Vector3, right: Vector3, probes:
 		if not body.visible:
 			warning.hide()
 			sound(body, loop_stream, true)
-		hit = segment(body, pair[0], pair[1], probes) or hit
+		hit = segment(body, pair[0], pair[1], probes, contacts) or hit
 		if express and i > 0:
-			hit = segment(links[i - 1], previous, midpoint, probes) or hit
+			hit = segment(links[i - 1], previous, midpoint, probes, contacts) or hit
 		previous = midpoint
 	return hit

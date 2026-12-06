@@ -34,7 +34,7 @@ func _ready() -> void:
 		circles.append(circle)
 	hide()
 
-func step(delta: float, player: Vector3) -> int:
+func step(delta: float, player: Vector3, probes := PackedVector3Array(), contacts: Array[Dictionary] = []) -> int:
 	if not visible:
 		var angle := randf()*TAU
 		for i in spheres.size():
@@ -54,6 +54,13 @@ func step(delta: float, player: Vector3) -> int:
 		if direction.length_squared() <= radius*radius: hits += 1
 	inside = hits > 0
 	if age >= (4.0 if volatile else 4.5):
+		for sphere in spheres:
+			var affected := {}
+			for i in probes.size():
+				if probes[i].distance_squared_to(sphere.global_position) <= radius ** 2:
+					affected[i] = Vector3.ZERO
+			if not affected.is_empty():
+				contacts.append(affected)
 		inside = false
 		hide()
 		return hits

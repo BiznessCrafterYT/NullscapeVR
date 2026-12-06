@@ -3,6 +3,7 @@ extends "res://gorilla/player.gd"
 signal air_jump_used(charges_before: int)
 signal helmet_bonk_cleared
 
+var lost_hands := [false, false]
 var tracked:= [false, false]
 var grip_held:= [false, false]
 var patch_grip_index := -1
@@ -64,7 +65,7 @@ func step(delta: float, quick_drop: bool = false, forward_boost: bool = false, f
 		var follower:= left_hand_follower if i == 0 else right_hand_follower
 		var controller:= target.get_parent() as XRController3D
 		var pose:= controller.get_pose()
-		var active: bool = controller.get_is_active() and pose != null and pose.tracking_confidence != XRPose.XR_TRACKING_CONFIDENCE_NONE
+		var active: bool = not lost_hands[i] and controller.get_is_active() and pose != null and pose.tracking_confidence != XRPose.XR_TRACKING_CONFIDENCE_NONE
 		if active and not tracked[i]:
 			follower.global_position = target.global_position
 		follower.collision_mask = 1 if active else 0

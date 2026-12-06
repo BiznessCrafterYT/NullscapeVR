@@ -981,21 +981,26 @@ func remove_all_trihs() -> void:
 		remove_trih(gem)
 
 
-func trigger_trihs(body_probes: PackedVector3Array, hands: PackedVector3Array) -> int:
+func trigger_trihs(body_probes: PackedVector3Array, hands: PackedVector3Array) -> Array[Dictionary]:
 	var candidates := {}
-	var hits := 0
-	for index in 2:
-		var probes := body_probes if index == 0 else hands
-		var radius := (BODY_PICKUP_RADIUS if index == 0 else HAND_CONTACT_RADIUS) + GIH_SIZE * 0.5 * (trih_scale - 1.0)
-		for probe: Vector3 in probes:
-			candidates.clear()
-			query_pickup_cells(AABB(probe, Vector3.ZERO).grow(radius), candidates)
-			for gem: Node3D in candidates:
-				if trihs.has(gem) and gem.global_position.distance_squared_to(probe) <= radius * radius:
-					remove_trih(gem)
-					hits += 1
+	var touched := {}
+	var probes := body_probes.duplicate()
+	probes.append_array(hands)
+	for i in probes.size():
+		var probe := probes[i]
+		var radius := (BODY_PICKUP_RADIUS if i < body_probes.size() else HAND_CONTACT_RADIUS) + GIH_SIZE * 0.5 * (trih_scale - 1.0)
+		candidates.clear()
+		query_pickup_cells(AABB(probe, Vector3.ZERO).grow(radius), candidates)
+		for gem: Node3D in candidates:
+			if trihs.has(gem) and gem.global_position.distance_squared_to(probe) <= radius * radius:
+				if not touched.has(gem):
+					touched[gem] = {}
+				touched[gem][i] = Vector3.ZERO
+	var hits: Array[Dictionary] = []
+	for gem in touched:
+		hits.append(touched[gem])
+		remove_trih(gem)
 	return hits
-
 
 func collect_near(body_probes: PackedVector3Array, hands: PackedVector3Array,
 		radius_multiplier: float, delta: float, magnet_bonus := 0.0) -> void:

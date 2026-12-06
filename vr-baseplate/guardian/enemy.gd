@@ -80,9 +80,9 @@ func enrage() -> void:
 	play_cue(ENRAGES.pick_random(), global_position)
 
 
-func advance(delta: float, player: Vector3, velocity: Vector3, probes: PackedVector3Array) -> bool:
+func advance(delta: float, player: Vector3, velocity: Vector3, probes: PackedVector3Array, contacts: Dictionary = {}) -> bool:
 	var space := get_world_3d().direct_space_state
-	var hit := advance_projectiles(delta, probes, space)
+	var hit := advance_projectiles(delta, probes, space, contacts)
 	var elapsed := delta * speed_factor()
 	if dash_left > 0.0:
 		dash_left = maxf(0.0, dash_left - elapsed)
@@ -161,7 +161,7 @@ func spawn_bullet(velocity: Vector3) -> void:
 	projectiles.append({"body": bullet, "trail": trail, "velocity": velocity, "time": BULLET_LIFETIME})
 
 
-func advance_projectiles(delta: float, probes: PackedVector3Array, space: PhysicsDirectSpaceState3D) -> bool:
+func advance_projectiles(delta: float, probes: PackedVector3Array, space: PhysicsDirectSpaceState3D, contacts: Dictionary = {}) -> bool:
 	var player_hit := false
 	var query := PhysicsShapeQueryParameters3D.new()
 	query.shape = bullet_shape
@@ -178,10 +178,11 @@ func advance_projectiles(delta: float, probes: PackedVector3Array, space: Physic
 		var finish := start + motion * fraction
 		var touched := false
 		if not inside:
-			for probe in probes:
+			for i_probe in probes.size():
+				var probe := probes[i_probe]
 				if probe.distance_squared_to(Geometry3D.get_closest_point_to_segment(probe, start, finish)) <= BULLET_RADIUS ** 2:
+					contacts[i_probe] = shot.velocity
 					touched = true
-					break
 		player_hit = player_hit or touched
 		shot.time -= delta
 		if touched or fraction < 1.0 or shot.time <= 0.0:

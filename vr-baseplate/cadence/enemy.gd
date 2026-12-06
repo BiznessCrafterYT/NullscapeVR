@@ -43,7 +43,7 @@ func _ready() -> void:
 	play_at(self, preload("res://cadence/Cadence_Spawn_Alarm.ogg"))
 
 
-func advance(delta: float, target: Vector3, probes: PackedVector3Array) -> bool:
+func advance(delta: float, target: Vector3, probes: PackedVector3Array, contacts: Dictionary = {}) -> bool:
 	for instrument in instruments.duplicate():
 		update_chain(instrument)
 		var point: Vector3 = instrument.global_position
@@ -75,10 +75,11 @@ func advance(delta: float, target: Vector3, probes: PackedVector3Array) -> bool:
 	set_figure(EYE, 2.6)
 	figure.scale = Vector3.ONE
 	global_position = previous.move_toward(target, 40.0 * delta)
-	for probe in probes:
+	for i in probes.size():
+		var probe := probes[i]
 		if Geometry3D.get_closest_point_to_segment(probe, previous, global_position).distance_squared_to(probe) <= 0.8 ** 2:
-			return true
-	return false
+			contacts[i] = Vector3.ZERO
+	return not contacts.is_empty()
 
 
 func set_enraged(active: bool) -> void:

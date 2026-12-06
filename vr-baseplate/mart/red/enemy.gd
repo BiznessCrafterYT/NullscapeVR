@@ -77,7 +77,7 @@ func open_beacon(_at: Vector3) -> void:
 		set_art(LAUGH, 9)
 
 
-func advance(delta: float, player: Vector3, probes: PackedVector3Array) -> bool:
+func advance(delta: float, player: Vector3, probes: PackedVector3Array, contacts: Dictionary = {}) -> bool:
 	match phase:
 		Phase.CHASE:
 			velocity = velocity.move_toward(global_position.direction_to(player) * 2.0 * growth, 0.55 * growth * delta)
@@ -98,9 +98,10 @@ func advance(delta: float, player: Vector3, probes: PackedVector3Array) -> bool:
 				glow.hide()
 				explosion.play()
 				show_ring()
-				for point in probes:
-					if point.distance_squared_to(global_position) <= growth ** 2:
-						return true
+				for i in probes.size():
+					if probes[i].distance_squared_to(global_position) <= growth ** 2:
+						contacts[i] = Vector3.ZERO
+				return not contacts.is_empty()
 		Phase.RESPAWN:
 			remaining -= delta
 			if remaining <= RESPAWN - RING_TIME:
