@@ -7,7 +7,6 @@ const MOVE := preload("res://springer/Springer_-_Move.ogg")
 const LOCK_ON := preload("res://springer/Springer_-_LockOn.ogg")
 const SHOCKWAVE := preload("res://springer/Springer_-_Shockwaved.ogg")
 const SPRINGFIRE := preload("res://springer/Springer_-_Springfire.ogg")
-const KILL := preload("res://springer/Springer_-_JumpKill_Layer.ogg")
 const JUMP_SECONDS := 2.75
 const WAVE_SECONDS := 0.25
 const WAVE_HEIGHT := 0.2

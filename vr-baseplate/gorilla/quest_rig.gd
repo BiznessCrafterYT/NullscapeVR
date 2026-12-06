@@ -3,7 +3,6 @@ extends "res://gorilla/player.gd"
 signal air_jump_used(charges_before: int)
 signal helmet_bonk_cleared
 
-var squashed_hands := [false, false]
 var tracked:= [false, false]
 var grip_held:= [false, false]
 var patch_grip_index := -1
@@ -65,7 +64,7 @@ func step(delta: float, quick_drop: bool = false, forward_boost: bool = false, f
 		var follower:= left_hand_follower if i == 0 else right_hand_follower
 		var controller:= target.get_parent() as XRController3D
 		var pose:= controller.get_pose()
-		var active: bool = not squashed_hands[i] and controller.get_is_active() and pose != null and pose.tracking_confidence != XRPose.XR_TRACKING_CONFIDENCE_NONE
+		var active: bool = controller.get_is_active() and pose != null and pose.tracking_confidence != XRPose.XR_TRACKING_CONFIDENCE_NONE
 		if active and not tracked[i]:
 			follower.global_position = target.global_position
 		follower.collision_mask = 1 if active else 0
@@ -79,14 +78,13 @@ func step(delta: float, quick_drop: bool = false, forward_boost: bool = false, f
 		if patch_grip_index == input_hand and (not gripping or not double_jump_enabled or patch_time <= 0.0):
 			patch_hand = -1
 			patch_grip_index = -1
-		var support := 1 - input_hand if squashed_hands[input_hand] else input_hand
-		if not pressed or not tracked[support] or not double_jump_enabled or patch_hand >= 0 or air_jumps <= 0 or has_ground_contact():
+		if not pressed or not tracked[input_hand] or not double_jump_enabled or patch_hand >= 0 or air_jumps <= 0 or has_ground_contact():
 			continue
 		air_jump_used.emit(air_jumps)
 		air_jumps -= 1
 		patch_grip_index = input_hand
-		patch_hand = support
-		patch_position = (left_hand if support == 0 else right_hand).global_position
+		patch_hand = input_hand
+		patch_position = target.global_position
 		patch_velocity = player.velocity
 		patch_time = 1.0
 	var grounded:= has_ground_contact()
@@ -124,7 +122,7 @@ func apply_hand_anchors(left_contact: KinematicCollision3D, right_contact: Kinem
 		var follower := left_hand_follower if i == 0 else right_hand_follower
 		var target := left_hand if i == 0 else right_hand
 		var springer := springer_anchors[i]
-		if not tracked[i] or squashed_hands[i] or bonked:
+		if not tracked[i] or bonked:
 			springer_anchors[i] = null
 			continue
 		var point: Vector3

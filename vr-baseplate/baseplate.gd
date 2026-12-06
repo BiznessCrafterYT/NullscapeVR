@@ -1860,7 +1860,6 @@ func make_intermission(lobby:= false, game_over:= false) -> void :
 		settle_duality({})
 		enter_level()
 		return
-	port.squashed_hands.fill(false)
 	if game_over:
 		$Music.play_game_over()
 	elif lobby:
@@ -1982,7 +1981,7 @@ func update_medal_grab(delta: float) -> bool:
 		if i == 0 and not booster_upgrades.has(&"shark_tail"):
 			pressed = 0
 		var pose := hand.get_pose()
-		var tracked: bool = not port.squashed_hands[i] and hand.get_is_active() and pose != null and pose.tracking_confidence != XRPose.XR_TRACKING_CONFIDENCE_NONE
+		var tracked: bool = hand.get_is_active() and pose != null and pose.tracking_confidence != XRPose.XR_TRACKING_CONFIDENCE_NONE
 		var touching := tracked and medal.touches_hand(hand_visuals[i].global_position, HAND_SIZE.x * 0.5)
 		hovering = hovering or touching
 		var tracked_motion := tracking_origin.global_basis * ((hand.position - previous_medal_hands[i]) / delta)
@@ -2238,7 +2237,7 @@ func update_tracking(delta: float, medal_blocks_abilities: bool) -> void :
 	for index in hands.size():
 		var hand:= hands[index]
 		var pose_data:= hand.get_pose()
-		hand_visuals[index].visible = not port.squashed_hands[index] and hand.get_is_active() and pose_data != null and pose_data.tracking_confidence != XRPose.XR_TRACKING_CONFIDENCE_NONE
+		hand_visuals[index].visible = hand.get_is_active() and pose_data != null and pose_data.tracking_confidence != XRPose.XR_TRACKING_CONFIDENCE_NONE
 		if hand.get_is_active() and pose_data != null and pose_data.has_tracking_data and hand.global_position.y > head.global_position.y:
 			raised_hands += 1
 	just_raised = not arms_up and raised_hands == hands.size()
@@ -2465,7 +2464,7 @@ func spawn_springer(near: Vector3, size_multiplier: float) -> void:
 	springers.append(enemy)
 
 
-func update_springers(delta: float, body_probes: PackedVector3Array, probes: PackedVector3Array, waist: Vector3) -> bool:
+func update_springers(delta: float, probes: PackedVector3Array, waist: Vector3) -> bool:
 	var airborne_flesh := normal_stacks.has(&"airborne_flesh")
 	var duration := 1.5 if level_number >= 28 else 1.0
 	for springer in springers:
@@ -2480,17 +2479,12 @@ func update_springers(delta: float, body_probes: PackedVector3Array, probes: Pac
 				for tile in infection.nearby(springer.global_position, 0.16):
 					if infection.immune_until.get(tile, 0.0) <= infection.clock:
 						infection.infect_tile(tile, 1, duration)
-			for point in body_probes:
-				if springer.impact_contains(point) and not shield_blocks_hit():
-					end_run(&"springer_kill")
-					return true
-			for i in hand_visuals.size():
-				if hand_visuals[i].visible and springer.impact_contains(hand_visuals[i].global_position):
-					port.squashed_hands[i] = true
-					port.springer_anchors[i] = null
-					hand_visuals[i].hide()
-					clear_tria(i)
-					SPRINGER.play_at(geometry, SPRINGER.KILL, hand_visuals[i].global_position)
+			for point in probes:
+				if springer.impact_contains(point):
+					if not shield_blocks_hit():
+						end_run(&"springer_kill")
+						return true
+					break
 		for wave in springer.advance_waves(delta, probes):
 			if springer.infected and infection and infection.infect_player(1, duration):
 				apply_jump_upgrades()
@@ -2539,7 +2533,7 @@ func update_level(delta: float) -> void :
 				if is_instance_valid(voice):
 					voice.play(playback)
 				return
-	if update_springers(delta, body_probes, probes, waist):
+	if update_springers(delta, probes, waist):
 		return
 	for cadence in cadences:
 		if cadence.advance(delta, waist, probes) and not shield_blocks_hit():
