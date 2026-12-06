@@ -13,6 +13,22 @@ const PROBLEM_ATTACK := preload("res://baby/ProblemAttack.ogg")
 const RADIUS := 0.42
 enum Phase { IDLE, LOCK, FEINT, DASH }
 
+const VOID_ART := {
+	IDLE: [preload("res://voidbound/baby/idle.webp"), 18],
+	LOCK: [preload("res://voidbound/baby/lock.webp"), 7],
+	FEINT: [preload("res://voidbound/baby/feint.webp"), 7],
+	TRANSITION: [preload("res://voidbound/baby/transition.webp"), 4],
+	DASH: [preload("res://voidbound/baby/dash.webp"), 6],
+}
+const VOID_AUDIO := {
+	ALARM: preload("res://voidbound/baby/Shadow_Baby_Alarm.ogg"),
+	SCREAM: preload("res://voidbound/baby/Shadow_Baby_Scream.ogg"),
+	PROBLEM_WARN: preload("res://voidbound/baby/ShadowProblemWarns.mp3"),
+	PROBLEM_ATTACK: preload("res://voidbound/baby/ShadowFeintDash.ogg"),
+}
+var voidbound := false
+var art_frames := 1
+var transitioning := false
 var big := false
 var problem_child := false
 var baby_steps := false
@@ -35,6 +51,8 @@ func _ready() -> void:
 	sprite.shaded = false
 	sprite.pixel_size = 0.010 * size_factor()
 	set_art(IDLE, 8)
+	if voidbound:
+		change_phase(Phase.IDLE, 0.75 * 0.25)
 	line_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	line_material.albedo_color = Color("#f53a57")
 	line_material.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -53,8 +71,17 @@ func size_factor() -> float:
 
 func set_art(texture: Texture2D, frames: int) -> void:
 	sprite.frame = 0
-	sprite.hframes = frames
-	sprite.texture = texture
+	if voidbound:
+		var art: Array = VOID_ART[texture]
+		art_frames = art[1]
+		sprite.hframes = 8
+		sprite.vframes = ceili(art_frames / 8.0)
+		sprite.texture = art[0]
+		sprite.pixel_size = 0.010 * size_factor() * 120.0 / 192.0
+	else:
+		art_frames = frames
+		sprite.hframes = frames
+		sprite.texture = texture
 
 
 func advance(delta: float, aim: Vector3, probes: PackedVector3Array, contacts: Dictionary = {}) -> bool:
@@ -69,9 +96,10 @@ func advance(delta: float, aim: Vector3, probes: PackedVector3Array, contacts: D
 			var plan := plans[dash_index]
 			global_position = plan.start.lerp(plan.finish, dash_progress(progress))
 			hit = touches(before, global_position, probes, contacts) or hit
-		elif phase == Phase.LOCK and remaining <= 0.15 and sprite.texture != TRANSITION:
+		elif phase == Phase.LOCK and remaining <= 0.15 and not transitioning:
+			transitioning = true
 			set_art(TRANSITION, 4)
-		sprite.frame = mini(sprite.hframes - 1, int(progress * sprite.hframes))
+		sprite.frame = mini(art_frames - 1, int(progress * art_frames))
 		if remaining > 0.0:
 			continue
 		match phase:
@@ -97,7 +125,7 @@ func advance(delta: float, aim: Vector3, probes: PackedVector3Array, contacts: D
 					plans.clear()
 					markers.clear()
 					set_art(IDLE, 8)
-					change_phase(Phase.IDLE, 0.75)
+					change_phase(Phase.IDLE, 0.75 * (0.25 if voidbound else 1.0))
 	return hit
 
 
@@ -119,6 +147,7 @@ func touches(from: Vector3, to: Vector3, probes: PackedVector3Array, contacts: D
 
 
 func begin_lock(aim: Vector3) -> void:
+	transitioning = false
 	feinting = problem_child and randf() < 0.4
 	var marker := MeshInstance3D.new()
 	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -135,7 +164,7 @@ func replace_trajectory(aim: Vector3, material: StandardMaterial3D) -> void:
 	var direction := start.direction_to(aim)
 	if direction.is_zero_approx():
 		direction = Vector3.FORWARD
-	var length := 15.0 if big else 10.0
+	var length := (15.0 if voidbound else 10.0) * (1.5 if big else 1.0)
 	finish = start + direction * length
 	var marker := markers.back() as MeshInstance3D
 	var up := Vector3.UP if absf(direction.dot(Vector3.UP)) < 0.99 else Vector3.RIGHT
@@ -167,7 +196,7 @@ func begin_dash() -> void:
 	var plan := plans[dash_index]
 	set_art(DASH, 13)
 	play_cue(PROBLEM_ATTACK if plan.feint else SCREAM, plan.start)
-	change_phase(Phase.DASH, 0.5 if plan.feint else 1.0)
+	change_phase(Phase.DASH, (0.5 if plan.feint else 1.0) * (0.75 if voidbound else 1.0))
 
 
 func change_phase(next: Phase, seconds: float) -> void:
@@ -178,7 +207,7 @@ func change_phase(next: Phase, seconds: float) -> void:
 
 func play_cue(stream: AudioStream, point: Vector3) -> void:
 	var voice := AudioStreamPlayer3D.new()
-	voice.stream = stream
+	voice.stream = VOID_AUDIO.get(stream, stream) if voidbound else stream
 	voice.unit_size = 7.0
 	add_child(voice)
 	voice.top_level = true

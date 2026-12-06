@@ -130,6 +130,8 @@ var guardians: Array[GUARDIAN] = []
 var guardian_enraged := false
 const BABY := preload("res://baby/enemy.gd")
 var babies: Array[BABY] = []
+const VOID_ICBM := preload("res://voidbound/icbm/enemy.gd")
+var void_icbm: VOID_ICBM
 const ICBM := preload("res://icbm/enemy.gd")
 var icbms: Array[ICBM] = []
 const SPRINGER := preload("res://springer/enemy.gd")
@@ -187,7 +189,7 @@ const RANDOM_ENEMY_CAP:= 45
 const HUSK:= preload("res://husk/trail.gd")
 var husk: HUSK
 var husk_curses:= {}
-var enemy_counts:= {&"bell": 0, &"mart": 0, &"telefragger": 0, &"flesh": 0, &"husk": 0, &"operator": 0, &"kolona": 0, &"cadence": 0, &"springer": 0, &"icbm": 0, &"baby": 0, &"guardian": 0, &"random": 0}
+var enemy_counts:= {&"bell": 0, &"mart": 0, &"telefragger": 0, &"flesh": 0, &"husk": 0, &"operator": 0, &"kolona": 0, &"cadence": 0, &"springer": 0, &"icbm": 0, &"baby": 0, &"guardian": 0, &"void_baby": 0, &"void_icbm": 0, &"void_guardian": 0, &"random": 0}
 var more_ringing:= false
 var mighty_gong:= false
 const CONCUSSION_SECONDS:= 7.0
@@ -623,6 +625,9 @@ func available_enemies(ignore_caps := false, ignore_level := false) -> Array[Dic
 		{"id": &"cadence", "title": "Cadence", "detail": "Collect instruments before the clock runs out",
 			"icon": preload("res://cadence/icon.png"), "min_level": CADENCE.FIRST_LEVEL, "cap": 1},
 		{"id": &"guardian", "title": "Guardian", "detail": "Dashes in and fires predicted shots", "icon": preload("res://guardian/Guardian.png"), "min_level": 8, "cap": ENEMY_CAP},
+		{"id": &"void_baby", "title": "Voidbound Baby", "detail": "Requires two Babies · faster, longer dashes", "icon": preload("res://voidbound/baby/VoidboundBaby.webp"), "min_level": 10, "cap": 2, "base_enemy": &"baby", "base_count": 2},
+		{"id": &"void_icbm", "title": "Voidbound ICBM", "detail": "A tracking barrage that follows your altitude", "icon": preload("res://voidbound/icbm/VoidboundICBM.webp"), "min_level": 15, "cap": 1, "base_enemy": &"icbm"},
+		{"id": &"void_guardian", "title": "Voidbound Guardian", "detail": "Fires volleys that turn into beams on impact", "icon": preload("res://voidbound/guardian/VoidboundGuardian.webp"), "min_level": 20, "cap": 3, "base_enemy": &"guardian"},
 		{"id": &"baby", "title": "Baby", "detail": "Telegraphs lethal dashes", "icon": preload("res://baby/icon.png"), "min_level": 1, "cap": 2},
 		{"id": &"icbm", "title": "ICBM", "detail": "Tracks your position before striking", "icon": preload("res://icbm/icon.png"), "min_level": 1, "cap": 2},
 		{"id": &"springer", "title": "Springer", "detail": "Targets a landing spot and sends out a shockwave",
@@ -630,6 +635,10 @@ func available_enemies(ignore_caps := false, ignore_level := false) -> Array[Dic
 		{"id": &"mart", "title": "Mart", "detail": "The Waterimp", 
 			"icon": preload("res://mart/Mart.png"), "min_level": 1, "cap": ENEMY_CAP}, 
 	]:
+		if enemy.has("base_enemy") and (level_number < enemy.min_level or enemy_counts[enemy.base_enemy] < enemy.get("base_count", 1)):
+			continue
+		if enemy.id == &"void_icbm" and (enemy_counts[&"void_icbm"] > 0 or is_instance_valid(void_icbm)):
+			continue
 		var random_capped: bool = enemy_counts[&"random"] >= RANDOM_ENEMY_CAP
 		var eligible: bool = enemy.id == &"mart" if random_capped else enemy_counts[enemy.id] < enemy.cap
 		if enemy.id == &"kolona" and selected_class == "Prisoner":
@@ -645,7 +654,7 @@ func intermission_stages() -> Array[Dictionary]:
 		var pool := chaos_pool(chaos_pending == &"wish")
 		if not pool.is_empty():
 			stages.append({"kind": &"chaos", "title": "Chaos Shop · Free Upgrade" if chaos_pending == &"wish" else "Chaos Shop", "pool": pool})
-	if level_number == 1 or level_number % 2 == 0:
+	if level_number == 1 or level_number % 2 == 0 or (level_number == 15 and enemy_counts[&"icbm"] > 0 and enemy_counts[&"void_icbm"] == 0):
 		var enemies:= available_enemies()
 		if enemies.is_empty() and enemy_counts[&"random"] < RANDOM_ENEMY_CAP:
 			enemies.append({"id": &"random", "title": "???", "detail": "Random enemy each level", 
@@ -992,11 +1001,18 @@ func finish_intermission(selections: Dictionary) -> void :
 	var chaos_pick: Dictionary = selections.get(&"chaos", {})
 	if not chaos_pick.is_empty():
 		match chaos_pick.category:
-			&"enemy": enemy_counts[chaos_pick.id] += 1
+			&"enemy": record_enemy_selection(chaos_pick.id)
 			&"curse": apply_curse(chaos_pick.id)
 			&"greater": apply_greater(chaos_pick.id)
 			&"upgrade": grant_upgrade(chaos_pick.id)
 	enter_level()
+
+
+func record_enemy_selection(id: StringName) -> void:
+	if id == &"void_icbm":
+		enemy_counts[id] = 1
+	else:
+		enemy_counts[id] += 1
 
 
 func enter_level() -> void :
@@ -1029,7 +1045,7 @@ func enter_level() -> void :
 	geometry.intermission_choices = level_selections.duplicate()
 	var choice: StringName = level_selections.get(&"enemy", &"placeholder")
 	if enemy_counts.has(choice):
-		enemy_counts[choice] += 1
+		record_enemy_selection(choice)
 	var greater: StringName = level_selections.get(&"greater",&"")
 	apply_greater(greater)
 	apply_curse(level_selections.get(&"curse",&""))
@@ -1265,6 +1281,9 @@ func spawn_level_enemies() -> void :
 	var flesh_count: int = enemy_counts[&"flesh"]
 	var tele_count: int = enemy_counts[&"telefragger"]
 	var husk_count: int = enemy_counts[&"husk"]
+	var void_baby_count: int = enemy_counts[&"void_baby"]
+	var void_guardian_count: int = enemy_counts[&"void_guardian"]
+	var void_icbm_selected: bool = enemy_counts[&"void_icbm"] > 0
 	var guardian_count: int = enemy_counts[&"guardian"]
 	var baby_count: int = enemy_counts[&"baby"]
 	var icbm_count: int = enemy_counts[&"icbm"]
@@ -1291,6 +1310,11 @@ func spawn_level_enemies() -> void :
 			&"icbm": icbm_count += 1
 			&"baby": baby_count += 1
 			&"guardian": guardian_count += 1
+			&"void_baby": void_baby_count += 1
+			&"void_guardian": void_guardian_count += 1
+			&"void_icbm":
+				void_icbm_selected = true
+				random_enemies.erase(&"void_icbm")
 			&"cadence":
 				cadence_count = 1
 				random_enemies.erase(&"cadence")
@@ -1301,7 +1325,7 @@ func spawn_level_enemies() -> void :
 				has_kolona = true
 				random_enemies.erase(&"kolona")
 	if greater_owned.has(&"trap_card"):
-		var counts := [bell_count,mart_count,flesh_count,tele_count,husk_count,springer_count,icbm_count,baby_count,guardian_count]
+		var counts := [bell_count,mart_count,flesh_count,tele_count,husk_count,springer_count,icbm_count,baby_count,guardian_count,void_baby_count,void_guardian_count]
 		var eligible := []
 		for i in counts.size():
 			if counts[i] > 0: eligible.append(i)
@@ -1316,6 +1340,14 @@ func spawn_level_enemies() -> void :
 		icbm_count = counts[6]
 		baby_count = counts[7]
 		guardian_count = counts[8]
+		void_baby_count = counts[9]
+		void_guardian_count = counts[10]
+	for i in void_baby_count:
+		spawn_enemy(&"void_baby", spawn_point((i + 1) % 8))
+	for i in void_guardian_count:
+		spawn_enemy(&"void_guardian", spawn_point((i + 1) % 8))
+	if void_icbm_selected:
+		spawn_enemy(&"void_icbm", Vector3.ZERO)
 	for i in guardian_count:
 		spawn_enemy(&"guardian", spawn_point(i % 8))
 	for i in baby_count:
@@ -1400,6 +1432,7 @@ func spawn_cadence() -> void:
 
 func encounter_can_spawn(kind: StringName) -> bool:
 	match kind:
+		&"void_icbm": return not is_instance_valid(void_icbm)
 		&"cadence": return level_number >= CADENCE.FIRST_LEVEL and cadences.is_empty()
 		&"operator": return not is_instance_valid(operator_encounter)
 		&"kolona": return not is_instance_valid(kolona) and selected_class != "Prisoner"
@@ -1410,22 +1443,27 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scal
 	if not encounter_can_spawn(kind):
 		return
 	match kind:
-		&"guardian":
+		&"guardian", &"void_guardian":
 			var enemy := GUARDIAN.new()
+			enemy.voidbound = kind == &"void_guardian"
 			enemy.shotgun = normal_stacks.has(&"shotgun")
 			enemy.position = at
 			geometry.add_child(enemy)
 			if guardian_enraged:
 				enemy.enrage()
 			guardians.append(enemy)
-		&"baby":
+		&"baby", &"void_baby":
 			var enemy := BABY.new()
+			enemy.voidbound = kind == &"void_baby"
 			enemy.big = normal_stacks.has(&"big_baby")
 			enemy.problem_child = normal_stacks.has(&"problem_child")
 			enemy.baby_steps = normal_stacks.has(&"baby_steps")
 			geometry.add_child(enemy)
 			enemy.global_position = geometry.to_global(at)
 			babies.append(enemy)
+		&"void_icbm":
+			void_icbm = VOID_ICBM.new()
+			geometry.add_child(void_icbm)
 		&"icbm":
 			var enemy := ICBM.new()
 			geometry.add_child(enemy)
@@ -1986,6 +2024,7 @@ func discard_geometry() -> void :
 	guardians.clear()
 	guardian_enraged = false
 	babies.clear()
+	void_icbm = null
 	icbms.clear()
 	springers.clear()
 	springer_spots.clear()
@@ -2607,7 +2646,7 @@ func update_level(delta: float) -> void :
 	for guardian in guardians:
 		var contacts := {}
 		guardian.advance(delta, waist, rig.velocity, probes, contacts)
-		if damage_is_lethal(contacts, parts, &"guardian"):
+		if damage_is_lethal(contacts, parts, &"guardian") or damage_is_lethal(guardian.beam_contacts, parts, &"guardian_beam"):
 			end_run(&"")
 			return
 	for baby in babies:
@@ -2627,6 +2666,13 @@ func update_level(delta: float) -> void :
 				if is_instance_valid(voice):
 					voice.play(playback)
 				return
+	if is_instance_valid(void_icbm) and void_icbm.advance_pattern(delta, feet + Vector3.UP * 0.04,
+			rig.velocity.length(), -head.global_basis.z, body_probes):
+		var voice := void_icbm.strike_audio
+		end_run(&"")
+		if is_instance_valid(voice):
+			voice.play()
+		return
 	if update_springers(delta, probes, waist, parts):
 		return
 	for cadence in cadences:

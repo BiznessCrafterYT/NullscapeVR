@@ -74,14 +74,18 @@ func advance(delta: float, game) -> void:
 
 func update_enemies(game) -> void:
 	var needed := {}
-	track_enemies(game.guardians, "Guardian", 0.0, needed)
-	track_enemies(game.babies, "Baby", 0.0, needed)
+	track_enemies(game.guardians.filter(func(enemy): return not enemy.voidbound), "Guardian", 0.0, needed)
+	track_enemies(game.guardians.filter(func(enemy): return enemy.voidbound), "Voidbound Guardian", 0.0, needed)
+	track_enemies(game.babies.filter(func(enemy): return not enemy.voidbound), "Baby", 0.0, needed)
+	track_enemies(game.babies.filter(func(enemy): return enemy.voidbound), "Voidbound Baby", 0.0, needed)
 	track_enemies(game.marts, "Mart", 0.0, needed)
 	track_enemies(game.red_marts.map(func(enemy): return enemy.sprite), "Red Mart", 0.0, needed)
 	track_enemies(game.flesh_enemies, "Flesh", 0.0, needed)
 	track_enemies(game.telefraggers, "Telefragger", 0.0, needed)
 	track_enemies(game.bells, "Bell", 0.0, needed)
 	track_enemies(game.icbms.map(func(enemy): return enemy.missile), "ICBM", 0.0, needed)
+	if is_instance_valid(game.void_icbm):
+		track_enemies([game.void_icbm.missile], "Voidbound ICBM", 0.0, needed)
 	track_enemies(game.springers, "Springer", 2.0, needed)
 	track_enemies(game.cadences, "Cadence", 0.0, needed)
 	if is_instance_valid(game.husk):
