@@ -14,9 +14,11 @@ const BULLET_SPEED := 4.0
 const BULLET_LIFETIME := 4.0
 const DASH_TIME := 0.28
 const DASH_RADIUS := 4.0
-const MIN_DASH_HEIGHT := 2.0
+const MIN_DASH_HEIGHT := 1.0
 const OPENING_DELAY := 8.0
 const VOLLEY_INTERVAL := 6.0
+const FIRST_SHOT_DELAY := 1.0
+const SHOTS_PER_VOLLEY := 3
 const SHOT_INTERVAL := 0.35
 const ENRAGED_SHOT_INTERVAL := 0.2
 
@@ -72,7 +74,7 @@ func enrage() -> void:
 	if enraged:
 		return
 	enraged = true
-	if shots_pending > 0:
+	if shots_pending > 0 and shots_pending < SHOTS_PER_VOLLEY:
 		next_shot *= ENRAGED_SHOT_INTERVAL / SHOT_INTERVAL
 	set_art(RAGE, 59)
 	play_cue(ENRAGES.pick_random(), global_position)
@@ -87,15 +89,14 @@ func advance(delta: float, player: Vector3, velocity: Vector3, probes: PackedVec
 		var destination := player + dash_offset
 		global_position = dash_from.lerp(destination, smoothstep(0.0, DASH_TIME, DASH_TIME - dash_left))
 		if dash_left == 0.0:
-			shoot(player, velocity, true)
-			shots_pending = 2
-			next_shot = shot_interval()
+			shots_pending = SHOTS_PER_VOLLEY
+			next_shot = FIRST_SHOT_DELAY
 			remaining = VOLLEY_INTERVAL
 	else:
 		if shots_pending > 0:
 			next_shot -= delta
 			while shots_pending > 0 and next_shot <= 0.000001:
-				shoot(player, velocity, false)
+				shoot(player, velocity, shots_pending == SHOTS_PER_VOLLEY)
 				shots_pending -= 1
 				next_shot += shot_interval()
 		remaining -= delta if opening_dash else elapsed
