@@ -128,6 +128,8 @@ var red_marts: Array[RED_MART] = []
 const GUARDIAN := preload("res://guardian/enemy.gd")
 var guardians: Array[GUARDIAN] = []
 var guardian_enraged := false
+const SIGIL := preload("res://sigil/enemy.gd")
+var sigils: Array[SIGIL] = []
 const BABY := preload("res://baby/enemy.gd")
 var babies: Array[BABY] = []
 const VOID_ICBM := preload("res://voidbound/icbm/enemy.gd")
@@ -189,7 +191,7 @@ const RANDOM_ENEMY_CAP:= 45
 const HUSK:= preload("res://husk/trail.gd")
 var husk: HUSK
 var husk_curses:= {}
-var enemy_counts:= {&"bell": 0, &"mart": 0, &"telefragger": 0, &"flesh": 0, &"husk": 0, &"operator": 0, &"kolona": 0, &"cadence": 0, &"springer": 0, &"icbm": 0, &"baby": 0, &"guardian": 0, &"void_baby": 0, &"void_icbm": 0, &"void_guardian": 0, &"random": 0}
+var enemy_counts:= {&"bell": 0, &"mart": 0, &"telefragger": 0, &"flesh": 0, &"husk": 0, &"operator": 0, &"kolona": 0, &"cadence": 0, &"springer": 0, &"icbm": 0, &"baby": 0, &"guardian": 0, &"void_baby": 0, &"void_icbm": 0, &"void_guardian": 0, &"sigil": 0, &"random": 0}
 var more_ringing:= false
 var mighty_gong:= false
 const CONCUSSION_SECONDS:= 7.0
@@ -581,6 +583,8 @@ func set_alternate_colors(enabled: bool) -> void :
 		geometry.alternate_colors = enabled
 		geometry.update_pickup_colors()
 		apply_bell_visuals()
+		for sigil in sigils:
+			sigil.apply_colors(enabled)
 
 
 func run_debug_action() -> void :
@@ -654,6 +658,8 @@ func available_enemies(ignore_caps := false, ignore_level := false) -> Array[Dic
 		{"id": &"cadence", "title": "Cadence", "detail": "Collect instruments before the clock runs out",
 			"icon": preload("res://cadence/icon.png"), "min_level": CADENCE.FIRST_LEVEL, "cap": 1},
 		{"id": &"guardian", "title": "Guardian", "detail": "Dashes in and fires predicted shots", "icon": preload("res://guardian/Guardian.png"), "min_level": 8, "cap": ENEMY_CAP},
+		{"id": &"sigil", "title": "Sigil", "detail": "Dashes to your flank and sweeps a tracking beam",
+			"icon": preload("res://sigil/icon.png"), "min_level": SIGIL.FIRST_LEVEL, "cap": SIGIL.SHOP_CAP},
 		{"id": &"void_baby", "title": "Voidbound Baby", "detail": "Requires two Babies · faster, longer dashes", "icon": preload("res://voidbound/baby/VoidboundBaby.webp"), "min_level": 10, "cap": 2, "base_enemy": &"baby", "base_count": 2},
 		{"id": &"void_icbm", "title": "Voidbound ICBM", "detail": "A tracking barrage that follows your altitude", "icon": preload("res://voidbound/icbm/VoidboundICBM.webp"), "min_level": 15, "cap": 1, "base_enemy": &"icbm"},
 		{"id": &"void_guardian", "title": "Voidbound Guardian", "detail": "Fires volleys that turn into beams on impact", "icon": preload("res://voidbound/guardian/VoidboundGuardian.webp"), "min_level": 20, "cap": 3, "base_enemy": &"guardian"},
@@ -670,6 +676,8 @@ func available_enemies(ignore_caps := false, ignore_level := false) -> Array[Dic
 			continue
 		var random_capped: bool = enemy_counts[&"random"] >= RANDOM_ENEMY_CAP
 		var eligible: bool = enemy.id == &"mart" if random_capped else enemy_counts[enemy.id] < enemy.cap
+		if enemy.id == &"sigil" and level_number < SIGIL.FIRST_LEVEL:
+			continue
 		if enemy.id == &"kolona" and selected_class == "Prisoner":
 			continue
 		if (ignore_level or level_number >= enemy.min_level) and (eligible or ignore_caps):
@@ -1314,6 +1322,7 @@ func spawn_level_enemies() -> void :
 	var void_guardian_count: int = enemy_counts[&"void_guardian"]
 	var void_icbm_selected: bool = enemy_counts[&"void_icbm"] > 0
 	var guardian_count: int = enemy_counts[&"guardian"]
+	var sigil_count: int = mini(enemy_counts[&"sigil"], SIGIL.STACK_CAP)
 	var baby_count: int = enemy_counts[&"baby"]
 	var icbm_count: int = enemy_counts[&"icbm"]
 	var springer_count: int = enemy_counts[&"springer"]
@@ -1322,6 +1331,8 @@ func spawn_level_enemies() -> void :
 	var has_kolona: bool = enemy_counts[&"kolona"] > 0
 	# ??? is the post-cap remix of the roster; respect unlocks and class rules.
 	var random_enemies := available_enemies(true).map(func(enemy): return enemy.id)
+	if sigil_count >= SIGIL.STACK_CAP:
+		random_enemies.erase(&"sigil")
 	if cadence_count > 0:
 		random_enemies.erase(&"cadence")
 	if has_operator:
@@ -1339,6 +1350,10 @@ func spawn_level_enemies() -> void :
 			&"icbm": icbm_count += 1
 			&"baby": baby_count += 1
 			&"guardian": guardian_count += 1
+			&"sigil":
+				sigil_count += 1
+				if sigil_count >= SIGIL.STACK_CAP:
+					random_enemies.erase(&"sigil")
 			&"void_baby": void_baby_count += 1
 			&"void_guardian": void_guardian_count += 1
 			&"void_icbm":
@@ -1379,6 +1394,8 @@ func spawn_level_enemies() -> void :
 		spawn_enemy(&"void_icbm", Vector3.ZERO)
 	for i in guardian_count:
 		spawn_enemy(&"guardian", spawn_point(i % 8))
+	for i in sigil_count:
+		spawn_enemy(&"sigil", spawn_point((i * 4 + 2) % 8))
 	for i in baby_count:
 		spawn_enemy(&"baby", spawn_point(i % 8))
 	for i in icbm_count:
@@ -1462,6 +1479,7 @@ func spawn_cadence() -> void:
 func encounter_can_spawn(kind: StringName) -> bool:
 	match kind:
 		&"void_icbm": return not is_instance_valid(void_icbm)
+		&"sigil": return level_number >= SIGIL.FIRST_LEVEL and sigils.size() < SIGIL.STACK_CAP
 		&"cadence": return level_number >= CADENCE.FIRST_LEVEL and cadences.is_empty()
 		&"operator": return not is_instance_valid(operator_encounter)
 		&"kolona": return not is_instance_valid(kolona) and selected_class != "Prisoner"
@@ -1481,6 +1499,12 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scal
 			if guardian_enraged:
 				enemy.enrage()
 			guardians.append(enemy)
+		&"sigil":
+			var enemy := SIGIL.new()
+			enemy.position = at
+			enemy.alternate_colors = alternate_colors
+			geometry.add_child(enemy)
+			sigils.append(enemy)
 		&"baby", &"void_baby":
 			var enemy := BABY.new()
 			enemy.voidbound = kind == &"void_baby"
@@ -2051,6 +2075,7 @@ func discard_geometry() -> void :
 	traversal = null
 	grindrails = null
 	guardians.clear()
+	sigils.clear()
 	guardian_enraged = false
 	babies.clear()
 	void_icbm = null
@@ -2676,6 +2701,12 @@ func update_level(delta: float) -> void :
 		var contacts := {}
 		guardian.advance(delta, waist, rig.velocity, probes, contacts)
 		if damage_is_lethal(contacts, parts, &"guardian") or damage_is_lethal(guardian.beam_contacts, parts, &"guardian_beam"):
+			end_run(&"")
+			return
+	for sigil in sigils:
+		var contacts := {}
+		sigil.advance(delta, waist, head.global_basis.x, probes, contacts)
+		if damage_is_lethal(contacts, parts, &"sigil"):
 			end_run(&"")
 			return
 	for baby in babies:
