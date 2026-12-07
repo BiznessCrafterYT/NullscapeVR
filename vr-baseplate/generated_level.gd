@@ -17,6 +17,9 @@ const CONNECTOR_WIDTH := 3.0
 const CONNECTOR_DEPTH := 1.0
 const PASSAGE := preload("res://passage_altar.gd")
 const BREAK_SECONDS := 6.0
+const COLLAPSE_HALF_BASE := 20.0
+const COLLAPSE_FADE_SECONDS := 0.5
+const COLLAPSE_END_SCALE := 1.1
 const PASSAGE_WIDTH := 3.0
 const PASSAGE_GAP := 1.8
 var collapse_clock := 0.0
@@ -1324,9 +1327,9 @@ func scatter_pickups() -> void:
 
 static func collapse_half_time(level: int) -> float:
 	if level <= 5:
-		return 50.0 * pow(55.0 / 50.0, (level - 1.0) / 4.0)
+		return COLLAPSE_HALF_BASE * pow((COLLAPSE_HALF_BASE + 5.0) / COLLAPSE_HALF_BASE, (level - 1.0) / 4.0)
 	var milestone := floori(level / 5.0)
-	var low := 50.0 + 2.5 * milestone * (milestone + 1)
+	var low := COLLAPSE_HALF_BASE + 2.5 * milestone * (milestone + 1)
 	return low * pow((low + (milestone + 1) * 5.0) / low, (level % 5) / 5.0)
 
 
@@ -1366,17 +1369,46 @@ func advance_collapse(delta: float) -> void:
 			collapse_tile(tile)
 			collapsing.remove_at(i)
 			continue
-		for child in tile.get_children():
-			if child is StaticBody3D:
-				child.get_child(1).set_instance_shader_parameter("breaking_age", elapsed)
+		show_collapse_warning(tile, elapsed)
+	if collapsing.is_empty():
+		for i in range(collapse_index, collapse_queue.size()):
+			var entry := collapse_queue[i]
+			# Passage islands have a separate lifetime.
+			if not route_tiles.has(entry.tile):
+				continue
+			collapse_queue.remove_at(i)
+			entry.at = collapse_clock
+			collapsing.append(entry)
+			show_collapse_warning(entry.tile, 0.0)
+			break
+
+
+func show_collapse_warning(tile: Node3D, elapsed: float) -> void:
+	for child in tile.get_children():
+		if child is StaticBody3D:
+			child.get_child(1).set_instance_shader_parameter("breaking_age", elapsed)
 
 
 func collapse_tile(tile: Node3D) -> void:
-	tile.hide()
+	tile.set_meta(&"collapsed", true)
+	route_tiles.erase(tile)
+	passage_tiles.erase(tile)
 	fanny_pack_tiles.erase(tile)
+	var fade := StandardMaterial3D.new()
+	fade.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	fade.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var bounds := AABB()
+	var has_surface := false
 	for child in tile.get_children():
 		if child is StaticBody3D:
 			child.collision_layer = 0
+			child.collision_mask = 0
+			var visual := child.get_child(1) as MeshInstance3D
+			var local_bounds: AABB = child.transform * visual.transform * visual.get_aabb()
+			bounds = bounds.merge(local_bounds) if has_surface else local_bounds
+			has_surface = true
+			visual.material_override = fade
+			visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		elif child is CHANCE_ALTAR:
 			child.consume()
 			altars.erase(child)
@@ -1388,7 +1420,23 @@ func collapse_tile(tile: Node3D) -> void:
 				pickup_cells[cell].erase(child)
 			drifting_pickups.erase(child)
 			trihs.erase(child)
+			pickups.erase(child)
+			if closest_gih == child:
+				closest_gih = null
+				highlight.hide()
 			child.hide()
+
+	var original := tile.transform
+	var pivot := bounds.get_center()
+	var tween := tile.create_tween().set_process_mode(Tween.TWEEN_PROCESS_PHYSICS)
+	tween.tween_method(func(progress: float):
+		var growth := lerpf(1.0, COLLAPSE_END_SCALE, progress)
+		var expanded := original.scaled_local(Vector3.ONE * growth)
+		expanded.origin += original.basis * (pivot * (1.0 - growth))
+		tile.transform = expanded
+		fade.albedo_color = Color(1.0, 1.0, 1.0, 1.0 - progress)
+	, 0.0, 1.0, COLLAPSE_FADE_SECONDS)
+	tween.tween_callback(tile.queue_free)
 
 
 func generate_passage(level: int) -> int:
@@ -1397,7 +1445,7 @@ func generate_passage(level: int) -> int:
 	var edges := [[], [], [], []]
 	var directions := [Vector3.RIGHT, Vector3.BACK, Vector3.LEFT, Vector3.FORWARD]
 	for tile in $Chunks.get_children():
-		if not tile.visible:
+		if not tile.visible or tile.has_meta(&"collapsed"):
 			continue
 		for body in tile.get_children():
 			if not body is StaticBody3D:

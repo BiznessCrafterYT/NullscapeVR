@@ -143,7 +143,7 @@ func points_for(kind: StringName) -> PackedVector3Array:
 
 
 func place_one(tile: Node3D, kind: StringName) -> bool:
-	if not tile.visible:
+	if not is_instance_valid(tile) or not tile.visible or tile.has_meta(&"collapsed"):
 		return false
 	var radius: float = object_size(kind) * 0.5
 	var points := points_for(kind)

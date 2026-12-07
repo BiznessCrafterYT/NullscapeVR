@@ -36,8 +36,9 @@ func advance(delta: float, game) -> void:
 					if is_instance_valid(instrument) and not instrument.is_queued_for_deletion():
 						ping_instrument(instrument)
 	for altar in altar_marks.keys():
-		if not altar.can_activate():
-			altar_marks[altar].queue_free()
+		if not is_instance_valid(altar) or not altar.can_activate():
+			if is_instance_valid(altar_marks[altar]):
+				altar_marks[altar].queue_free()
 			altar_marks.erase(altar)
 	for target in enemy_marks:
 		if is_instance_valid(target):

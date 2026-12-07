@@ -38,14 +38,22 @@ void fragment() {
 		ALBEDO = mix(fanny_pack_tint.rgb, vec3(1.0), whitening);
 	}
 	if (breaking_age >= 0.0) {
-		vec2 moving = (tile_position.xz - normalize(vec2(1.0, 1.0)) * breaking_age * 1.5) * 2.2;
+		vec3 n = abs(normalize(cross(dFdx(tile_position), dFdy(tile_position))));
+		vec2 plane = n.y >= max(n.x, n.z) ? tile_position.xz : (n.x > n.z ? tile_position.zy : tile_position.xy);
+		vec2 moving = (plane - normalize(vec2(1.0, 1.0)) * breaking_age * 1.5) * 2.2;
 		vec2 cell = floor(moving);
 		vec2 uv = fract(moving);
 		float flip = step(0.5, fract(sin(dot(cell, vec2(27.13, 59.41))) * 15371.89));
 		float crack = abs(uv.y - mix(uv.x, 1.0 - uv.x, flip));
 		float seam = min(crack, min(uv.x, uv.y));
 		float damage = clamp(breaking_age / 6.0, 0.0, 1.0);
-		float lines = 1.0 - smoothstep(0.012, 0.035 + damage * 0.13, seam);
-		ALBEDO = mix(ALBEDO * (1.0 - damage * 0.52), vec3(0.12, 0.015, 0.028), lines * (0.55 + 0.45 * damage));
+		float width = 0.035 + damage * 0.13;
+		float white_line = 1.0 - smoothstep(width * 0.4, width * 0.65, seam);
+		float black_outline = 1.0 - smoothstep(width * 0.85, width, seam);
+		float white_tile = step(4.5, breaking_age);
+		float unlit_mask = max(black_outline, white_tile);
+		ALBEDO *= 1.0 - unlit_mask;
+		SPECULAR = 0.5 * (1.0 - unlit_mask);
+		EMISSION = vec3(mix(white_tile, white_line, black_outline));
 	}
 }

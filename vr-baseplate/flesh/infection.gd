@@ -72,6 +72,8 @@ func surface_distance_squared(body: StaticBody3D, point: Vector3) -> float:
 	return 0.0 if inside else best
 
 func paint(tile: Node3D, infected: bool) -> void:
+	if not is_instance_valid(tile) or tile.has_meta(&"collapsed"):
+		return
 	if tile is MeshInstance3D:
 		tile.material_override = infected_pad_material if infected else tile.get_parent().materials[tile.get_parent().entries[tile]]
 		return
@@ -105,8 +107,9 @@ func cleanse(point: Vector3, radius: float) -> void:
 
 func cleanse_all_tiles() -> void:
 	for tile in tiles:
-		paint(tile, false)
-		immune_until[tile] = clock + 2.0
+		if is_instance_valid(tile) and not tile.has_meta(&"collapsed"):
+			paint(tile, false)
+			immune_until[tile] = clock + 2.0
 	tiles.clear()
 	pending.clear()
 
@@ -137,9 +140,10 @@ func advance(delta: float, level: int, enemies: Array, probes: PackedVector3Arra
 	if clock >= spread_at:
 		spread_at = clock + 0.1
 		for tile in tiles.keys():
-			if tiles[tile].until <= clock:
+			if not is_instance_valid(tile) or tiles[tile].until <= clock:
 				tiles.erase(tile)
-				paint(tile, false)
+				if is_instance_valid(tile):
+					paint(tile, false)
 		var exposed := {}
 		var heavy := {}
 		for enemy in enemies:
