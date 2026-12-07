@@ -11,6 +11,9 @@ const ALARM := preload("res://baby/alarm.ogg")
 const PROBLEM_WARN := preload("res://baby/ProblemWarn.ogg")
 const PROBLEM_ATTACK := preload("res://baby/ProblemAttack.ogg")
 const RADIUS := 0.42
+const DASH_LENGTH := 10.0
+const VOID_DASH_LENGTH := 15.0
+const VOID_DASH_SPEED_MULTIPLIER := 2.5
 enum Phase { IDLE, LOCK, FEINT, DASH }
 
 const VOID_ART := {
@@ -164,7 +167,7 @@ func replace_trajectory(aim: Vector3, material: StandardMaterial3D) -> void:
 	var direction := start.direction_to(aim)
 	if direction.is_zero_approx():
 		direction = Vector3.FORWARD
-	var length := (15.0 if voidbound else 10.0) * (1.5 if big else 1.0)
+	var length := (VOID_DASH_LENGTH if voidbound else DASH_LENGTH) * (1.5 if big else 1.0)
 	finish = start + direction * length
 	var marker := markers.back() as MeshInstance3D
 	var up := Vector3.UP if absf(direction.dot(Vector3.UP)) < 0.99 else Vector3.RIGHT
@@ -196,7 +199,10 @@ func begin_dash() -> void:
 	var plan := plans[dash_index]
 	set_art(DASH, 13)
 	play_cue(PROBLEM_ATTACK if plan.feint else SCREAM, plan.start)
-	change_phase(Phase.DASH, (0.5 if plan.feint else 1.0) * (0.75 if voidbound else 1.0))
+	var dash_seconds := 0.5 if plan.feint else 1.0
+	if voidbound:
+		dash_seconds *= VOID_DASH_LENGTH / (DASH_LENGTH * VOID_DASH_SPEED_MULTIPLIER)
+	change_phase(Phase.DASH, dash_seconds)
 
 
 func change_phase(next: Phase, seconds: float) -> void:
