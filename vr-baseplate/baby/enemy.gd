@@ -15,7 +15,8 @@ const DASH_LENGTH := 10.0
 const VOID_DASH_LENGTH := 15.0
 const VOID_DASH_SPEED_MULTIPLIER := 2.5
 const FIRST_DASH_GRACE := 3.0
-const IDLE_OPENING_SLOTS := [1.0, 1.175, 1.25]
+const BASE_IDLE := 1.0
+const VOID_IDLE_MULTIPLIER := 0.25
 const IDLE_STAGGER := 0.175
 enum Phase { IDLE, LOCK, FEINT, DASH }
 
@@ -39,8 +40,8 @@ var big := false
 var problem_child := false
 var baby_steps := false
 var phase := Phase.IDLE
-var remaining: float = IDLE_OPENING_SLOTS[0]
-var duration: float = IDLE_OPENING_SLOTS[0]
+var remaining := BASE_IDLE
+var duration := BASE_IDLE
 var spawn_slot := 0
 var completed_attacks := 0
 var plans: Array[Dictionary] = []
@@ -139,10 +140,9 @@ func advance(delta: float, aim: Vector3, probes: PackedVector3Array,
 	return hit
 
 
-static func idle_for_slot(slot: int) -> float:
-	if slot < IDLE_OPENING_SLOTS.size():
-		return IDLE_OPENING_SLOTS[slot]
-	return IDLE_OPENING_SLOTS.back() + IDLE_STAGGER * (slot - IDLE_OPENING_SLOTS.size() + 1)
+func idle_for_slot(slot: int) -> float:
+	var assigned := BASE_IDLE + IDLE_STAGGER * slot
+	return assigned * VOID_IDLE_MULTIPLIER if voidbound else assigned
 
 
 static func dash_progress(progress: float) -> float:

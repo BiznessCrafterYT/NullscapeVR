@@ -36,9 +36,11 @@ godot_aar_digest=8791eecfe7c96a4de2d188a0bccfe9b83b92589a5a6825847473416a990e862
 if [[ -n "${GODOT_ANDROID_AAR:-}" ]]; then
     cp "$GODOT_ANDROID_AAR" "$stage/godot.aar"
 else
-    curl -fsSL --retry 3 \
-        "https://repo.maven.apache.org/maven2/org/godotengine/godot/$godot_version/godot-$godot_version.aar" \
-        -o "$stage/godot.aar"
+    godot_aar_path="org/godotengine/godot/$godot_version/godot-$godot_version.aar"
+    if ! curl -fsSL "https://repo.maven.apache.org/maven2/$godot_aar_path" -o "$stage/godot.aar"; then
+        curl -fsSL --retry 3 "https://maven-central.storage-download.googleapis.com/maven2/$godot_aar_path" \
+            -o "$stage/godot.aar"
+    fi
 fi
 printf '%s  %s\n' "$godot_aar_digest" "$stage/godot.aar" | sha256sum -c -
 unzip -p "$stage/godot.aar" classes.jar > "$stage/godot.jar"
