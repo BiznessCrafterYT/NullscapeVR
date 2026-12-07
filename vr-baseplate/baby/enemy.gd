@@ -201,6 +201,7 @@ func begin_dash() -> void:
 	play_cue(PROBLEM_ATTACK if plan.feint else SCREAM, plan.start)
 	var dash_seconds := 0.5 if plan.feint else 1.0
 	if voidbound:
+		# The longer Voidbound path needs proportionally more time at the same speed.
 		dash_seconds *= VOID_DASH_LENGTH / (DASH_LENGTH * VOID_DASH_SPEED_MULTIPLIER)
 	change_phase(Phase.DASH, dash_seconds)
 
