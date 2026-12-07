@@ -14,6 +14,9 @@ const RADIUS := 0.42
 const DASH_LENGTH := 10.0
 const VOID_DASH_LENGTH := 15.0
 const VOID_DASH_SPEED_MULTIPLIER := 2.5
+const FIRST_DASH_GRACE := 3.0
+const IDLE_OPENING_SLOTS := [1.0, 1.175, 1.25]
+const IDLE_STAGGER := 0.175
 enum Phase { IDLE, LOCK, FEINT, DASH }
 
 const VOID_ART := {
@@ -36,8 +39,10 @@ var big := false
 var problem_child := false
 var baby_steps := false
 var phase := Phase.IDLE
-var remaining := 0.75
-var duration := 0.75
+var remaining: float = IDLE_OPENING_SLOTS[0]
+var duration: float = IDLE_OPENING_SLOTS[0]
+var spawn_slot := 0
+var completed_attacks := 0
 var plans: Array[Dictionary] = []
 var markers: Array[MeshInstance3D] = []
 var start := Vector3.ZERO
@@ -54,8 +59,7 @@ func _ready() -> void:
 	sprite.shaded = false
 	sprite.pixel_size = 0.010 * size_factor()
 	set_art(IDLE, 8)
-	if voidbound:
-		change_phase(Phase.IDLE, 0.75 * 0.25)
+	change_phase(Phase.IDLE, FIRST_DASH_GRACE + idle_for_slot(spawn_slot))
 	line_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	line_material.albedo_color = Color("#f53a57")
 	line_material.cull_mode = BaseMaterial3D.CULL_DISABLED
@@ -87,7 +91,8 @@ func set_art(texture: Texture2D, frames: int) -> void:
 		sprite.texture = texture
 
 
-func advance(delta: float, aim: Vector3, probes: PackedVector3Array, contacts: Dictionary = {}) -> bool:
+func advance(delta: float, aim: Vector3, probes: PackedVector3Array,
+		contacts: Dictionary = {}, group_size := 1) -> bool:
 	var hit := touches(global_position, global_position, probes, contacts)
 	while delta > 0.0:
 		var step := minf(delta, remaining)
@@ -128,8 +133,16 @@ func advance(delta: float, aim: Vector3, probes: PackedVector3Array, contacts: D
 					plans.clear()
 					markers.clear()
 					set_art(IDLE, 8)
-					change_phase(Phase.IDLE, 0.75 * (0.25 if voidbound else 1.0))
+					completed_attacks += 1
+					var slot := posmod(spawn_slot - completed_attacks, group_size)
+					change_phase(Phase.IDLE, idle_for_slot(slot))
 	return hit
+
+
+static func idle_for_slot(slot: int) -> float:
+	if slot < IDLE_OPENING_SLOTS.size():
+		return IDLE_OPENING_SLOTS[slot]
+	return IDLE_OPENING_SLOTS.back() + IDLE_STAGGER * (slot - IDLE_OPENING_SLOTS.size() + 1)
 
 
 static func dash_progress(progress: float) -> float:

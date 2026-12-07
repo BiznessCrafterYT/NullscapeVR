@@ -1511,6 +1511,7 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scal
 			enemy.big = normal_stacks.has(&"big_baby")
 			enemy.problem_child = normal_stacks.has(&"problem_child")
 			enemy.baby_steps = normal_stacks.has(&"baby_steps")
+			enemy.spawn_slot = babies.size()
 			geometry.add_child(enemy)
 			enemy.global_position = geometry.to_global(at)
 			babies.append(enemy)
@@ -2711,7 +2712,7 @@ func update_level(delta: float) -> void :
 			return
 	for baby in babies:
 		var contacts := {}
-		baby.advance(delta, waist, probes, contacts)
+		baby.advance(delta, waist, probes, contacts, babies.size())
 		if damage_is_lethal(contacts, parts, &"baby"):
 			end_run(&"")
 			return
