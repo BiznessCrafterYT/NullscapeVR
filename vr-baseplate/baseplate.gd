@@ -222,6 +222,7 @@ var arms_up:= false
 var wing_recoverable_speed:= 0.0
 var just_raised:= false
 var overtuned_bells:= 0
+var seamine_overtuned_remaining := 0.0
 var view_effect:= preload("res://view_effect.gd").new()
 var redwash:= 0.0
 var redwash_target:= 0.0
@@ -896,6 +897,18 @@ func normal_pool(chaos := false) -> Array[Dictionary]:
 			"detail": "+0.25× Golden Gih yield · gather 40% gold or outlast Collapse to open the Beacon",
 			"icon": preload("res://icons/Lap_2.png")})
 
+	for offer in [
+		{"id": &"run", "title": "Run", "level": 15, "detail": "Armed Seamines chase you at 5 m/s", "icon": preload("res://icons/Run.png")},
+		{"id": &"barotrauma", "title": "Barotrauma", "level": 15, "detail": "+20% Seamine size and radii · double knockback"},
+		{"id": &"minefield", "title": "Minefield", "level": 15, "cap": 2, "detail": "+50% Seamines", "icon": preload("res://icons/Minefield.png")},
+		{"id": &"concussive_blast", "title": "Concussive Blast", "level": 10, "requires_bell": true,
+			"detail": "Seamines Concuss and Overtune · outer blast kills while Overtuned", "icon": preload("res://icons/Concussive_Blast.png")},
+		{"id": &"seahorse", "title": "Seahorse", "level": 15, "requires_enemy": &"springer",
+			"detail": "Springers occasionally bounce off and detonate Seamines", "icon": preload("res://icons/Seahorse.png")},
+	]:
+		if level_number >= offer.level and normal_stacks.get(offer.id, 0) < offer.get("cap", 1):
+			curses.append(offer)
+
 	if not in_level:
 		curses = curses.filter(func(offer):
 			var active := medal_curses.active_count(offer.id)
@@ -1027,6 +1040,9 @@ func cleanse_booster_debuffs() -> void :
 		return
 	var cleansed:= overtuned_bells > 0 or concussion_remaining > 0.0
 	concussion_remaining = 0.0
+	if seamine_overtuned_remaining > 0.0:
+		seamine_overtuned_remaining = 0.0
+		update_overtuned(false)
 	for bell in bells:
 		bell.clear_overtuned()
 	if infection and infection.clear_player():
@@ -1198,6 +1214,9 @@ func apply_greater(id: StringName) -> void:
 
 
 func apply_curse(curse: StringName) -> void:
+	if curse in [&"run", &"barotrauma", &"minefield", &"concussive_blast", &"seahorse"]:
+		normal_stacks[curse] = mini(normal_stacks.get(curse, 0) + 1, 2 if curse == &"minefield" else 1)
+		return
 	if curse in [&"fragile_gihs", &"lap_two"]:
 		if level_number >= 8 and not normal_stacks.has(&"fragile_gihs") and not normal_stacks.has(&"lap_two"):
 			normal_stacks[curse] = 1
@@ -2213,6 +2232,7 @@ func discard_geometry() -> void :
 	telefraggers.clear()
 	bells.clear()
 	overtuned_bells = 0
+	seamine_overtuned_remaining = 0.0
 	stop_bell_ring_flash()
 	$SoundEffects.overtuned_loop.stop()
 	$SoundEffects.players[&"overtuned_clear"].stop()
@@ -2554,6 +2574,10 @@ func wing_sticks_active(left: Vector2, right: Vector2) -> bool:
 func setup_traversal() -> void:
 	traversal = TRAVERSAL.new()
 	traversal.level_number = level_number
+	traversal.run_mines = normal_stacks.has(&"run")
+	traversal.barotrauma = normal_stacks.has(&"barotrauma")
+	traversal.minefield_stacks = normal_stacks.get(&"minefield", 0)
+	traversal.seahorse = normal_stacks.has(&"seahorse")
 	traversal.spawn_center = spawn_center
 	traversal.better = traversal_upgrades.has(&"better_jump_pads")
 	traversal.larger_grapple_points = traversal_upgrades.has(&"larger_grapple_points")
@@ -2623,15 +2647,8 @@ func update_traversal(delta: float, probes: PackedVector3Array, waist: Vector3) 
 	if events.bonk:
 		port.start_bonk(rig.velocity)
 	for center: Vector3 in events.explosions:
-		var offset := waist - center
-		var distance := offset.length()
-		if distance <= TRAVERSAL.MINE_DEATH_RADIUS:
-			end_run(&"seamine_explosion")
+		if resolve_seamine_explosion(center, waist):
 			return true
-		$SoundEffects.play_seamine_explosion(center, geometry)
-		if distance <= TRAVERSAL.MINE_KNOCKBACK_RADIUS:
-			rig.velocity = offset.normalized() * TRAVERSAL.mine_knockback_speed(distance)
-			port.hand_release_time = 0.10
 
 	var hit_grapple_point: bool = &"grapple_point" in events.contacts
 	var hit_jump_pad: bool = &"jump_pad" in events.contacts
@@ -2642,6 +2659,27 @@ func update_traversal(delta: float, probes: PackedVector3Array, waist: Vector3) 
 			launch_from_pad(12.0, 30.0)
 		elif hit_jump_pad:
 			launch_from_pad(8.0, 15.0)
+	return false
+
+
+func resolve_seamine_explosion(center: Vector3, waist: Vector3) -> bool:
+	var offset := waist - center
+	var distance := offset.length()
+	var concussive := normal_stacks.has(&"concussive_blast")
+	var outer: float = traversal.mine_knockback_radius()
+	var lethal: float = outer if concussive and overtuned_bells > 0 else traversal.mine_death_radius()
+	if distance <= lethal:
+		end_run(&"seamine_explosion")
+		return true
+	$SoundEffects.play_seamine_explosion(center, geometry)
+	if distance <= outer:
+		rig.velocity = offset.normalized() * traversal.mine_knockback_speed(distance)
+		port.hand_release_time = 0.10
+		if concussive:
+			apply_concussion()
+			if seamine_overtuned_remaining <= 0.0:
+				update_overtuned(true)
+			seamine_overtuned_remaining = BELL.OVERTUNED_SECONDS
 	return false
 
 
@@ -2734,6 +2772,8 @@ func spawn_springer(near: Vector3, size_multiplier: float) -> void:
 	enemy.jump_speed = springer_jump_speed
 	enemy.idle_multiplier = springer_idle_multiplier
 	enemy.spots = spots
+	if traversal and traversal.seahorse:
+		enemy.mine_target_picker = traversal.reserve_seahorse_mine
 	geometry.add_child(enemy)
 	enemy.global_position = point
 	enemy.reset_physics_interpolation()
@@ -2751,6 +2791,13 @@ func update_springers(delta: float, probes: PackedVector3Array, waist: Vector3, 
 					springer.infected = true
 					break
 		if landed:
+			var mine: Node3D = springer.mine_target
+			if is_instance_valid(mine) and traversal and traversal.entries.has(mine):
+				var center := mine.global_position
+				traversal.remove_object(mine)
+				if resolve_seamine_explosion(center, waist):
+					return true
+				springer.begin_jump(false)
 			if springer.infected and infection:
 				for tile in infection.nearby(springer.global_position, 0.16):
 					if infection.immune_until.get(tile, 0.0) <= infection.clock:
@@ -3115,7 +3162,7 @@ func overtuned_whitening(remaining: float) -> float:
 
 
 func apply_bell_visuals() -> void :
-	var remaining:= 0.0
+	var remaining := seamine_overtuned_remaining
 	for bell in bells:
 		remaining = maxf(remaining, bell.overtuned_remaining)
 	geometry.apply_bell_visuals(0.0 if photosensitivity_mode else bell_ring_strength, overtuned_whitening(remaining))
@@ -3136,8 +3183,11 @@ func setup_concussion_stars() -> void :
 
 
 func apply_concussion_from_bell() -> void :
-	if not concussion_curse:
-		return
+	if concussion_curse:
+		apply_concussion()
+
+
+func apply_concussion() -> void:
 	if concussion_remaining <= 0.0:
 		concussion_material.set_shader_parameter("left_count", randi_range(2, 5))
 	concussion_remaining = CONCUSSION_SECONDS
@@ -3159,6 +3209,10 @@ func _process(delta: float) -> void :
 	update_progression_notice(delta)
 	var notice_visible := progression_time > 0.0 and not update_prompt.visible
 	altar_popup.visible = (altar_result_time > 0.0 or notice_visible) and bell_death_elapsed < 0.0 and death_black_remaining <= 0.0
+	if seamine_overtuned_remaining > 0.0:
+		seamine_overtuned_remaining = maxf(0.0, seamine_overtuned_remaining - delta)
+		if seamine_overtuned_remaining == 0.0:
+			update_overtuned(false)
 	concussion_remaining = maxf(0.0, concussion_remaining - delta)
 	concussion_stars.visible = concussion_remaining > 0.0 and bell_death_elapsed < 0.0 and death_black_remaining <= 0.0
 	if concussion_stars.visible:

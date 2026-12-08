@@ -5,10 +5,11 @@ const PROGRESSION := preload("res://progression_events.gd")
 const GRID := preload("res://chunk_grid.gd")
 const MODEL := preload("res://models/model_mesh.gd")
 const MINE_MODEL_SIZE := 4.5
-const MINE_RADIUS := MINE_MODEL_SIZE * 0.5
 const MINE_DEATH_RADIUS := 6.0
 const MINE_KNOCKBACK_RADIUS := 12.0
 const MINE_FUSE := 1.0
+const MINE_CHASE_SPEED := 5.0
+const BAROTRAUMA_SCALE := 1.2
 const MINE_QUERY_LAYER := 1 << 12
 const MINE_ARM := preload("res://sfx/Seamine_-_Arm_1.ogg")
 const TRIA_RADIUS := 0.375
@@ -43,6 +44,10 @@ var mine_ranges: Array[SphereMesh] = []
 var mine_shape := ConcavePolygonShape3D.new()
 var mine_core_shape := SphereShape3D.new()
 var mine_scale := 1.0
+var run_mines := false
+var barotrauma := false
+var minefield_stacks := 0
+var seahorse := false
 var mine_flash: StandardMaterial3D
 var mine_hot: StandardMaterial3D
 var mine_grid := 5
@@ -53,7 +58,7 @@ func _ready() -> void:
 		meshes[kind] = MODEL.load_mesh(MESH_SCENES[kind])
 		materials[kind] = make_material(COLOR[kind])
 	var mesh: Mesh = meshes[&"seamine"]
-	mine_scale = MINE_MODEL_SIZE / mesh.get_aabb().get_longest_axis_size()
+	mine_scale = object_size(&"seamine") / mesh.get_aabb().get_longest_axis_size()
 	var faces := mesh.get_faces()
 	for i in faces.size():
 		faces[i] *= mine_scale
@@ -63,7 +68,8 @@ func _ready() -> void:
 	# The imported spikes and shell are open geometry. An opaque core closes the gaps.
 	mine_core = sphere_mesh(0.31)
 	mine_core.material = meshes[&"seamine"].surface_get_material(0)
-	for zone in [[MINE_DEATH_RADIUS, Color(1.0, 0.08, 0.05, 0.075)], [MINE_KNOCKBACK_RADIUS, Color(1.0, 0.45, 0.08, 0.05)]]:
+	var kill_color := Color(0.66, 0.18, 1.0, 0.075) if run_mines else Color(1.0, 0.08, 0.05, 0.075)
+	for zone in [[mine_death_radius(), kill_color], [mine_knockback_radius(), Color(1.0, 0.45, 0.08, 0.05)]]:
 		var shell := sphere_mesh(zone[0])
 		var material := StandardMaterial3D.new()
 		material.albedo_color = zone[1]
@@ -111,7 +117,7 @@ func populate() -> void:
 					placed = place_one(tile, kind) or placed
 		if not placed:
 			spare_tiles.append(tile)
-		if level_number >= PROGRESSION.SEAMINES and randf() < 0.1:
+		if level_number >= PROGRESSION.SEAMINES and randf() < 0.1 * (1.0 + 0.5 * minefield_stacks):
 			place_one(tile, &"seamine")
 	if not entries.values().has(&"jump_pad"):
 		for tile in spare_tiles if better else order:
@@ -138,7 +144,7 @@ func points_for(kind: StringName) -> PackedVector3Array:
 					var middle := (mine_grid + 1) * 0.5
 					offset = index - Vector3(middle - 1.5, 1.0, middle)
 				var local := offset * GRID.CHUNK_SIZE / 3.0
-				local.y += MINE_RADIUS + 0.12 if mine else 0.38
+				local.y += object_size(kind) * 0.5 + 0.12 if mine else 0.38
 				points.append(local)
 	placement_offsets[mine] = points
 	return points
@@ -209,6 +215,8 @@ func nearby(point: Vector3, radius: float) -> Array[Node3D]:
 
 
 func object_size(kind: StringName) -> float:
+	if kind == &"seamine" and barotrauma:
+		return MINE_MODEL_SIZE * BAROTRAUMA_SCALE
 	return SIZE[kind] * (1.25 if kind == &"grapple_point" and larger_grapple_points else 1.0)
 
 
@@ -252,6 +260,7 @@ func add_object(kind: StringName, point: Vector3) -> Node3D:
 			shell.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 			solid.add_child(shell)
 		visual.set_meta(&"mine_body", solid)
+		visual.set_meta(&"landing_height", visual.mesh.get_aabb().end.y * mine_scale)
 	visual.scale = Vector3.ONE * size
 	visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(visual)
@@ -352,13 +361,11 @@ func contact_step(delta: float, probes: PackedVector3Array, boosting: bool, play
 					mine_bonk = true
 				elif not armed.has(object):
 					armed[object] = MINE_FUSE
-					for child in object.get_meta(&"mine_body").get_children():
-						if child is MeshInstance3D:
-							child.show()
+					show_mine_ranges(object)
 					var warning := AudioStreamPlayer3D.new()
 					warning.stream = MINE_ARM
-					warning.unit_size = MINE_DEATH_RADIUS
-					warning.max_distance = MINE_KNOCKBACK_RADIUS * 2.0
+					warning.unit_size = mine_death_radius()
+					warning.max_distance = mine_knockback_radius() * 2.0
 					object.add_child(warning)
 					warning.play()
 			elif kind != &"tria_orb" and not touching.has(object):
@@ -366,6 +373,8 @@ func contact_step(delta: float, probes: PackedVector3Array, boosting: bool, play
 			break
 	for mine in armed.keys():
 		var fuse: float = armed[mine] - delta
+		if run_mines and armed[mine] > 0.0:
+			move_armed_mine(mine, probes[0], minf(delta, armed[mine]))
 		armed[mine] = fuse
 		if fuse <= 0.000001:
 			explosions.append(mine.global_position)
@@ -388,5 +397,46 @@ func tria_at(point: Vector3) -> Node3D:
 			return object
 	return null
 
-static func mine_knockback_speed(distance: float) -> float:
-	return lerpf(40.0, 30.0, clampf(inverse_lerp(MINE_DEATH_RADIUS, MINE_KNOCKBACK_RADIUS, distance), 0.0, 1.0))
+func mine_death_radius() -> float:
+	return MINE_DEATH_RADIUS * (BAROTRAUMA_SCALE if barotrauma else 1.0)
+
+
+func mine_knockback_radius() -> float:
+	return MINE_KNOCKBACK_RADIUS * (BAROTRAUMA_SCALE if barotrauma else 1.0)
+
+
+func mine_knockback_speed(distance: float) -> float:
+	var falloff := clampf(inverse_lerp(mine_death_radius(), mine_knockback_radius(), distance), 0.0, 1.0)
+	return lerpf(40.0, 30.0, falloff) * (2.0 if barotrauma else 1.0)
+
+
+func show_mine_ranges(mine: Node3D) -> void:
+	for child in mine.get_meta(&"mine_body").get_children():
+		if child is MeshInstance3D:
+			child.show()
+
+
+func move_armed_mine(mine: Node3D, target: Vector3, delta: float) -> void:
+	var old_cell := cell_for(mine.global_position)
+	var point := mine.global_position.move_toward(target, MINE_CHASE_SPEED * delta)
+	var new_cell := cell_for(point)
+	if new_cell != old_cell:
+		cells[old_cell].erase(mine)
+		if not cells.has(new_cell):
+			cells[new_cell] = []
+		cells[new_cell].append(mine)
+	mine.global_position = point
+	mine.get_meta(&"mine_body").global_position = point
+
+
+func reserve_seahorse_mine(origin: Vector3) -> Node3D:
+	if not seahorse or randf() >= 0.25:
+		return null
+	var candidates := nearby(origin, 20.0)
+	candidates.shuffle()
+	for mine in candidates:
+		if entries[mine] == &"seamine" and not armed.has(mine) and not mine.has_meta(&"seahorse_targeted") and mine.global_position.distance_squared_to(origin) <= 400.0:
+			mine.set_meta(&"seahorse_targeted", true)
+			show_mine_ranges(mine)
+			return mine
+	return null

@@ -32,6 +32,8 @@ var marker: Node3D
 var marker_material := StandardMaterial3D.new()
 var waves: Array[Dictionary] = []
 var infected := false
+var mine_target_picker: Callable
+var mine_target: Node3D
 
 
 func _ready() -> void:
@@ -92,6 +94,9 @@ func advance(delta: float) -> bool:
 		play_at(self, MOVE, global_position)
 		play_at(self, LOCK_ON, global_position)
 	var t := clampf(flight / JUMP_SECONDS, 0.0, 1.0)
+	if is_instance_valid(mine_target) and not mine_target.is_queued_for_deletion():
+		destination = mine_target.global_position + Vector3.UP * float(mine_target.get_meta(&"landing_height"))
+		marker.global_position = destination + Vector3.UP * 0.025
 	global_position = origin.lerp(destination, t) + Vector3.UP * (sin(t * PI) * 6.0)
 	marker.scale = Vector3.ONE * lerpf(0.55, 1.55, t) * body_scale
 	marker_material.albedo_color.a = lerpf(0.18, 1.0, t)
@@ -107,13 +112,16 @@ func advance(delta: float) -> bool:
 	return true
 
 
-func begin_jump() -> void:
+func begin_jump(allow_mine := true) -> void:
 	jumps += 1
 	origin = global_position
 	var choice := randi_range(0, spots.size() - 1)
 	destination = spots[choice]
 	if destination.is_equal_approx(origin) and spots.size() > 1:
 		destination = spots[(choice + 1) % spots.size()]
+	mine_target = mine_target_picker.call(origin) if allow_mine and mine_target_picker.is_valid() else null
+	if is_instance_valid(mine_target):
+		destination = mine_target.global_position + Vector3.UP * float(mine_target.get_meta(&"landing_height"))
 	flight = 0.0
 	marker.global_position = destination + Vector3.UP * 0.025
 	marker.scale = Vector3.ONE * 0.55 * body_scale
