@@ -7,6 +7,7 @@ signal golden_gihs_collected(amount: int)
 signal fanny_pack_tile_completed(gift_amount: int)
 signal all_golden_gihs_collected
 signal beacon_opened(world_position: Vector3)
+signal golden_phase_started
 
 const CHANCE_ALTAR := preload("res://chance_altar.gd")
 const GRID := preload("res://chunk_grid.gd")
@@ -85,6 +86,9 @@ var fanny_pack_equipped := false
 # Each pair holds the original and remaining Golden Gih counts.
 var fanny_pack_tiles: Dictionary[Node3D, Vector2i] = {}
 var beacon_open := false
+var golden_phase := false
+var fragile_gihs := false
+var lap_two := false
 var beacon_mirage := false
 var beacon_bases := PackedVector3Array()
 var real_beacon := 0
@@ -1080,7 +1084,7 @@ func collect_matching(candidates: Dictionary, matches: Callable) -> void:
 				passage_gold += 1
 				continue
 			collected += 1
-			if beacon_open:
+			if golden_phase:
 				var tile := gem.get_parent() as Node3D
 				if fanny_pack_tiles.has(tile):
 					var counts: Vector2i = fanny_pack_tiles[tile]
@@ -1096,24 +1100,26 @@ func collect_matching(candidates: Dictionary, matches: Callable) -> void:
 		golden_gihs_collected.emit(passage_gold)
 	if collected == 0:
 		return
-	if beacon_open:
+	if golden_phase:
 		golden_gihs_picked_up += collected
 		golden_gihs_collected.emit(collected)
 		for gift_amount in completed_tiles:
 			fanny_pack_tile_completed.emit(gift_amount)
 		if golden_gihs_picked_up == golden_required:
 			all_golden_gihs_collected.emit()
+		if lap_two and not beacon_open and golden_gihs_picked_up * 5 >= golden_required * 2:
+			open_beacon()
 		return
 	total += collected
 	gihs_changed.emit(total)
 	if total == required_gihs:
-		open_beacon()
+		begin_golden_phase()
 
 
-func open_beacon() -> void:
-	if beacon_open:
+func begin_golden_phase() -> void:
+	if golden_phase:
 		return
-	beacon_open = true
+	golden_phase = true
 	golden_required = pickups.size()
 	closest_gih = null
 	highlight.hide()
@@ -1127,6 +1133,24 @@ func open_beacon() -> void:
 		gem.show()
 	if fanny_pack_equipped:
 		mark_fanny_pack_tiles()
+
+	schedule_collapse(level_number)
+	if not lap_two or golden_required == 0 or route_tiles.is_empty():
+		open_beacon()
+	golden_phase_started.emit()
+
+
+func open_beacon() -> void:
+	if beacon_open:
+		return
+	beacon_open = true
+	if lap_two:
+		# Keep warnings already in progress at their full duration.
+		for i in range(collapse_index, collapse_queue.size()):
+			var entry := collapse_queue[i]
+			if not entry.get("passage", false):
+				entry.at = collapse_clock + (entry.at - collapse_clock) * 0.5
+		sort_collapse_queue()
 
 	beacon_bases = PackedVector3Array([$Spawn.position])
 	if beacon_mirage:
@@ -1277,7 +1301,7 @@ func update_closest_gih(origin: Vector3) -> void:
 
 
 func _process(delta: float) -> void:
-	if not beacon_open:
+	if not golden_phase:
 		highlight_refresh -= delta
 		if highlight_refresh <= 0.0:
 			highlight_refresh = 0.1
@@ -1357,11 +1381,13 @@ static func adjusted_collapse_duration(level: int) -> float:
 func schedule_collapse(level: int) -> void:
 	var ordered := route_tiles.duplicate()
 	ordered.sort_custom(func(a: Node3D, b: Node3D): return edge_distance(a) > edge_distance(b))
-	var warning_window := maxf(0.0, adjusted_collapse_duration(level) - BREAK_SECONDS)
+	var tile_seconds := 5.0 if fragile_gihs else BREAK_SECONDS
+	var duration_multiplier := 0.5 if fragile_gihs else (2.0 if lap_two and not beacon_open else 1.0)
+	var warning_window := maxf(0.0, adjusted_collapse_duration(level) * duration_multiplier - tile_seconds)
 	var intervals := maxi(1, ordered.size() - 1)
 	for i in ordered.size():
 		var warning_start := warning_window * i / intervals
-		collapse_queue.append({"tile": ordered[i], "at": collapse_clock + warning_start})
+		collapse_queue.append({"tile": ordered[i], "at": collapse_clock + warning_start, "seconds": tile_seconds})
 	sort_collapse_queue()
 
 
@@ -1386,28 +1412,33 @@ func advance_collapse(delta: float) -> void:
 		var entry := collapsing[i]
 		var tile: Node3D = entry.tile
 		var elapsed: float = collapse_clock - entry.at
-		if elapsed + 0.000001 >= BREAK_SECONDS:
+		var seconds: float = entry.seconds
+		if elapsed + 0.000001 >= seconds:
 			collapse_tile(tile)
 			collapsing.remove_at(i)
 			continue
-		show_collapse_warning(tile, elapsed)
-	if collapsing.is_empty():
+		show_collapse_warning(tile, elapsed, seconds)
+	if lap_two and golden_phase and not beacon_open and route_tiles.is_empty():
+		open_beacon()
+	if not collapsing.any(func(entry): return not entry.get("passage", false)):
 		for i in range(collapse_index, collapse_queue.size()):
 			var entry := collapse_queue[i]
 			# Passage islands have a separate lifetime.
-			if not route_tiles.has(entry.tile):
+			if entry.get("passage", false):
 				continue
 			collapse_queue.remove_at(i)
 			entry.at = collapse_clock
 			collapsing.append(entry)
-			show_collapse_warning(entry.tile, 0.0)
+			show_collapse_warning(entry.tile, 0.0, entry.seconds)
 			break
 
 
-func show_collapse_warning(tile: Node3D, elapsed: float) -> void:
+func show_collapse_warning(tile: Node3D, elapsed: float, seconds: float) -> void:
 	for child in tile.get_children():
 		if child is StaticBody3D:
-			child.get_child(1).set_instance_shader_parameter("breaking_age", elapsed)
+			var visual := child.get_child(1) as MeshInstance3D
+			visual.set_instance_shader_parameter("breaking_age", elapsed)
+			visual.set_instance_shader_parameter("breaking_duration", seconds)
 
 
 func collapse_tile(tile: Node3D) -> void:
@@ -1460,7 +1491,7 @@ func collapse_tile(tile: Node3D) -> void:
 	tween.tween_callback(tile.queue_free)
 
 
-func generate_passage(level: int) -> int:
+func generate_passage(altar_position: Vector3) -> int:
 	var wanted := maxi(1, roundi(route_tiles.size() / 3.0))
 	var surfaces: Array[AABB] = []
 	var edges := [[], [], [], []]
@@ -1483,6 +1514,7 @@ func generate_passage(level: int) -> int:
 		edges[i].sort_custom(func(a: AABB, b: AABB): return a.get_center().dot(direction) > b.get_center().dot(direction))
 	var built := 0
 	var group := 0
+	var clusters: Array[Dictionary] = []
 	var cursor := [0, 0, 0, 0]
 	while built < wanted:
 		var added := false
@@ -1499,12 +1531,15 @@ func generate_passage(level: int) -> int:
 				if not passage_clear(anchor, surfaces):
 					continue
 				var count := mini(wanted - built, randi_range(1, 4))
+				var cluster: Array[Node3D] = []
 				for j in count:
 					var position := anchor + tangent * (float(j) * PASSAGE_WIDTH)
 					if not passage_clear(position, surfaces):
 						break
-					add_passage_tile(position, level)
+					cluster.append(add_passage_tile(position))
 					built += 1
+				var center := anchor + tangent * ((cluster.size() - 1) * PASSAGE_WIDTH * 0.5)
+				clusters.append({"tiles": cluster, "distance": center.distance_squared_to(altar_position)})
 				added = true
 				break
 			if built >= wanted:
@@ -1512,8 +1547,18 @@ func generate_passage(level: int) -> int:
 		if not added:
 			break
 		group += 1
-	sort_collapse_queue()
+	schedule_passage_clusters(clusters)
 	return built
+
+
+func schedule_passage_clusters(clusters: Array[Dictionary]) -> void:
+	clusters.sort_custom(func(a: Dictionary, b: Dictionary): return a.distance < b.distance)
+	for rank in clusters.size():
+		var tiles: Array = clusters[rank].tiles
+		for i in tiles.size():
+			collapse_queue.append({"tile": tiles[i], "at": collapse_clock + 10.0 + rank + i * BREAK_SECONDS,
+				"seconds": BREAK_SECONDS, "passage": true})
+	sort_collapse_queue()
 
 
 func passage_clear(point: Vector3, surfaces: Array[AABB]) -> bool:
@@ -1527,7 +1572,7 @@ func passage_clear(point: Vector3, surfaces: Array[AABB]) -> bool:
 	return true
 
 
-func add_passage_tile(world_point: Vector3, level: int) -> void:
+func add_passage_tile(world_point: Vector3) -> Node3D:
 	var tile := tile_at("Passage", to_local(world_point) / TILE_FOOT, Vector3.RIGHT)
 	slab(tile, 0, 0, WALK_Y, PASSAGE_WIDTH / TILE_FOOT.x, PASSAGE_WIDTH / TILE_FOOT.z)
 	passage_tiles.append(tile)
@@ -1547,4 +1592,4 @@ func add_passage_tile(world_point: Vector3, level: int) -> void:
 		if not pickup_cells.has(cell):
 			pickup_cells[cell] = []
 		pickup_cells[cell].append(gem)
-	collapse_queue.append({"tile": tile, "at": collapse_clock + 20.0 + level * 2.0})
+	return tile

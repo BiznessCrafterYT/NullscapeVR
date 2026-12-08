@@ -51,14 +51,14 @@ func advance(delta: float, game) -> void:
 	var nearby := {}
 	level.query_pickup_cells(AABB(origin, Vector3.ZERO).grow(8.0), nearby)
 	for gem: Node3D in nearby:
-		if not gem.visible or level.trihs.has(gem) or gem.global_position.distance_squared_to(origin) > 64.0 or (not level.beacon_open and gem == level.closest_gih):
+		if not gem.visible or level.trihs.has(gem) or gem.global_position.distance_squared_to(origin) > 64.0 or (not level.golden_phase and gem == level.closest_gih):
 			continue
 		needed[gem] = true
 		if not pickup_marks.has(gem):
-			var source: Mesh = level.golden_gih_mesh if level.beacon_open or gem.has_meta(&"passage_gold") else GIH_HULL
+			var source: Mesh = level.golden_gih_mesh if level.golden_phase or gem.has_meta(&"passage_gold") else GIH_HULL
 			var visual := gem.get_child(0) as MeshInstance3D
 			pickup_marks[gem] = add_outline(visual, source, outline_material)
-		elif level.beacon_open:
+		elif level.golden_phase:
 			pickup_marks[gem].mesh = OUTLINE.silhouette_mesh(level.golden_gih_mesh)
 	if upgrades.has(&"radar_tripmines"):
 		trih_material.set_shader_parameter("outline_color", Color.YELLOW if level.alternate_colors else Color.RED)

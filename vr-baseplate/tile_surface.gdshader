@@ -7,6 +7,7 @@ instance uniform bool icy = false;
 instance uniform vec4 fanny_pack_tint : source_color = vec4(0.0);
 
 instance uniform float breaking_age = -1.0;
+instance uniform float breaking_duration = 6.0;
 varying vec3 tile_position;
 varying float top;
 
@@ -46,11 +47,11 @@ void fragment() {
 		float flip = step(0.5, fract(sin(dot(cell, vec2(27.13, 59.41))) * 15371.89));
 		float crack = abs(uv.y - mix(uv.x, 1.0 - uv.x, flip));
 		float seam = min(crack, min(uv.x, uv.y));
-		float damage = clamp(breaking_age / 6.0, 0.0, 1.0);
+		float damage = clamp(breaking_age / breaking_duration, 0.0, 1.0);
 		float width = 0.035 + damage * 0.13;
 		float white_line = 1.0 - smoothstep(width * 0.4, width * 0.65, seam);
 		float black_outline = 1.0 - smoothstep(width * 0.85, width, seam);
-		float white_tile = step(4.5, breaking_age);
+		float white_tile = step(breaking_duration - 1.5, breaking_age);
 		float unlit_mask = max(black_outline, white_tile);
 		ALBEDO *= 1.0 - unlit_mask;
 		SPECULAR = 0.5 * (1.0 - unlit_mask);

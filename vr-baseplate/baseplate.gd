@@ -889,6 +889,13 @@ func normal_pool(chaos := false) -> Array[Dictionary]:
 	if level_number >= 25 and not normal_stacks.has(&"beacon_mirage"):
 		curses.append({"id": &"beacon_mirage", "title": "Beacon Mirage", "detail": "Five decoy beacons inflict Insanity",
 			"icon": preload("res://icons/Beacon_Mirage.png")})
+	if level_number >= 8 and not normal_stacks.has(&"fragile_gihs") and not normal_stacks.has(&"lap_two"):
+		curses.append({"id": &"fragile_gihs", "title": "Fragile Gihs", "excludes_curse": &"lap_two",
+			"detail": "+0.75× Golden Gift yield · faster Collapse", "icon": preload("res://icons/Fragile_Gihs.png")})
+		curses.append({"id": &"lap_two", "title": "Lap 2", "excludes_curse": &"fragile_gihs",
+			"detail": "+0.25× Golden Gih yield · gather 40% gold or outlast Collapse to open the Beacon",
+			"icon": preload("res://icons/Lap_2.png")})
+
 	if not in_level:
 		curses = curses.filter(func(offer):
 			var active := medal_curses.active_count(offer.id)
@@ -1123,6 +1130,12 @@ func enter_level() -> void :
 		if greater_owned.has(&"mania"):
 			roll_mania()
 		temporary_curse_bar.visible = not temporary_curse_bar.text.is_empty()
+	geometry.fragile_gihs = normal_stacks.has(&"fragile_gihs")
+	geometry.lap_two = normal_stacks.has(&"lap_two")
+	if geometry.fragile_gihs:
+		golden_multiplier += 0.75
+	elif geometry.lap_two:
+		golden_multiplier += 0.25
 	geometry.scattered = normal_stacks.has(&"scattered_gihs")
 	geometry.beacon_mirage = normal_stacks.has(&"beacon_mirage")
 	barrier_hits = barrier_stacks
@@ -1158,7 +1171,7 @@ func enter_level() -> void :
 	else:
 		reset_level_spawn()
 	if savory_since >= 0:
-		geometry.beacon_opened.connect(on_savory_collapse, CONNECT_ONE_SHOT)
+		geometry.golden_phase_started.connect(on_savory_collapse, CONNECT_ONE_SHOT)
 	refresh_wrists()
 	if desktop_preview:
 		rig.position = Vector3.ZERO
@@ -1185,6 +1198,10 @@ func apply_greater(id: StringName) -> void:
 
 
 func apply_curse(curse: StringName) -> void:
+	if curse in [&"fragile_gihs", &"lap_two"]:
+		if level_number >= 8 and not normal_stacks.has(&"fragile_gihs") and not normal_stacks.has(&"lap_two"):
+			normal_stacks[curse] = 1
+		return
 	if curse in [&"random_spawn", &"scattered_gihs", &"savory_ring", &"nothing", &"bigger_marts", &"volatile_implosions", &"beacon_mirage", &"weaker_jump_pads", &"airborne_flesh", &"springloaded", &"horse_skipping", &"bigger_blast", &"problem_child", &"big_baby", &"baby_steps", &"red_marts", &"shotgun"]:
 		normal_stacks[curse] = normal_stacks.get(curse,0) + 1
 		if curse == &"savory_ring":
@@ -1244,7 +1261,7 @@ func temporary_enemies(count: int) -> void:
 		if pool.is_empty(): return
 		spawn_enemy(pool.pick_random().id,spawn_point(slots[i%8]))
 
-func on_savory_collapse(_position: Vector3) -> void:
+func on_savory_collapse() -> void:
 	spawn_budgeted_enemies(floori(level_number / 3.0))
 
 func spawn_budgeted_enemies(points: int) -> void:
@@ -1296,7 +1313,7 @@ func activate_echo(altar: ECHO, wished := false) -> void:
 	$SoundEffects.play_cue(&"altar_activate")
 	match target:
 		&"Greed": altar_popup.text = apply_greed(wished)
-		&"Passage": show_passage_result()
+		&"Passage": show_passage_result(altar.global_position)
 		&"Echo": altar_popup.text = "Infinite Feedback Loop"
 		&"Protection":
 			grant_shield()
@@ -1777,7 +1794,7 @@ func update_altar(delta: float, pressed: bool, wished := false) -> void :
 			nearby_altar = null
 			previous_altar = &"Passage"
 			$SoundEffects.play_cue(&"altar_activate")
-			show_passage_result()
+			show_passage_result(altar.global_position)
 			altar_result_time = ALTAR_POPUP_SECONDS
 			altar_popup.show()
 			refresh_wrists()
@@ -1793,11 +1810,11 @@ func update_altar(delta: float, pressed: bool, wished := false) -> void :
 		refresh_wrists()
 
 
-func show_passage_result() -> void:
+func show_passage_result(altar_position: Vector3) -> void:
 	guardian_enraged = true
 	for guardian in guardians:
 		guardian.enrage()
-	var count: int = geometry.generate_passage(level_number)
+	var count: int = geometry.generate_passage(altar_position)
 	altar_popup.text = "Altar of Passage · %d extra tiles" % count
 
 
@@ -2269,7 +2286,6 @@ func update_medal_delivery(player_entered: bool) -> void:
 
 
 func on_beacons_opened(real_position: Vector3) -> void:
-	geometry.schedule_collapse(level_number)
 	var decoys := PackedVector3Array()
 	for i in geometry.beacon_bases.size():
 		if i != geometry.real_beacon:
@@ -3054,7 +3070,11 @@ func shop_balance() -> int:
 func refresh_wrists() -> void :
 	var readout:= "Golden Gihs  %s\nMultiplier  %s×" % ["∞" if infinite_gihconomy else str(golden_gihs), str(golden_multiplier)]
 	if in_level:
-		readout = "Gihs  %d/%d\n" % [geometry.total, geometry.required_gihs] + readout
+		if geometry.lap_two and geometry.golden_phase and not geometry.beacon_open:
+			var unlock_count := ceili(geometry.golden_required * 0.4)
+			readout = "Lap 2  %d/%d Golden Gihs\n" % [geometry.golden_gihs_picked_up, unlock_count] + readout
+		else:
+			readout = "Gihs  %d/%d\n" % [geometry.total, geometry.required_gihs] + readout
 	if nearby_altar and nearby_altar.can_activate():
 		var title: String = nearby_altar.target_label(previous_altar) if nearby_altar is ECHO else nearby_altar.wrist_name()
 		if nearby_altar is DUALITY and wish_charges > 0 and not owned_delusions.is_empty():

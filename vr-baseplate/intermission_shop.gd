@@ -184,6 +184,7 @@ func eligible_choices(stage: Dictionary) -> Array:
 		counts[chaos_enemy] = counts.get(chaos_enemy, 0) + 1
 	return stage.pool.filter(func(option):
 		return option.id != chaos_pick.get("id") \
+			and (not option.has("excludes_curse") or option.excludes_curse != chaos_pick.get("id")) \
 			and (stage.kind != &"curse" or option.id != selections.get(&"medal_curse")) \
 			and enemy_requirements_met(option, counts))
 
