@@ -1,5 +1,7 @@
 extends Node3D
 
+const PROGRESSION := preload("res://progression_events.gd")
+
 const GRID := preload("res://chunk_grid.gd")
 const MODEL := preload("res://models/model_mesh.gd")
 const MINE_MODEL_SIZE := 4.5
@@ -109,7 +111,7 @@ func populate() -> void:
 					placed = place_one(tile, kind) or placed
 		if not placed:
 			spare_tiles.append(tile)
-		if level_number >= 10 and randf() < 0.1:
+		if level_number >= PROGRESSION.SEAMINES and randf() < 0.1:
 			place_one(tile, &"seamine")
 	if not entries.values().has(&"jump_pad"):
 		for tile in spare_tiles if better else order:

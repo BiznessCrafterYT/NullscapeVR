@@ -4,7 +4,9 @@ const DANCE_RANGE := 3.0
 const BASE_RADIUS := 0.35 * 0.8
 var bigger_stacks := 0
 var body_scale := 1.0
-var size := 1
+var size := 1.0
+var progression_growth := 0.0
+var merged_marts := 1
 var speed_multiplier := 1.0
 var velocity := Vector3.ZERO
 var dancing := false
@@ -16,7 +18,7 @@ var merge_sound := AudioStreamPlayer3D.new()
 
 func _ready() -> void:
 	sprite.sprite_frames = preload("res://mart/animations.tres")
-	sprite.scale = Vector3.ONE * size_factor()
+	sprite.scale = Vector3.ONE * size * size_factor()
 	sprite.pixel_size = BASE_RADIUS * 2.0 / 120.0
 	add_child(sprite)
 	sprite.animation_finished.connect(refresh_expression)
@@ -56,7 +58,8 @@ func advance(delta: float, target: Vector3, grounded: bool, arms_up: bool, just_
 	if dancing != next_dance:
 		dancing = next_dance
 		update_loop()
-	var speed := size * speed_multiplier * (0.15 if dancing else 1.0)
+	var merge_speed := 1.0 + 0.5 * (merged_marts - 1)
+	var speed := merge_speed * speed_multiplier * (0.15 if dancing else 1.0)
 	if dancing:
 		velocity = velocity.limit_length(speed)
 	var desired := offset.normalized()
@@ -67,17 +70,18 @@ func advance(delta: float, target: Vector3, grounded: bool, arms_up: bool, just_
 			axis = heading.cross(Vector3.RIGHT if absf(heading.x) < 0.9 else Vector3.UP)
 		desired = heading.rotated(axis.normalized(), minf(heading.angle_to(desired), 0.55 * 1.75 * delta))
 	var target_speed := speed if not offset.is_zero_approx() else 0.0
-	velocity = desired * move_toward(velocity.length(), target_speed, 0.55 * size * speed_multiplier * delta)
+	velocity = desired * move_toward(velocity.length(), target_speed, 0.55 * merge_speed * speed_multiplier * delta)
 	global_position += velocity * delta
 
 func size_factor() -> float:
 	return body_scale * (1.0 + 0.5 * bigger_stacks)
 
-func max_size() -> int:
-	return 10 + 5 * bigger_stacks
+func max_size() -> float:
+	return 10.0 + progression_growth + 5.0 * bigger_stacks
 
-func grow() -> void:
-	size += 1
+func grow(other) -> void:
+	size = minf(max_size(), size + other.size)
+	merged_marts += other.merged_marts
 	sprite.scale = Vector3.ONE * size * size_factor()
 	bubble.scale = Vector3.ONE * size * size_factor()
 	bubble.visible = size >= 6

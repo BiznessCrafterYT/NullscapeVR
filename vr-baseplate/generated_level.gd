@@ -1,5 +1,7 @@
 extends Node3D
 
+const PROGRESSION := preload("res://progression_events.gd")
+
 signal gihs_changed(total: int)
 signal golden_gihs_collected(amount: int)
 signal fanny_pack_tile_completed(gift_amount: int)
@@ -349,7 +351,7 @@ func build_routes(plan: Array[bool], junction_count: int, spread_out: bool) -> b
 		frontiers.append(make_frontier(direction * 6.0, direction, sizes[i], junctions[i]))
 
 	ice_remaining = 0
-	if level_number >= 8:
+	if level_number >= PROGRESSION.ICE:
 		var candidates: Array[int] = []
 		for i in sizes.size():
 			if sizes[i] >= 5:

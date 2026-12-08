@@ -1,5 +1,7 @@
 extends Node3D
 
+const PROGRESSION := preload("res://progression_events.gd")
+
 const GRID := preload("res://chunk_grid.gd")
 const APPLY := preload("res://flesh/Flesh_Effect_Apply.ogg")
 const HEAVY := preload("res://flesh/Heavy_fleshed.ogg")
@@ -125,7 +127,7 @@ func clear_player() -> bool:
 
 func advance(delta: float, level: int, enemies: Array, probes: PackedVector3Array, traversal: Node3D = null) -> void:
 	clock += delta
-	var duration := 1.5 if level >= 28 else 1.0
+	var duration := 1.5 if level >= PROGRESSION.STRONGER_FLESH else 1.0
 	if severity > 0:
 		remaining -= delta
 		if remaining <= 0:
@@ -151,10 +153,10 @@ func advance(delta: float, level: int, enemies: Array, probes: PackedVector3Arra
 				for pad in traversal.pads_touching(enemy.global_position, enemy.RADIUS):
 					if immune_until.get(pad, 0.0) <= clock:
 						infect_tile(pad, 1, duration)
-			var distances := nearby(enemy.global_position, GRID.CHUNK_SIZE.x * (3.0 if level >= 28 else 1.5), true)
+			var distances := nearby(enemy.global_position, GRID.CHUNK_SIZE.x * (3.0 if level >= PROGRESSION.STRONGER_FLESH else 1.5), true)
 			for tile in distances:
 				exposed[tile] = minf(exposed.get(tile, INF), distances[tile])
-				if level >= 14 and distances[tile] <= enemy.RADIUS ** 2:
+				if level >= PROGRESSION.HEAVY_FLESH and distances[tile] <= enemy.RADIUS ** 2:
 					heavy[tile] = true
 		for tile in pending.keys():
 			if not exposed.has(tile):

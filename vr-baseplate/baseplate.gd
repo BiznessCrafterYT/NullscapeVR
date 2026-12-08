@@ -31,7 +31,12 @@ var previous_altar: StringName = &""
 const PURGATORY := preload("res://purgatory_altar.gd")
 var purgatory_blocked_through := 0
 var nearby_altar: CHANCE_ALTAR
+const PROGRESSION := preload("res://progression_events.gd")
 var altar_popup: Label3D
+var progression_detail: Label3D
+var progression_notices: Array[Array] = []
+var progression_time := 0.0
+var intermission_waiting_for_notices: Variant = null
 const ALTAR_POPUP_SECONDS:= 6.0
 var altar_result_time:= 0.0
 const GREATER_CURSE_ICONS := {
@@ -307,6 +312,16 @@ func _ready() -> void :
 	altar_popup.position = Vector3(0.0, -0.23, -1.0)
 	head.add_child(altar_popup)
 	altar_popup.hide()
+	progression_detail = Label3D.new()
+	progression_detail.font_size = 30
+	progression_detail.pixel_size = altar_popup.pixel_size
+	progression_detail.outline_size = 8
+	progression_detail.no_depth_test = true
+	progression_detail.render_priority = altar_popup.render_priority
+	progression_detail.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	progression_detail.position.y = -0.012
+	altar_popup.add_child(progression_detail)
+	progression_detail.hide()
 	for i in hands.size():
 		hand_visuals[i].material_override = material([Color("#6be3dc"), Color("#ffca71")][i])
 		hand_visuals[i].hide()
@@ -627,7 +642,7 @@ func recover_intermission_hands() -> void :
 
 
 func update_intermission() -> void :
-	if update_prompt.visible:
+	if update_prompt.visible or not is_instance_valid(intermission_shop):
 		return
 	if head.global_position.y - body_depth < -2.0:
 		place_player(Vector3.ZERO)
@@ -691,7 +706,10 @@ func intermission_stages() -> Array[Dictionary]:
 		var pool := chaos_pool(chaos_pending == &"wish")
 		if not pool.is_empty():
 			stages.append({"kind": &"chaos", "title": "Chaos Shop · Free Upgrade" if chaos_pending == &"wish" else "Chaos Shop", "pool": pool})
-	if level_number == 1 or level_number % 2 == 0 or (level_number == 15 and enemy_counts[&"icbm"] > 0 and enemy_counts[&"void_icbm"] == 0):
+	var greater := level_number == 10 or (level_number >= 20 and level_number % 5 == 0)
+	var enemy_shop := level_number % 2 == 0 if level_number < PROGRESSION.ENEMY_SHOPS else not greater
+	var void_icbm_shop: bool = level_number == 15 and enemy_counts[&"icbm"] > 0 and enemy_counts[&"void_icbm"] == 0
+	if level_number == 1 or enemy_shop or void_icbm_shop:
 		var enemies:= available_enemies()
 		if enemies.is_empty() and enemy_counts[&"random"] < RANDOM_ENEMY_CAP:
 			enemies.append({"id": &"random", "title": "???", "detail": "Random enemy each level", 
@@ -712,8 +730,7 @@ func intermission_stages() -> Array[Dictionary]:
 				{"id": &"curse", "title": "Curses"},
 			]})
 			stages.append({"kind": &"medal_curse", "title": "Choose Medal Curse", "pool": medal_offers})
-	var greater:= level_number == 10 or (level_number >= 20 and level_number % 5 == 0)
-	if level_number % 2 == 0 and not greater:
+	if not greater and (level_number % 2 == 0 or level_number >= PROGRESSION.CURSE_SHOPS):
 		var curses := normal_pool()
 		if not curses.is_empty():
 			stages.append({"kind": &"curse", "title": "Choose Curse", "pool": curses})
@@ -738,6 +755,9 @@ func intermission_stages() -> Array[Dictionary]:
 		var offers := delusion_offers(true)
 		if not offers.is_empty():
 			stages.append({"kind": &"clarity", "title": "Clarity", "pool": offers})
+	if level_number >= PROGRESSION.CURSE_SHOPS:
+		stages.append({"kind": &"empty_intermission", "title": "Intermission",
+			"pool": [{"id": &"continue", "title": "Continue"}]})
 	for stage in stages:
 		stage.enemy_counts = enemy_counts.duplicate()
 	return stages
@@ -1031,6 +1051,9 @@ func accept_medal_curse(id: StringName) -> void:
 
 
 func finish_intermission(selections: Dictionary) -> void :
+	if progression_time > 0.0:
+		intermission_waiting_for_notices = selections
+		return
 	medal_curses.pending = false
 	settle_duality(selections)
 	level_selections = selections.duplicate()
@@ -1110,7 +1133,7 @@ func enter_level() -> void :
 	if savory_since >= 0:
 		golden_multiplier += 0.15 + 0.05 * floori((level_number - savory_since) / 5.0)
 	geometry.fanny_pack_equipped = fanny_pack_equipped
-	geometry.trih_multiplier = (1 << more_trihs) if level_number >= 5 else 0
+	geometry.trih_multiplier = (1 << more_trihs) if level_number >= PROGRESSION.TRIPMINES else 0
 	geometry.trih_scale = 1.3 if bigger_trihs else 1.0
 	add_child(geometry)
 	if traversal_upgrades.has(&"radar"):
@@ -1519,14 +1542,17 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scal
 			void_icbm = VOID_ICBM.new()
 			geometry.add_child(void_icbm)
 		&"icbm":
-			var enemy := ICBM.new()
-			geometry.add_child(enemy)
-			icbms.append(enemy)
+			for i in 1 + PROGRESSION.milestones_reached(level_number, PROGRESSION.ICBMS):
+				var enemy := ICBM.new()
+				geometry.add_child(enemy)
+				icbms.append(enemy)
 		&"springer":
-			spawn_springer(geometry.to_global(at), mart_body_scale)
+			for i in 1 + PROGRESSION.milestones_reached(level_number, PROGRESSION.SPRINGERS):
+				spawn_springer(geometry.to_global(at), mart_body_scale)
 		&"cadence":
 			spawn_cadence()
 		&"husk":
+			var husk_milestones := PROGRESSION.milestones_reached(level_number, PROGRESSION.HUSKS)
 			if husk == null:
 				husk = HUSK.new()
 				husk.base_height = body_depth
@@ -1534,12 +1560,13 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scal
 				husk.express = husk_curses.has(&"husk_express")
 				var loop:= preload("res://husk/Husk_Loop.ogg") as AudioStreamOggVorbis
 				if husk_curses.has(&"taller_husk"):
-					husk.height_scale = 2.0 + int(level_number >= 10) + int(level_number >= 25) + int(level_number >= 50)
+					husk.height_scale = 2.0 + husk_milestones
 					loop = preload("res://husk/Taller_Husk_lvl50+.ogg") if level_number >= 50 else preload("res://husk/Taller_Husk_Loop.ogg")
 				husk.loop_stream = loop.duplicate()
 				husk.loop_stream.set("loop", true)
 				geometry.add_child(husk)
-			husk.add_husk()
+			for i in 1 + husk_milestones:
+				husk.add_husk()
 		&"kolona":
 			kolona = KOLONA.new()
 			kolona.stacks = maxi(1, enemy_counts[&"kolona"])
@@ -1587,6 +1614,8 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scal
 			mart.position = at
 			mart.speed_multiplier = mart_altar_speed
 			mart.body_scale = mart_body_scale
+			mart.progression_growth = 0.5 * PROGRESSION.milestones_reached(level_number, PROGRESSION.MARTS)
+			mart.size += mart.progression_growth
 			geometry.add_child(mart)
 			geometry.beacon_opened.connect(mart.open_beacon)
 			if geometry.beacon_open:
@@ -1885,7 +1914,7 @@ func apply_chance_effect(effect: StringName, origin: Vector3, source_tile: Node3
 			if source_tile != null:
 				tiles.push_front(source_tile)
 			for i in ceili(tiles.size() * 0.5):
-				infection.infect_tile(tiles[i], 1, 1.5 if level_number >= 28 else 1.0)
+				infection.infect_tile(tiles[i], 1, 1.5 if level_number >= PROGRESSION.STRONGER_FLESH else 1.0)
 			var count := 4 if high else 1
 			for i in count:
 				var offset := Vector3.ZERO if i == 0 else Vector3.FORWARD.rotated(Vector3.UP, TAU * (i - 1) / 3.0) * 1.5
@@ -2031,7 +2060,8 @@ func lose_hand(index: int, cause: StringName, direction: Vector3, springer: SPRI
 func make_intermission(lobby:= false, game_over:= false) -> void :
 	medal_curses.expire(level_number)
 	var stages:= intermission_stages()
-	if stages.is_empty():
+	progression_notices = PROGRESSION.notices_at(level_number)
+	if stages.is_empty() and progression_notices.is_empty():
 		medal_curses.pending = false
 		settle_duality({})
 		enter_level()
@@ -2045,14 +2075,19 @@ func make_intermission(lobby:= false, game_over:= false) -> void :
 	geometry = Node3D.new()
 	add_child(geometry)
 	make_plate()
-	intermission_shop = INTERMISSION_SHOP.new()
-	geometry.add_child(intermission_shop)
-	intermission_shop.upgrade_requested.connect(buy_upgrade)
-	intermission_shop.rerolled.connect(spend_reroll)
-	intermission_shop.option_picked.connect(play_shop_pick)
-	intermission_shop.medal_curse_picked.connect(accept_medal_curse)
-	intermission_shop.finished.connect(finish_intermission, CONNECT_DEFERRED)
-	intermission_shop.setup(stages, shop_balance(), rerolls, desktop_preview)
+	if not progression_notices.is_empty():
+		show_progression_notice()
+	if stages.is_empty():
+		finish_intermission({})
+	else:
+		intermission_shop = INTERMISSION_SHOP.new()
+		geometry.add_child(intermission_shop)
+		intermission_shop.upgrade_requested.connect(buy_upgrade)
+		intermission_shop.rerolled.connect(spend_reroll)
+		intermission_shop.option_picked.connect(play_shop_pick)
+		intermission_shop.medal_curse_picked.connect(accept_medal_curse)
+		intermission_shop.finished.connect(finish_intermission, CONNECT_DEFERRED)
+		intermission_shop.setup(stages, shop_balance(), rerolls, desktop_preview)
 	if desktop_preview:
 		rig.position = Vector3.ZERO
 		head.position = Vector3(0, 1.65, 3.0)
@@ -2060,6 +2095,42 @@ func make_intermission(lobby:= false, game_over:= false) -> void :
 	else:
 		place_player(Vector3.ZERO)
 	refresh_wrists()
+
+
+func show_progression_notice() -> void:
+	var notice: Array = progression_notices.pop_front()
+	altar_popup.text = notice[2]
+	altar_popup.modulate = Color(notice[1])
+	altar_popup.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+	altar_popup.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	altar_popup.width = 1050.0
+	progression_detail.text = notice[3]
+	progression_detail.show()
+	progression_time = ALTAR_POPUP_SECONDS
+
+
+func clear_progression_notice() -> void:
+	progression_time = 0.0
+	progression_detail.hide()
+	altar_popup.modulate = Color.WHITE
+	altar_popup.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	altar_popup.autowrap_mode = TextServer.AUTOWRAP_OFF
+
+
+func update_progression_notice(delta: float) -> void:
+	if progression_time <= 0.0 or update_prompt.visible or death_black_remaining > 0.0:
+		return
+	progression_time -= delta
+	if progression_time > 0.0:
+		return
+	if not progression_notices.is_empty():
+		show_progression_notice()
+		return
+	clear_progression_notice()
+	if intermission_waiting_for_notices != null:
+		var selections: Dictionary = intermission_waiting_for_notices
+		intermission_waiting_for_notices = null
+		finish_intermission(selections)
 
 
 func discard_geometry() -> void :
@@ -2105,6 +2176,9 @@ func discard_geometry() -> void :
 		$SoundEffects.players[cue].stop()
 	nearby_altar = null
 	altar_result_time = 0.0
+	progression_notices.clear()
+	intermission_waiting_for_notices = null
+	clear_progression_notice()
 	golden_multiplier = float(INITIAL_GOLDEN_MULTIPLIER) + business_stacks * 0.25
 	mart_altar_speed = 1.0
 	shields = 0
@@ -2473,7 +2547,7 @@ func setup_traversal() -> void:
 	traversal.tiles.assign(geometry.route_tiles)
 	geometry.add_child(traversal)
 	traversal.populate()
-	if level_number >= 10:
+	if level_number >= PROGRESSION.GRINDRAILS:
 		grindrails = GRINDRAILS.new()
 		geometry.add_child(grindrails)
 		grindrails.populate(level_number, geometry.get_node("Chunks"))
@@ -2628,9 +2702,14 @@ func spawn_springer(near: Vector3, size_multiplier: float) -> void:
 	var spots: PackedVector3Array = springer_spots[size_multiplier]
 	if spots.is_empty():
 		return
+	var occupied := {}
+	for springer in springers:
+		occupied[springer.global_position] = true
 	var point := spots[0]
 	for candidate in spots:
-		if candidate.distance_squared_to(near) < point.distance_squared_to(near):
+		var used := occupied.has(candidate)
+		var current_used := occupied.has(point)
+		if (current_used and not used) or (current_used == used and candidate.distance_squared_to(near) < point.distance_squared_to(near)):
 			point = candidate
 	var enemy := SPRINGER.new()
 	enemy.body_scale = size_multiplier
@@ -2647,7 +2726,7 @@ func spawn_springer(near: Vector3, size_multiplier: float) -> void:
 
 func update_springers(delta: float, probes: PackedVector3Array, waist: Vector3, parts: PackedInt32Array) -> bool:
 	var airborne_flesh := normal_stacks.has(&"airborne_flesh")
-	var duration := 1.5 if level_number >= 28 else 1.0
+	var duration := 1.5 if level_number >= PROGRESSION.STRONGER_FLESH else 1.0
 	for springer in springers:
 		var landed := springer.advance(delta)
 		if airborne_flesh and not springer.infected:
@@ -2916,7 +2995,7 @@ func update_marts(delta: float, target: Vector3) -> void:
 			var loser:= other if winner == current else current
 			if winner.size >= winner.max_size():
 				continue
-			winner.grow()
+			winner.grow(loser)
 			marts.erase(loser)
 			loser.hide()
 			loser.queue_free()
@@ -3057,7 +3136,9 @@ func _process(delta: float) -> void :
 	if is_instance_valid(operator_encounter):
 		operator_encounter.place_sprite(hand_visuals[0].global_position, head.global_basis, Engine.get_process_frames())
 	altar_result_time = maxf(0.0, altar_result_time - delta)
-	altar_popup.visible = altar_result_time > 0.0 and bell_death_elapsed < 0.0 and death_black_remaining <= 0.0
+	update_progression_notice(delta)
+	var notice_visible := progression_time > 0.0 and not update_prompt.visible
+	altar_popup.visible = (altar_result_time > 0.0 or notice_visible) and bell_death_elapsed < 0.0 and death_black_remaining <= 0.0
 	concussion_remaining = maxf(0.0, concussion_remaining - delta)
 	concussion_stars.visible = concussion_remaining > 0.0 and bell_death_elapsed < 0.0 and death_black_remaining <= 0.0
 	if concussion_stars.visible:

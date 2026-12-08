@@ -98,10 +98,18 @@ func update_pads(hand_boxes: Array[AABB], feet: Vector3) -> void :
 			select(pressed)
 
 
+var showed_stage := false
+
+
 func open_stage() -> void :
 	var stage: Dictionary = stages[stage_index]
 	options.clear()
 	match stage.kind:
+		&"empty_intermission":
+			if showed_stage:
+				advance_stage()
+				return
+			options.assign([{}, stage.pool[0], {}])
 		&"medal_choice":
 			if eligible_choices(stages[stage_index + 1]).is_empty():
 				advance_stage()
@@ -140,6 +148,7 @@ func open_stage() -> void :
 				advance_stage()
 				return
 			roll_choices(pool)
+	showed_stage = true
 	refresh()
 
 
@@ -260,7 +269,7 @@ func select(index: int) -> void :
 		if option.id != &"skip_delusion":
 			selections[&"delusion"] = option.id
 			option_picked.emit(kind)
-	elif kind != &"shop":
+	elif kind not in [&"shop", &"empty_intermission"]:
 		selections[kind] = option if kind == &"chaos" else option.id
 		if kind == &"medal_curse":
 			medal_curse_picked.emit(option.id)
