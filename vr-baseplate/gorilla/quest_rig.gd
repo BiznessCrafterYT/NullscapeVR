@@ -60,6 +60,7 @@ func step(delta: float, quick_drop: bool = false, forward_boost: bool = false, f
 		quick_drop = false
 		forward_boost = false
 	patch_time -= delta
+	var grip_pressed := [false, false]
 	for i in 2:
 		var target:= left_hand if i == 0 else right_hand
 		var follower:= left_hand_follower if i == 0 else right_hand_follower
@@ -70,16 +71,19 @@ func step(delta: float, quick_drop: bool = false, forward_boost: bool = false, f
 			follower.global_position = target.global_position
 		follower.collision_mask = 1 if active else 0
 		tracked[i] = active
+		var gripping := controller.get_is_active() and controller.get_float(&"grip") >= 0.65
+		grip_pressed[i] = gripping and not grip_held[i]
+		grip_held[i] = gripping
+		if not gripping or not active:
+			springer_anchors[i] = null
+			springer_regrab_blocked[i] = false
 	for input_hand in 2:
 		var target := left_hand if input_hand == 0 else right_hand
-		var controller := target.get_parent() as XRController3D
-		var gripping := controller.get_is_active() and controller.get_float(&"grip") >= 0.65
-		var pressed: bool = gripping and not grip_held[input_hand]
-		grip_held[input_hand] = gripping
+		var gripping: bool = grip_held[input_hand]
 		if patch_grip_index == input_hand and (not gripping or not double_jump_enabled or patch_time <= 0.0):
 			patch_hand = -1
 			patch_grip_index = -1
-		if not pressed or not tracked[input_hand] or not double_jump_enabled or patch_hand >= 0 or air_jumps <= 0 or has_ground_contact():
+		if not grip_pressed[input_hand] or not tracked[input_hand] or not double_jump_enabled or patch_hand >= 0 or air_jumps <= 0 or has_ground_contact():
 			continue
 		air_jump_used.emit(air_jumps)
 		air_jumps -= 1
@@ -131,7 +135,7 @@ func apply_hand_anchors(left_contact: KinematicCollision3D, right_contact: Kinem
 		if is_instance_valid(tria):
 			springer_anchors[i] = null
 			point = tria.global_position
-		else:
+		elif grip_held[i]:
 			var contact: KinematicCollision3D = contacts[i]
 			var touched := contact.get_collider() as SPRINGER_BODY if contact else null
 			var contact_point := follower.global_position
@@ -157,6 +161,8 @@ func apply_hand_anchors(left_contact: KinematicCollision3D, right_contact: Kinem
 				springer_anchors[i] = null
 				springer_regrab_blocked[i] = true
 				continue
+		else:
+			continue
 		follower.global_position = point
 		hand_on_ice = false
 		ground_hand_contact = true
