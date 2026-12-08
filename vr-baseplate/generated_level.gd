@@ -19,7 +19,12 @@ const CONNECTOR_WIDTH := 3.0
 const CONNECTOR_DEPTH := 1.0
 const PASSAGE := preload("res://passage_altar.gd")
 const BREAK_SECONDS := 6.0
-const COLLAPSE_HALF_BASE := 40.0
+const COLLAPSE_BASE := 40.0
+const COLLAPSE_CAP := 300.0
+# Level 48 is 295s and level 49 is the first whole level to reach the cap.
+const COLLAPSE_CAP_LEVEL := 49
+const COLLAPSE_POST_CAP_PER_LEVEL := 2.0
+const COLLAPSE_MIN_SECOND_DURATION := 0.05
 const COLLAPSE_FADE_SECONDS := 0.5
 const COLLAPSE_END_SCALE := 1.1
 const PASSAGE_WIDTH := 3.0
@@ -1327,21 +1332,35 @@ func scatter_pickups() -> void:
 		gem.set_meta(&"rest_position", gem.position)
 
 
-static func collapse_half_time(level: int) -> float:
+static func normal_collapse_duration(level: int) -> float:
+	if level >= COLLAPSE_CAP_LEVEL:
+		return COLLAPSE_CAP + (level - COLLAPSE_CAP_LEVEL) * COLLAPSE_POST_CAP_PER_LEVEL
 	if level <= 5:
-		return COLLAPSE_HALF_BASE * pow((COLLAPSE_HALF_BASE + 5.0) / COLLAPSE_HALF_BASE, (level - 1.0) / 4.0)
+		return COLLAPSE_BASE + 5.0 * clampf((level - 1.0) / 4.0, 0.0, 1.0)
 	var milestone := floori(level / 5.0)
-	var low := COLLAPSE_HALF_BASE + 2.5 * milestone * (milestone + 1)
-	return low * pow((low + (milestone + 1) * 5.0) / low, (level % 5) / 5.0)
+	var start := COLLAPSE_BASE + 2.5 * milestone * (milestone + 1)
+	var next_increase := (milestone + 1) * 5.0
+	return start + next_increase * (level % 5) / 5.0
+
+
+static func adjusted_collapse_duration(level: int) -> float:
+	var reduction := maxf(level / 50.0, 0.0)
+	var end_second := 1.0 - reduction
+	var average_second := (1.0 + end_second) * 0.5
+	if end_second < COLLAPSE_MIN_SECOND_DURATION:
+		# Integrate the linear ramp until the floor, then the flat remainder.
+		var ramp_fraction := (1.0 - COLLAPSE_MIN_SECOND_DURATION) / reduction
+		average_second = COLLAPSE_MIN_SECOND_DURATION + ramp_fraction * (1.0 - COLLAPSE_MIN_SECOND_DURATION) * 0.5
+	return normal_collapse_duration(level) * average_second
 
 
 func schedule_collapse(level: int) -> void:
 	var ordered := route_tiles.duplicate()
 	ordered.sort_custom(func(a: Node3D, b: Node3D): return edge_distance(a) > edge_distance(b))
-	var half := collapse_half_time(level)
+	var warning_window := maxf(0.0, adjusted_collapse_duration(level) - BREAK_SECONDS)
+	var intervals := maxi(1, ordered.size() - 1)
 	for i in ordered.size():
-		var fraction := float(i + 1) / ceili(ordered.size() / 2.0)
-		var warning_start := (half - BREAK_SECONDS) * pow(fraction, 1.25)
+		var warning_start := warning_window * i / intervals
 		collapse_queue.append({"tile": ordered[i], "at": collapse_clock + warning_start})
 	sort_collapse_queue()
 
