@@ -899,7 +899,7 @@ func normal_pool(chaos := false) -> Array[Dictionary]:
 
 	for offer in [
 		{"id": &"run", "title": "Run", "level": 15, "detail": "Armed Seamines chase you at 5 m/s", "icon": preload("res://icons/Run.png")},
-		{"id": &"barotrauma", "title": "Barotrauma", "level": 15, "detail": "+20% Seamine size and radii · double knockback"},
+		{"id": &"barotrauma", "title": "Barotrauma", "level": 15, "detail": "+20% Seamine size and radii · double knockback", "icon": preload("res://icons/Barotrauma.png")},
 		{"id": &"minefield", "title": "Minefield", "level": 15, "cap": 2, "detail": "+50% Seamines", "icon": preload("res://icons/Minefield.png")},
 		{"id": &"concussive_blast", "title": "Concussive Blast", "level": 10, "requires_bell": true,
 			"detail": "Seamines Concuss and Overtune · outer blast kills while Overtuned", "icon": preload("res://icons/Concussive_Blast.png")},
