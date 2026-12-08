@@ -1555,8 +1555,9 @@ func schedule_passage_clusters(clusters: Array[Dictionary]) -> void:
 	clusters.sort_custom(func(a: Dictionary, b: Dictionary): return a.distance < b.distance)
 	for rank in clusters.size():
 		var tiles: Array = clusters[rank].tiles
+		var cluster_start := collapse_clock + 10.0 + 2.0 * (rank + 1)
 		for i in tiles.size():
-			collapse_queue.append({"tile": tiles[i], "at": collapse_clock + 10.0 + rank + i * BREAK_SECONDS,
+			collapse_queue.append({"tile": tiles[i], "at": cluster_start + i * BREAK_SECONDS,
 				"seconds": BREAK_SECONDS, "passage": true})
 	sort_collapse_queue()
 
