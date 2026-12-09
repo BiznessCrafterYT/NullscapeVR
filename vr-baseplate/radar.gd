@@ -81,6 +81,9 @@ func update_enemies(game) -> void:
 	track_enemies(game.babies.filter(func(enemy): return not enemy.voidbound), "Baby", 0.0, needed)
 	track_enemies(game.babies.filter(func(enemy): return enemy.voidbound), "Voidbound Baby", 0.0, needed)
 	track_enemies(game.marts, "Mart", 0.0, needed)
+	if is_instance_valid(game.geometry):
+		for beacon in game.geometry.beacon_marts:
+			track_enemies([beacon], beacon.radar_name, 0.0, needed)
 	track_enemies(game.red_marts.map(func(enemy): return enemy.sprite), "Red Mart", 0.0, needed)
 	track_enemies(game.flesh_enemies, "Flesh", 0.0, needed)
 	track_enemies(game.telefraggers, "Telefragger", 0.0, needed)

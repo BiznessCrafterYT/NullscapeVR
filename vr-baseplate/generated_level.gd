@@ -6,6 +6,7 @@ signal gihs_changed(total: int)
 signal golden_gihs_collected(amount: int)
 signal fanny_pack_tile_completed(gift_amount: int)
 signal all_golden_gihs_collected
+signal beacon_opening
 signal beacon_opened(world_position: Vector3)
 signal golden_phase_started
 signal collapse_started
@@ -96,6 +97,10 @@ var golden_phase := false
 var fragile_gihs := false
 var lap_two := false
 var beacon_mirage := false
+const BEACON_MART := preload("res://mart/beacon/enemy.gd")
+var beacon_marts: Array[BEACON_MART] = []
+var beacon_edge_cache := {}
+var beacon_edge_tile_count := -1
 var beacon_bases := PackedVector3Array()
 var real_beacon := 0
 var lowest_map_y := INF
@@ -1165,6 +1170,10 @@ func open_beacon() -> void:
 				entry.at = collapse_clock + (entry.at - collapse_clock) * 0.5
 		sort_collapse_queue()
 
+	beacon_opening.emit()
+	if not beacon_marts.is_empty():
+		beacon_opened.emit(beacon_marts[0].global_position)
+		return
 	beacon_bases = PackedVector3Array([$Spawn.position])
 	if beacon_mirage:
 		add_mirage_locations()
@@ -1174,6 +1183,35 @@ func open_beacon() -> void:
 		beacon.position = beacon_bases[i]
 		add_child(beacon)
 	beacon_opened.emit(to_global(beacon_bases[real_beacon]))
+
+
+func beacon_mart_edges() -> Dictionary:
+	if beacon_edge_tile_count == route_tiles.size():
+		return beacon_edge_cache
+	beacon_edge_tile_count = route_tiles.size()
+	beacon_edge_cache.clear()
+	var sectors := {}
+	var home: Vector3 = $Spawn.global_position
+	for tile in route_tiles:
+		var bounds := AABB()
+		var populated := false
+		for body in tile.get_children():
+			if not body is StaticBody3D:
+				continue
+			var mesh := body.get_child(1) as MeshInstance3D
+			var surface := mesh.global_transform * mesh.get_aabb()
+			bounds = bounds.merge(surface) if populated else surface
+			populated = true
+		if not populated:
+			continue
+		var offset := bounds.get_center() - home
+		var sector := floori((atan2(offset.z, offset.x) + PI) / TAU * 12.0) % 12
+		var distance := Vector2(offset.x, offset.z).length_squared()
+		if not sectors.has(sector) or distance > sectors[sector].distance:
+			sectors[sector] = {"tile": tile, "bounds": bounds, "distance": distance}
+	for entry: Dictionary in sectors.values():
+		beacon_edge_cache[entry.tile] = entry.bounds
+	return beacon_edge_cache
 
 
 func add_mirage_locations() -> void:
@@ -1238,15 +1276,25 @@ func tint_fanny_pack_tile(tile: Node3D, color: Color) -> void:
 
 
 func beacon_contains(world_position: Vector3) -> bool:
+	if beacon_open and not beacon_marts.is_empty():
+		return beacon_marts[0].overlaps(world_position)
 	return beacon_crossed(world_position, world_position)
 
 
 func beacon_crossed(world_from: Vector3, world_to: Vector3) -> bool:
+	if beacon_open and not beacon_marts.is_empty():
+		return beacon_marts[0].crossed(world_from, world_to, 0.0)
 	return beacon_open and intersects_beacon(to_local(world_from), to_local(world_to))
 
 
 func mirage_touched(probes: PackedVector3Array) -> int:
 	if not beacon_open or not beacon_mirage:
+		return -1
+	if not beacon_marts.is_empty():
+		for i in range(1, beacon_marts.size()):
+			for probe in probes:
+				if not beacon_marts[0].overlaps(probe) and beacon_marts[i].overlaps(probe):
+					return i
 		return -1
 	for i in beacon_bases.size():
 		if i == real_beacon:
@@ -1259,6 +1307,10 @@ func mirage_touched(probes: PackedVector3Array) -> int:
 
 
 func intersects_beacon(from: Vector3, to: Vector3, padding := 0.0) -> bool:
+	if not beacon_marts.is_empty():
+		var center: Vector3 = beacon_marts[0].global_position
+		var closest := Geometry3D.get_closest_point_to_segment(center, to_global(from), to_global(to))
+		return center.distance_squared_to(closest) <= (beacon_marts[0].radius + padding) ** 2
 	var base: Vector3 = $Spawn.position if beacon_bases.is_empty() else beacon_bases[real_beacon]
 	return segment_in_beacon(base, from, to, padding)
 

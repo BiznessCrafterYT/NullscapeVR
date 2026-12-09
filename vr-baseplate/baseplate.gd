@@ -128,6 +128,7 @@ var flesh_enemies: Array[FLESH] = []
 var infection: INFECTION
 const TELEFRAGGER:= preload("res://telefragger.gd")
 const MART:= preload("res://mart_enemy.gd")
+const BEACON_MART := preload("res://mart/beacon/enemy.gd")
 const RED_MART := preload("res://mart/red/enemy.gd")
 var red_marts: Array[RED_MART] = []
 const GUARDIAN := preload("res://guardian/enemy.gd")
@@ -909,6 +910,9 @@ func normal_pool(chaos := false) -> Array[Dictionary]:
 	if level_number >= 15 and greater_owned.has(&"void_implosions") and not normal_stacks.has(&"volatile_implosions"):
 		curses.append({"id": &"volatile_implosions", "title": "Volatile Implosions", "detail": "Six implosions per wave · detonate 0.5s sooner",
 			"icon": preload("res://icons/Volatile_Implosions.png")})
+	if level_number >= 18 and not normal_stacks.has(&"beacon_mart"):
+		curses.append({"id": &"beacon_mart", "title": "Beacon Mart", "requires_mart": true,
+			"detail": "A Mart becomes the moving Beacon", "icon": preload("res://icons/BeaconMart.png")})
 	if level_number >= 25 and not normal_stacks.has(&"beacon_mirage"):
 		curses.append({"id": &"beacon_mirage", "title": "Beacon Mirage", "detail": "Five decoy beacons inflict Insanity",
 			"icon": preload("res://icons/Beacon_Mirage.png")})
@@ -1235,6 +1239,8 @@ func enter_level() -> void :
 	geometry.golden_gihs_collected.connect(add_golden_gihs)
 	geometry.fanny_pack_tile_completed.connect(add_fanny_pack_bonus)
 	geometry.all_golden_gihs_collected.connect($SoundEffects.play_cue.bind(&"all_gold"))
+	if normal_stacks.has(&"beacon_mart"):
+		geometry.beacon_opening.connect(convert_beacon_marts, CONNECT_ONE_SHOT)
 	geometry.beacon_opened.connect(on_beacons_opened)
 	geometry.collapse_started.connect(begin_cadence_encore, CONNECT_ONE_SHOT)
 	if medal_equipped:
@@ -1280,7 +1286,7 @@ func apply_curse(curse: StringName) -> void:
 	if curse in [&"run", &"barotrauma", &"minefield", &"concussive_blast", &"seahorse",
 		&"jumping_instruments", &"resonating_shockwaves", &"alluring_arrangement", &"encore",
 		&"leo", &"sagittarius", &"lost_embers", &"scorched_earth", &"incendiary_shrapnel", &"magic_missile",
-		&"camouflage", &"ambush", &"accurate_telefragger"]:
+		&"camouflage", &"ambush", &"accurate_telefragger", &"beacon_mart"]:
 		normal_stacks[curse] = mini(normal_stacks.get(curse, 0) + 1, 2 if curse == &"minefield" else 1)
 		return
 	if curse in [&"fragile_gihs", &"lap_two"]:
@@ -1744,6 +1750,8 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scal
 			if geometry.beacon_open:
 				mart.open_beacon(geometry.get_node("Spawn").global_position)
 			marts.append(mart)
+			if geometry.beacon_open and geometry.beacon_mirage and not geometry.beacon_marts.is_empty():
+				replace_mart_with_beacons(mart, 1)
 			if normal_stacks.has(&"red_marts"):
 				var red := RED_MART.new()
 				red.position = at
@@ -2396,13 +2404,59 @@ func update_medal_delivery(player_entered: bool) -> void:
 	medal = null
 
 
+func convert_beacon_marts() -> void:
+	if marts.is_empty():
+		return
+	if not geometry.beacon_mirage:
+		replace_mart_with_beacons(marts.pick_random(), 1)
+		return
+	var sources := marts.duplicate()
+	sources.shuffle()
+	for mart in sources:
+		replace_mart_with_beacons(mart, mart.merged_marts)
+	if geometry.beacon_marts.size() == 1:
+		var origin: Vector3 = geometry.beacon_marts[0].global_position
+		add_beacon_mart(origin + Vector3.RIGHT * 3.2)
+
+
+func replace_mart_with_beacons(mart: MART, count: int) -> void:
+	for i in count:
+		var offset := Vector3.ZERO
+		if i > 0:
+			offset = Vector3.RIGHT.rotated(Vector3.UP, i * TAU / count) * 3.2
+		add_beacon_mart(mart.global_position + offset)
+	marts.erase(mart)
+	$SoundEffects.stop_gameplay_audio(mart)
+	mart.hide()
+	mart.queue_free()
+
+
+func add_beacon_mart(where: Vector3) -> void:
+	var moving_beacon := BEACON_MART.new()
+	var index: int = geometry.beacon_marts.size()
+	moving_beacon.bigger = normal_stacks.has(&"bigger_marts")
+	if moving_beacon.bigger and normal_stacks.has(&"water_planet"):
+		moving_beacon.radius = 2.25
+	if index > 0:
+		moving_beacon.radar_name = BEACON_MART.misspelled_name()
+		moving_beacon.return_offset = Vector3.RIGHT.rotated(Vector3.UP, index * 2.399963) * (moving_beacon.radius * 2.0 + 0.5)
+	geometry.add_child(moving_beacon)
+	moving_beacon.global_position = where
+	moving_beacon.previous_position = where
+	moving_beacon.reset_physics_interpolation()
+	geometry.beacon_marts.append(moving_beacon)
+
+
 func on_beacons_opened(real_position: Vector3) -> void:
-	var decoys := PackedVector3Array()
-	for i in geometry.beacon_bases.size():
-		if i != geometry.real_beacon:
-			decoys.append(geometry.to_global(geometry.beacon_bases[i]))
 	var encore := cadences.any(func(cadence: CADENCE): return cadence.encore)
-	$SoundEffects.start_beacon(real_position, decoys, &"encore_beacon" if encore else &"beacon_spawn")
+	if geometry.beacon_marts.is_empty():
+		var decoys := PackedVector3Array()
+		for i in geometry.beacon_bases.size():
+			if i != geometry.real_beacon:
+				decoys.append(geometry.to_global(geometry.beacon_bases[i]))
+		$SoundEffects.start_beacon(real_position, decoys, &"encore_beacon" if encore else &"beacon_spawn")
+	else:
+		$SoundEffects.play_cue(&"encore_beacon" if encore else &"beacon_mart_open")
 	refresh_wrists()
 
 
@@ -2413,7 +2467,7 @@ func try_beacon(player_position: Vector3) -> void :
 	update_medal_delivery(player_entered)
 	if not player_entered:
 		return
-	$SoundEffects.play_cue(&"beacon_enter")
+	$SoundEffects.play_cue(&"beacon_enter" if geometry.beacon_marts.is_empty() else &"beacon_mart_enter")
 	golden_gihs += 50 * paycheck_stacks
 	advance_level()
 
@@ -3147,6 +3201,11 @@ func update_level(delta: float) -> void :
 				geometry.collect_in_bounds(bell.gift_bounds())
 	geometry.collect_near(body_probes, hand_probes, collection_radius, delta, 0.5 * gift_magnet_stacks)
 	apply_bell_visuals()
+	if not geometry.beacon_marts.is_empty():
+		var edges: Dictionary = geometry.beacon_mart_edges()
+		var home: Vector3 = geometry.get_node("Spawn").global_position
+		for moving_beacon in geometry.beacon_marts:
+			moving_beacon.advance(delta, waist, edges, home)
 	if geometry.beacon_mirage:
 		var touched: int = geometry.mirage_touched(probes)
 		if touched >= 0 and touched != last_mirage:

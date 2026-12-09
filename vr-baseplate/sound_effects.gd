@@ -2,6 +2,8 @@ extends Node3D
 
 const BEACON_AMBIENCE:= preload("res://sfx/BeaconAmbience.ogg")
 const CUES:= {
+	&"beacon_mart_open": preload("res://mart/beacon/Beacon_Imp_Open.ogg"),
+	&"beacon_mart_enter": preload("res://mart/beacon/Beacon_imp_enter.ogg"),
 	&"booster_boost": preload("res://sfx/BoosterBoost.mp3"),
 	&"springer_kill": preload("res://springer/Springer_-_JumpKill_Layer.ogg"),
 	&"seamine_explosion": preload("res://sfx/Seamine_-_Explode_1.ogg"),
