@@ -19,6 +19,9 @@ var tier := 0
 var target := Node3D.new()
 var indicator := Sprite3D.new()
 var missile := Sprite3D.new()
+var shrapnel := false
+var shrapnel_directions := PackedVector3Array()
+var arrows := MeshInstance3D.new()
 
 
 func _ready() -> void:
@@ -28,6 +31,9 @@ func _ready() -> void:
 	indicator.shaded = false
 	indicator.no_depth_test = true
 	indicator.hide()
+	arrows.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	target.add_child(arrows)
+	arrows.hide()
 	add_child(missile)
 	missile.billboard = BaseMaterial3D.BILLBOARD_FIXED_Y
 	missile.shaded = false
@@ -50,11 +56,17 @@ func advance(delta: float, player_position: Vector3, stacks: int) -> bool:
 				indicator.pixel_size = blast_radius / indicator.texture.get_width()
 				indicator.scale = Vector3.ONE
 				indicator.show()
+				if shrapnel:
+					prepare_shrapnel(randf_range(0.0, TAU))
+					arrows.scale = Vector3.ONE * (blast_radius * 0.5)
+					arrows.show()
 				play_at(target, WARNING_MAX if tier == 2 else WARNING)
 				phase = Phase.LOCK
 				remaining += LOCK_SECONDS
 			Phase.LOCK:
 				indicator.scale = Vector3.ONE * 2.0
+				if shrapnel:
+					arrows.scale = Vector3.ONE * blast_radius
 				missile.texture = MISSILES[int(tier > 0)]
 				missile.pixel_size = 1.5 * blast_radius / (2.0 * missile.texture.get_height())
 				missile.show()
@@ -73,6 +85,7 @@ func advance(delta: float, player_position: Vector3, stacks: int) -> bool:
 					strike_audio = play_at(impact, IMPACT_MAX)
 					strike_audio.finished.connect(impact.queue_free)
 				indicator.hide()
+				arrows.hide()
 				missile.hide()
 				phase = Phase.WAIT
 				remaining += randf_range(15.0, 20.0)
@@ -82,6 +95,27 @@ func advance(delta: float, player_position: Vector3, stacks: int) -> bool:
 		var fall_progress := pow(progress, 1.0 + 0.20 * tier)
 		missile.global_position = target.global_position + Vector3.UP * (FALL_HEIGHT * (1.0 - fall_progress) + 1.3 * blast_radius / 4.0)
 	return false
+
+
+func prepare_shrapnel(heading: float) -> void:
+	shrapnel_directions.clear()
+	var mesh := ImmediateMesh.new()
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	material.no_depth_test = true
+	material.albedo_color = Color("#ff2828")
+	mesh.surface_begin(Mesh.PRIMITIVE_TRIANGLES, material)
+	# Leave two opposite octants empty. The preview and missiles share these vectors.
+	for slot in [1, 2, 3, 5, 6, 7]:
+		var direction := Vector3.FORWARD.rotated(Vector3.UP, heading + slot * TAU / 8.0)
+		var side := Vector3.UP.cross(direction) * 0.095
+		shrapnel_directions.append(direction)
+		mesh.surface_add_vertex(direction * 0.96 + side + Vector3.UP * 0.03)
+		mesh.surface_add_vertex(direction * 0.96 - side + Vector3.UP * 0.03)
+		mesh.surface_add_vertex(direction * 1.19 + Vector3.UP * 0.03)
+	mesh.surface_end()
+	arrows.mesh = mesh
 
 
 func play_at(anchor: Node3D, stream: AudioStream) -> AudioStreamPlayer3D:

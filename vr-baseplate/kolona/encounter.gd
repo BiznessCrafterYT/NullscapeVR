@@ -24,6 +24,7 @@ var target := 0
 var number := 0
 var elapsed := 0.0
 var count_time := 0.0
+var lost_embers := false
 var animation_time := 0.0
 var tick_age := RATTLE_SECONDS
 var escaped := false
@@ -173,7 +174,7 @@ func present(anchor: Vector3, camera: Camera3D, fleshed: bool) -> void:
 	var final_warning := phase == Phase.ATTACK and elapsed >= EYES_SECONDS - RED_WREATH_SECONDS
 	wreath.modulate = Color("#ff4040") if final_warning else Color.WHITE
 	label.visible = phase in [Phase.WARNING, Phase.COUNTING]
-	label.text = str(target if phase == Phase.WARNING else number)
+	label.text = str(target) if phase == Phase.WARNING else ("?" if lost_embers else str(number))
 
 	var angle := tick_rotation()
 	pillar.rotation.z = -deg_to_rad(angle)

@@ -1467,6 +1467,29 @@ func tile_survives(tile, seconds: float) -> bool:
 		and predicted_collapse_times().get(tile, INF) > collapse_clock + seconds
 
 
+func closest_tile_center(point: Vector3) -> Vector3:
+	var center: Vector3 = $Spawn.global_position
+	var nearest := INF
+	for tile in $Chunks.get_children():
+		if not tile.visible or tile.has_meta(&"collapsed"):
+			continue
+		var bounds := AABB()
+		var has_bounds := false
+		for body in tile.get_children():
+			if not body is StaticBody3D:
+				continue
+			var mesh := body.get_child(1) as MeshInstance3D
+			var surface: AABB = mesh.global_transform * mesh.get_aabb()
+			bounds = bounds.merge(surface) if has_bounds else surface
+			has_bounds = true
+		if has_bounds:
+			var distance := point.distance_squared_to(point.clamp(bounds.position, bounds.end))
+			if distance < nearest:
+				nearest = distance
+				center = bounds.get_center()
+	return center
+
+
 func edge_distance(tile: Node3D) -> float:
 	return Vector2(tile.position.x, tile.position.z).length_squared()
 

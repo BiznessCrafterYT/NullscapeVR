@@ -25,11 +25,11 @@ func _ready() -> void:
 	add_child(start_sound)
 
 
-func trigger() -> void:
+func trigger(duration := DURATION) -> void:
 	if remaining <= 0.0:
 		next_cue = 0.0
 		start_sound.play()
-	remaining = DURATION
+	remaining = maxf(remaining, duration)
 
 
 func advance(delta: float, feet: Vector3, forward: Vector3) -> void:

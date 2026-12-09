@@ -6,6 +6,7 @@ const AIR_CLEAR_SECONDS := 1.5
 const EXTINGUISH_SECONDS := 0.2
 
 var active := false
+var remaining := 0.0
 var opacity := 0.0
 var palette_time := 0.0
 var fade_remaining := 0.0
@@ -30,6 +31,8 @@ func set_active(enabled: bool) -> void:
 	if active == enabled:
 		return
 	active = enabled
+	if not enabled:
+		remaining = 0.0
 	if active:
 		opacity = maxf(opacity, MIN_WASH)
 		palette_time = float(randi_range(0, 2047))
@@ -37,8 +40,14 @@ func set_active(enabled: bool) -> void:
 		fade_to(0.0, EXTINGUISH_SECONDS)
 
 
+func ignite(duration: float) -> void:
+	remaining = maxf(remaining, duration)
+	set_active(true)
+
+
 func reset() -> void:
 	active = false
+	remaining = 0.0
 	fade_remaining = 0.0
 	wash_target = 0.0
 	opacity = 0.0
@@ -46,6 +55,10 @@ func reset() -> void:
 
 
 func advance(delta: float, grounded: bool, photosensitivity: bool) -> void:
+	if remaining > 0.0:
+		remaining = maxf(0.0, remaining - delta)
+		if remaining == 0.0:
+			set_active(false)
 	if active:
 		var target := 1.0 if grounded else MIN_WASH
 		if target != wash_target:

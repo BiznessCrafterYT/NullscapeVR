@@ -223,6 +223,8 @@ var higher_gravity:= false
 var telefraggers: Array[TELEFRAGGER] = []
 var marts: Array[MART] = []
 var arms_up:= false
+const FIRE_HAZARDS := preload("res://fire_hazards.gd")
+var fire_hazards: FIRE_HAZARDS
 var fire_status := preload("res://fire_status.gd").new()
 var previous_strafe_velocity := Vector2.INF
 var air_strafe_speed_limit := 0.0
@@ -939,6 +941,23 @@ func normal_pool(chaos := false) -> Array[Dictionary]:
 		if level_number >= offer.level and not normal_stacks.has(offer.id):
 			curses.append(offer)
 
+	for offer in [
+		{"id": &"leo", "title": "Leo", "requires_enemy": &"sigil",
+			"detail": "Sigil’s beam grows to 3 m across", "icon": preload("res://icons/Leo.png")},
+		{"id": &"sagittarius", "title": "Sagittarius", "requires_enemy": &"sigil",
+			"detail": "Sigil’s heat bubbles ignite you after 5 s inside", "icon": preload("res://icons/Sagittarius.png")},
+		{"id": &"lost_embers", "title": "Lost Embers", "requires_enemy": &"kolona",
+			"detail": "Kolóna hides her number while counting", "icon": preload("res://icons/LostEmbers.png")},
+		{"id": &"scorched_earth", "title": "Scorched Earth", "requires_enemy": &"icbm",
+			"detail": "Missiles leave lingering pools of fire", "icon": preload("res://icons/ScorchedEarth.png")},
+		{"id": &"incendiary_shrapnel", "title": "Incendiary Shrapnel", "requires_enemy": &"icbm",
+			"detail": "Missiles scatter six fireballs", "icon": preload("res://icons/IncendiaryShrapnel.png")},
+		{"id": &"magic_missile", "title": "Magic Missile", "requires_enemy": &"icbm", "requires_curse": &"scorched_earth",
+			"detail": "Scorched Earth pools inflict a debuff based on their color", "icon": preload("res://icons/MagicMissile.png")},
+	]:
+		if not normal_stacks.has(offer.id) and (not offer.has("requires_curse") or normal_stacks.has(offer.requires_curse)):
+			curses.append(offer)
+
 	if not in_level:
 		curses = curses.filter(func(offer):
 			var active := medal_curses.active_count(offer.id)
@@ -1246,7 +1265,8 @@ func apply_greater(id: StringName) -> void:
 
 func apply_curse(curse: StringName) -> void:
 	if curse in [&"run", &"barotrauma", &"minefield", &"concussive_blast", &"seahorse",
-		&"jumping_instruments", &"resonating_shockwaves", &"alluring_arrangement", &"encore"]:
+		&"jumping_instruments", &"resonating_shockwaves", &"alluring_arrangement", &"encore",
+		&"leo", &"sagittarius", &"lost_embers", &"scorched_earth", &"incendiary_shrapnel", &"magic_missile"]:
 		normal_stacks[curse] = mini(normal_stacks.get(curse, 0) + 1, 2 if curse == &"minefield" else 1)
 		return
 	if curse in [&"fragile_gihs", &"lap_two"]:
@@ -1607,6 +1627,9 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scal
 			var enemy := SIGIL.new()
 			enemy.position = at
 			enemy.alternate_colors = alternate_colors
+			enemy.beam_radius = 1.5 if normal_stacks.has(&"leo") else SIGIL.BEAM_RADIUS
+			enemy.sagittarius = normal_stacks.has(&"sagittarius")
+			enemy.heat_wave_fired.connect(launch_sigil_heat_wave)
 			geometry.add_child(enemy)
 			sigils.append(enemy)
 		&"baby", &"void_baby":
@@ -1625,6 +1648,7 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scal
 		&"icbm":
 			for i in 1 + PROGRESSION.milestones_reached(level_number, PROGRESSION.ICBMS):
 				var enemy := ICBM.new()
+				enemy.shrapnel = normal_stacks.has(&"incendiary_shrapnel")
 				geometry.add_child(enemy)
 				icbms.append(enemy)
 		&"springer":
@@ -1651,6 +1675,7 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scal
 		&"kolona":
 			kolona = KOLONA.new()
 			kolona.stacks = maxi(1, enemy_counts[&"kolona"])
+			kolona.lost_embers = normal_stacks.has(&"lost_embers")
 			geometry.add_child(kolona)
 			kolona.warning.connect($SoundEffects.play_cue.bind(&"kolona_warning"))
 			kolona.counting_started.connect(on_kolona_counting)
@@ -2218,6 +2243,7 @@ func update_progression_notice(delta: float) -> void:
 
 func discard_geometry() -> void :
 	fire_status.reset()
+	fire_hazards = null
 	for key in temporary_backup:
 		set(key,temporary_backup[key])
 	temporary_backup.clear()
@@ -2619,6 +2645,39 @@ func set_on_fire(enabled: bool) -> void:
 	fire_status.set_active(enabled)
 
 
+func ensure_fire_hazards() -> FIRE_HAZARDS:
+	if not fire_hazards:
+		fire_hazards = FIRE_HAZARDS.new()
+		fire_hazards.exposed.connect(apply_fire_pool_effect)
+		geometry.add_child(fire_hazards)
+	return fire_hazards
+
+
+func launch_sigil_heat_wave(origin: Vector3, target: Vector3) -> void:
+	ensure_fire_hazards().launch_heat_wave(origin, geometry.closest_tile_center(target))
+
+
+func apply_fire_pool_effect(effect: StringName, seconds: float) -> void:
+	match effect:
+		&"fire":
+			fire_status.ignite(seconds)
+		&"insanity":
+			apply_insanity(seconds)
+		&"flesh":
+			ensure_infection()
+			if infection.infect_player(1, seconds / 6.0):
+				apply_jump_upgrades()
+		&"concussion":
+			apply_concussion(seconds)
+
+
+func apply_insanity(seconds: float) -> void:
+	if not insanity:
+		insanity = INSANITY.new()
+		geometry.add_child(insanity)
+	insanity.trigger(seconds)
+
+
 func wing_sticks_active(left: Vector2, right: Vector2) -> bool:
 	return left.length_squared() >= 0.25 and right.length_squared() >= 0.25
 
@@ -2914,6 +2973,11 @@ func update_level(delta: float) -> void :
 	for enemy in icbms:
 		if not enemy.advance(delta, feet + Vector3.UP * 0.04, normal_stacks.get(&"bigger_blast", 0)):
 			continue
+		var impact := enemy.target.global_position
+		if normal_stacks.has(&"scorched_earth"):
+			ensure_fire_hazards().add_fire_pool(impact, enemy.blast_radius, normal_stacks.has(&"magic_missile"))
+		if enemy.shrapnel:
+			ensure_fire_hazards().launch_shrapnel(impact + Vector3.UP * 0.5, enemy.shrapnel_directions)
 		for point in body_probes:
 			if point.distance_squared_to(enemy.target.global_position) <= enemy.blast_radius ** 2:
 				var voice := enemy.strike_audio
@@ -3046,13 +3110,12 @@ func update_level(delta: float) -> void :
 	if geometry.beacon_mirage:
 		var touched: int = geometry.mirage_touched(probes)
 		if touched >= 0 and touched != last_mirage:
-			if not insanity:
-				insanity = INSANITY.new()
-				geometry.add_child(insanity)
-			insanity.trigger()
+			apply_insanity(INSANITY.DURATION)
 		last_mirage = touched
-		if insanity:
-			insanity.advance(delta, feet, -head.global_basis.z)
+	if insanity:
+		insanity.advance(delta, feet, -head.global_basis.z)
+	if fire_hazards:
+		fire_hazards.advance(delta, waist, probes, photosensitivity_mode)
 	try_beacon(waist)
 
 

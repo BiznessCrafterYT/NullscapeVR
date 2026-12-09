@@ -1,5 +1,7 @@
 extends Node3D
 
+signal heat_wave_fired(origin: Vector3, target: Vector3)
+
 const FIRST_LEVEL := 20
 const SHOP_CAP := 1
 const STACK_CAP := 2
@@ -9,7 +11,7 @@ const MIN_TURN_SPEED := deg_to_rad(10.0)
 const TURN_SPEED_PER_METER := deg_to_rad(1.0)
 const CHARGE_SECONDS := 3.0
 const FIRE_SECONDS := 3.0
-const BEAM_RADIUS := 0.22
+const BEAM_RADIUS := 1.0
 const GOLD := Color("#ffe337")
 const BLUE := Color("#42adff")
 const ART := preload("res://sigil/sigil.png")
@@ -24,6 +26,8 @@ const GLYPHS := preload("res://sigil/glyph_orbit.gd")
 enum Phase { IDLE, DASH, CHARGING, FIRING }
 
 var alternate_colors := false
+var beam_radius := BEAM_RADIUS
+var sagittarius := false
 var phase := Phase.IDLE
 var remaining := 0.0
 var destination := Vector3.ZERO
@@ -46,8 +50,8 @@ func _ready() -> void:
 	clearance.radius = 0.6
 
 	add_child(beam)
-	add_beam_mesh(BEAM_RADIUS * 0.72, beam_core)
-	add_beam_mesh(BEAM_RADIUS * 1.45, beam_halo)
+	add_beam_mesh(beam_radius * 0.72, beam_core)
+	add_beam_mesh(beam_radius, beam_halo)
 	beam_halo.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	beam.hide()
 	add_child(orbit)
@@ -124,6 +128,8 @@ func advance(delta: float, target: Vector3, player_right: Vector3,
 				beam.show()
 				phase = Phase.FIRING
 				remaining = FIRE_SECONDS
+				if sagittarius:
+					heat_wave_fired.emit(global_position, target)
 			Phase.FIRING:
 				beam.hide()
 				attack_audio.stop()
@@ -189,7 +195,7 @@ func tracking_speed(target_offset: Vector3, probes: PackedVector3Array) -> float
 	var distance_squared := beam_distance_squared(target_offset, direction)
 	for probe in probes:
 		distance_squared = minf(distance_squared, beam_distance_squared(probe - global_position, direction))
-	var gap := maxf(0.0, sqrt(distance_squared) - BEAM_RADIUS)
+	var gap := maxf(0.0, sqrt(distance_squared) - beam_radius)
 	return MIN_TURN_SPEED + gap * TURN_SPEED_PER_METER
 
 
@@ -222,7 +228,7 @@ func swept_beam_hits(offset: Vector3, from: Vector3, to: Vector3) -> bool:
 			nearest = from if offset.dot(from) > offset.dot(to) else to
 		else:
 			nearest = from.rotated(axis.normalized(), angle)
-	return beam_distance_squared(offset, nearest) <= BEAM_RADIUS ** 2
+	return beam_distance_squared(offset, nearest) <= beam_radius ** 2
 
 
 func make_voice(volume: float) -> AudioStreamPlayer3D:
