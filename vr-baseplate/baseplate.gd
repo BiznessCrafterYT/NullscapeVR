@@ -219,7 +219,7 @@ var higher_gravity:= false
 var telefraggers: Array[TELEFRAGGER] = []
 var marts: Array[MART] = []
 var arms_up:= false
-var wing_recoverable_speed:= 0.0
+var fire_status := preload("res://fire_status.gd").new()
 var just_raised:= false
 var overtuned_bells:= 0
 var seamine_overtuned_remaining := 0.0
@@ -286,6 +286,7 @@ func _ready() -> void :
 	make_environment()
 	setup_death_black()
 	setup_concussion_stars()
+	head.add_child(fire_status)
 	shield_material.cull_mode = BaseMaterial3D.CULL_FRONT
 	shield_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	shield_material.emission_enabled = true
@@ -2170,6 +2171,7 @@ func update_progression_notice(delta: float) -> void:
 
 
 func discard_geometry() -> void :
+	fire_status.reset()
 	for key in temporary_backup:
 		set(key,temporary_backup[key])
 	temporary_backup.clear()
@@ -2498,7 +2500,6 @@ func place_player(destination: Vector3) -> void :
 	port.recharge_air_abilities()
 	port.ground_jump_speed = 0.0
 	port.ground_jump_up = 0.0
-	wing_recoverable_speed = 0.0
 
 
 func clear_spawn_hand_overlap() -> void:
@@ -2534,37 +2535,36 @@ func update_tracking(delta: float, medal_blocks_abilities: bool) -> void :
 	just_raised = not arms_up and raised_hands == hands.size()
 	arms_up = raised_hands == hands.size()
 	wings_active = false
-	if not medal_blocks_abilities:
+	if fire_status.active or not medal_blocks_abilities:
 		update_wing_momentum(delta)
 	update_gih_wrist()
 
 
-func update_wing_momentum(delta: float) -> void :
-	var horizontal:= Vector2(rig.velocity.x, rig.velocity.z)
-	var speed:= horizontal.length()
-	var decay:= pow(0.5, delta)
-	var wings:= booster_upgrades.has(&"grace_wings")
-	var grounded: bool = port.has_ground_contact()
-	if grounded:
-		wing_recoverable_speed = 0.0
-	var wing_pose: bool = wings and (not port.bonked or port.helmet_equipped) and concussion_remaining <= 0.0 and not grounded and wing_sticks_active(hands[0].get_vector2(&"primary"), hands[1].get_vector2(&"primary"))
-	wings_active = wing_pose
-	if wing_pose:
-		var look:= - head.global_basis.z
-		var facing:= Vector2(look.x, look.z).normalized()
-		var restored:= minf(wing_recoverable_speed, speed * (1.0 / decay - 1.0))
-		wing_recoverable_speed -= restored
-		if speed > 0.0 and not facing.is_zero_approx():
-			var angle:= horizontal.angle_to(facing)
-			var rate:= deg_to_rad(110.0 + 15.0 * absf(angle) / PI)
-			horizontal = horizontal.rotated(clampf(angle, - rate * delta, rate * delta))
-			horizontal = horizontal.normalized() * (speed + restored)
-	elif arms_up:
-		if wings and not grounded:
-			wing_recoverable_speed += speed * (1.0 - decay)
-		horizontal *= decay
+func update_wing_momentum(delta: float) -> void:
+	if port.has_ground_contact():
+		return
+	var forced := fire_status.active
+	if not forced and ((port.bonked and not port.helmet_equipped) or concussion_remaining > 0.0
+			or not wing_sticks_active(hands[0].get_vector2(&"primary"), hands[1].get_vector2(&"primary"))):
+		return
+	wings_active = forced or booster_upgrades.has(&"grace_wings")
+	var horizontal := Vector2(rig.velocity.x, rig.velocity.z)
+	var look := -head.global_basis.z
+	var rate := 5.0 if wings_active else 0.5
+	horizontal = steer_horizontal_velocity(horizontal, Vector2(look.x, look.z), rate * delta)
 	rig.velocity.x = horizontal.x
 	rig.velocity.z = horizontal.y
+
+
+static func steer_horizontal_velocity(velocity: Vector2, look: Vector2, max_change: float) -> Vector2:
+	if look.is_zero_approx():
+		return velocity
+	var speed := velocity.length()
+	return velocity.move_toward(look.normalized() * speed, max_change).limit_length(speed)
+
+
+func set_on_fire(enabled: bool) -> void:
+	fire_status.set_active(enabled)
 
 
 func wing_sticks_active(left: Vector2, right: Vector2) -> bool:
@@ -3195,6 +3195,7 @@ func apply_concussion() -> void:
 
 
 func _process(delta: float) -> void :
+	fire_status.advance(delta, rig.is_on_floor(), photosensitivity_mode)
 	player_sky.global_position = head.global_position
 	if is_instance_valid(radar):
 		radar.visible = in_level and death_black_remaining <= 0.0 and bell_death_elapsed < 0.0

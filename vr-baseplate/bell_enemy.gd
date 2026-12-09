@@ -177,7 +177,9 @@ func begin_teleport(target: Vector3, momentum: Vector3, facing: Vector3) -> void
 		forward = horizontal.normalized()
 	if forward.is_zero_approx():
 		forward = Vector3.FORWARD
+	var right := forward.cross(Vector3.UP)
 	destination = first_location if first_location.is_finite() else target + forward * FRONT_OFFSET
+	destination += right * randf_range(-2.0, 2.0) + Vector3.UP * randf_range(-2.0, 2.0)
 	first_location = Vector3.INF
 	active = false
 	teleport_pending = true
