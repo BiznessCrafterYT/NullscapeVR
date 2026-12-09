@@ -128,13 +128,13 @@ func advance(delta: float, target: Vector3, player_right: Vector3,
 				beam.show()
 				phase = Phase.FIRING
 				remaining = FIRE_SECONDS
-				if sagittarius:
-					heat_wave_fired.emit(global_position, target)
 			Phase.FIRING:
 				beam.hide()
 				attack_audio.stop()
 				phase = Phase.IDLE
 				remaining = randf_range(12.0, 18.0)
+				if sagittarius:
+					heat_wave_fired.emit(global_position, target)
 	update_beam()
 
 

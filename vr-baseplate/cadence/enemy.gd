@@ -41,7 +41,7 @@ var breakout := 0.0
 var tick_tier := -1
 var figure: Sprite3D
 var smoke: CPUParticles3D
-var ticking: AudioStreamPlayer3D
+var ticking: AudioStreamPlayer
 var instruments: Array[Node3D] = []
 var chase_audio: AudioStreamPlayer3D
 @onready var level := get_parent() as LEVEL
@@ -54,9 +54,7 @@ func _ready() -> void:
 	smoke = BELL.make_smoke()
 	add_child(smoke)
 	smoke.emitting = true
-	ticking = AudioStreamPlayer3D.new()
-	ticking.max_distance = 100.0
-	ticking.unit_size = 12.0
+	ticking = AudioStreamPlayer.new()
 	add_child(ticking)
 	play_at(self, preload("res://cadence/Cadence_Spawn_Alarm.ogg"))
 

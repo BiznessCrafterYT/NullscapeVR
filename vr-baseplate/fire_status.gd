@@ -49,7 +49,9 @@ func set_active(enabled: bool) -> void:
 
 
 func ignite(duration: float) -> void:
-	remaining = maxf(remaining, duration)
+	if active or duration <= 0.0:
+		return
+	remaining = duration
 	set_active(true)
 
 

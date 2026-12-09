@@ -3334,18 +3334,19 @@ func apply_concussion_from_bell() -> void :
 
 
 func apply_concussion(duration := CONCUSSION_SECONDS) -> void:
-	if concussion_remaining <= 0.0:
-		concussion_material.set_shader_parameter("left_count", randi_range(2, 5))
-	if duration >= concussion_remaining:
-		concussion_duration = duration
-		concussion_remaining = duration
+	if concussion_remaining > 0.0:
+		return
+	concussion_material.set_shader_parameter("left_count", randi_range(2, 5))
+	concussion_duration = duration
+	concussion_remaining = duration
 	port.patch_hand = -1
 
 
 func apply_hazard_overtuning(duration: float) -> void:
-	if hazard_overtuned_remaining <= 0.0:
-		update_overtuned(true)
-	hazard_overtuned_remaining = maxf(hazard_overtuned_remaining, duration)
+	if overtuned_bells > 0:
+		return
+	hazard_overtuned_remaining = duration
+	update_overtuned(true)
 
 
 func _process(delta: float) -> void :
