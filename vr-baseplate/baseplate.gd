@@ -2416,14 +2416,15 @@ func convert_beacon_marts() -> void:
 		replace_mart_with_beacons(mart, mart.merged_marts)
 	if geometry.beacon_marts.size() == 1:
 		var origin: Vector3 = geometry.beacon_marts[0].global_position
-		add_beacon_mart(origin + Vector3.RIGHT * 3.2)
+		add_beacon_mart(origin + Vector3.RIGHT * (beacon_mart_diameter() + 0.2))
 
 
 func replace_mart_with_beacons(mart: MART, count: int) -> void:
+	var spacing := beacon_mart_diameter() + 0.2
 	for i in count:
 		var offset := Vector3.ZERO
 		if i > 0:
-			offset = Vector3.RIGHT.rotated(Vector3.UP, i * TAU / count) * 3.2
+			offset = Vector3.RIGHT.rotated(Vector3.UP, i * TAU / count) * spacing
 		add_beacon_mart(mart.global_position + offset)
 	marts.erase(mart)
 	$SoundEffects.stop_gameplay_audio(mart)
@@ -2431,12 +2432,17 @@ func replace_mart_with_beacons(mart: MART, count: int) -> void:
 	mart.queue_free()
 
 
+func beacon_mart_diameter() -> float:
+	var bigger_bonus := 1.5 if normal_stacks.has(&"bigger_marts") else 0.0
+	var water_bonus := 4.5 if normal_stacks.has(&"water_planet") else 0.0
+	return 3.0 + bigger_bonus + water_bonus
+
+
 func add_beacon_mart(where: Vector3) -> void:
 	var moving_beacon := BEACON_MART.new()
 	var index: int = geometry.beacon_marts.size()
 	moving_beacon.bigger = normal_stacks.has(&"bigger_marts")
-	if moving_beacon.bigger and normal_stacks.has(&"water_planet"):
-		moving_beacon.radius = 2.25
+	moving_beacon.radius = beacon_mart_diameter() * 0.5
 	if index > 0:
 		moving_beacon.radar_name = BEACON_MART.misspelled_name()
 		moving_beacon.return_offset = Vector3.RIGHT.rotated(Vector3.UP, index * 2.399963) * (moving_beacon.radius * 2.0 + 0.5)
