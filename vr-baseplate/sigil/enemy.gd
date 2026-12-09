@@ -5,7 +5,7 @@ signal heat_wave_fired(origin: Vector3, target: Vector3)
 const FIRST_LEVEL := 20
 const SHOP_CAP := 1
 const STACK_CAP := 2
-const REPOSITION_RADIUS := 15.0
+const REPOSITION_RADIUS := 25.0
 const DASH_SPEED := 20.0
 const MIN_TURN_SPEED := deg_to_rad(10.0)
 const TURN_SPEED_PER_METER := deg_to_rad(1.0)
@@ -151,7 +151,8 @@ func begin_dash(target: Vector3, player_right: Vector3) -> void:
 		for attempt in 8:
 			var offset := (side * sign_value).rotated(Vector3.UP, randf_range(-0.7, 0.7))
 			offset = (offset + Vector3.UP * randf_range(0.13, 0.42)).normalized()
-			var candidate := target + offset * REPOSITION_RADIUS
+			var radius := lerpf(REPOSITION_RADIUS, 15.0, attempt / 7.0)
+			var candidate := target + offset * radius
 			var travel := candidate - global_position
 			if travel.length_squared() < 1.0:
 				continue

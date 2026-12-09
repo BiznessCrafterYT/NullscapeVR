@@ -13,7 +13,8 @@ const BULLET_RADIUS := 0.12
 const BULLET_SPEED := 4.0
 const BULLET_LIFETIME := 4.0
 const DASH_TIME := 0.28
-const DASH_RADIUS := 4.0
+const DASH_RADIUS := 12.0
+const CAMOUFLAGE_SECONDS := 0.2
 const MIN_DASH_HEIGHT := 1.0
 const OPENING_DELAY := 8.0
 const VOLLEY_INTERVAL := 6.0
@@ -42,6 +43,8 @@ var voidbound := false
 var beams: Array[Dictionary] = []
 var beam_contacts := {}
 var shotgun := false
+var camouflage := false
+var concealment := 0.0
 var enraged := false
 var remaining := OPENING_DELAY
 var opening_dash := true
@@ -49,7 +52,8 @@ var dash_left := 0.0
 var shots_pending := 0
 var next_shot := 0.0
 var dash_from := Vector3.ZERO
-var dash_offset := Vector3.UP * DASH_RADIUS
+var dash_destination := Vector3.ZERO
+var dash_clearance := SphereShape3D.new()
 var animation_time := 0.0
 var animation_frames := 60
 var sprite := Sprite3D.new()
@@ -72,6 +76,7 @@ func _ready() -> void:
 	bullet_mesh.height = 2.0 * BULLET_RADIUS
 	bullet_mesh.material = pink
 	bullet_shape.radius = BULLET_RADIUS
+	dash_clearance.radius = 0.6
 	var yellow := StandardMaterial3D.new()
 	yellow.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	yellow.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -110,9 +115,12 @@ func advance(delta: float, player: Vector3, velocity: Vector3, probes: PackedVec
 	var hit := advance_projectiles(delta, probes, space, contacts)
 	var elapsed := delta * speed_factor()
 	if dash_left > 0.0:
+		if camouflage and concealment < 1.0:
+			var fade_time := minf(delta, (1.0 - concealment) * CAMOUFLAGE_SECONDS)
+			update_camouflage(1.0, fade_time)
+			elapsed = (delta - fade_time) * speed_factor()
 		dash_left = maxf(0.0, dash_left - elapsed)
-		var destination := player + dash_offset
-		global_position = dash_from.lerp(destination, smoothstep(0.0, DASH_TIME, DASH_TIME - dash_left))
+		global_position = dash_from.lerp(dash_destination, smoothstep(0.0, DASH_TIME, DASH_TIME - dash_left))
 		if dash_left == 0.0:
 			shots_pending = volley_size()
 			next_shot = FIRST_SHOT_DELAY * (0.5 / speed_factor() if voidbound else 1.0)
@@ -121,6 +129,8 @@ func advance(delta: float, player: Vector3, velocity: Vector3, probes: PackedVec
 				var windup := preload("res://voidbound/guardian/VoidboundGuardian_ShoopDaWhoop.ogg") if randf() < 0.02 else preload("res://voidbound/guardian/Patch5_VoidboundGuardian_Warning.ogg")
 				play_cue(windup, global_position)
 	else:
+		if camouflage:
+			update_camouflage(0.0, delta)
 		if shots_pending > 0:
 			next_shot -= delta
 			while shots_pending > 0 and next_shot <= 0.000001:
@@ -129,9 +139,12 @@ func advance(delta: float, player: Vector3, velocity: Vector3, probes: PackedVec
 				next_shot += shot_interval()
 		remaining -= delta if opening_dash else elapsed
 		if remaining <= 0.000001:
+			dash_destination = find_dash_destination(player, space)
+			if not dash_destination.is_finite():
+				remaining = 0.5
+				return hit
 			opening_dash = false
 			dash_from = global_position
-			dash_offset = approach_offset(dash_from - player)
 			dash_left = DASH_TIME
 			play_cue((VOID_MOVES if voidbound else MOVES).pick_random(), global_position)
 	return hit
@@ -145,14 +158,40 @@ func shot_interval() -> float:
 	return ENRAGED_SHOT_INTERVAL if enraged else SHOT_INTERVAL
 
 
-static func approach_offset(from_player: Vector3) -> Vector3:
+func update_camouflage(target: float, delta: float) -> void:
+	concealment = move_toward(concealment, target, delta / CAMOUFLAGE_SECONDS)
+	sprite.modulate.a = 1.0 - smoothstep(0.0, 1.0, concealment)
+
+
+func find_dash_destination(player: Vector3, space: PhysicsDirectSpaceState3D) -> Vector3:
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = dash_clearance
+	query.collision_mask = 1
+	var preferred := global_position - player
+	for radius in [DASH_RADIUS, 8.0, 4.0]:
+		for angle in [0.0, PI / 4.0, -PI / 4.0, PI / 2.0, -PI / 2.0, PI]:
+			var candidate := player + approach_offset(preferred.rotated(Vector3.UP, angle), radius)
+			if candidate.distance_squared_to(global_position) < 0.25:
+				continue
+			query.motion = Vector3.ZERO
+			query.transform.origin = candidate
+			if not space.intersect_shape(query, 1).is_empty():
+				continue
+			query.transform.origin = global_position
+			query.motion = candidate - global_position
+			if space.cast_motion(query)[0] >= 1.0:
+				return candidate
+	return Vector3.INF
+
+
+static func approach_offset(from_player: Vector3, radius := DASH_RADIUS) -> Vector3:
 	var direction := from_player.normalized()
-	if direction.y * DASH_RADIUS >= MIN_DASH_HEIGHT:
-		return direction * DASH_RADIUS
+	if direction.y * radius >= MIN_DASH_HEIGHT:
+		return direction * radius
 	var horizontal := Vector3(direction.x, 0.0, direction.z).normalized()
 	if horizontal.is_zero_approx():
 		horizontal = Vector3.FORWARD
-	var horizontal_radius := sqrt(DASH_RADIUS ** 2 - MIN_DASH_HEIGHT ** 2)
+	var horizontal_radius := sqrt(radius ** 2 - MIN_DASH_HEIGHT ** 2)
 	return horizontal * horizontal_radius + Vector3.UP * MIN_DASH_HEIGHT
 
 
@@ -164,11 +203,11 @@ func shoot(player: Vector3, velocity: Vector3, first_shot: bool) -> void:
 	var spread_shot := shotgun and first_shot
 	var cue: AudioStream = SHOTGUN_SHOT if spread_shot else (VOID_SHOTS.pick_random() if voidbound else NORMAL_SHOT)
 	play_cue(cue, global_position)
-	var speed := BULLET_SPEED * speed_factor() * (1.5 if voidbound else 1.0)
+	var speed := BULLET_SPEED * speed_factor() * (1.5 if voidbound else 1.0) * (1.5 if camouflage else 1.0)
 	var travel := global_position.distance_to(player) / speed
 	var direction := global_position.direction_to(player + velocity * minf(travel, 0.65))
 	if direction.is_zero_approx():
-		direction = -dash_offset.normalized()
+		direction = Vector3.FORWARD
 	spawn_bullet(direction * speed)
 	if not spread_shot:
 		return

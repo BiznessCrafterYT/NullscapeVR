@@ -76,8 +76,8 @@ func advance(delta: float, game) -> void:
 func update_enemies(game) -> void:
 	var needed := {}
 	track_enemies(game.sigils, "Sigil", 0.0, needed)
-	track_enemies(game.guardians.filter(func(enemy): return not enemy.voidbound), "Guardian", 0.0, needed)
-	track_enemies(game.guardians.filter(func(enemy): return enemy.voidbound), "Voidbound Guardian", 0.0, needed)
+	track_enemies(game.guardians.filter(func(enemy): return not enemy.camouflage and not enemy.voidbound), "Guardian", 0.0, needed)
+	track_enemies(game.guardians.filter(func(enemy): return not enemy.camouflage and enemy.voidbound), "Voidbound Guardian", 0.0, needed)
 	track_enemies(game.babies.filter(func(enemy): return not enemy.voidbound), "Baby", 0.0, needed)
 	track_enemies(game.babies.filter(func(enemy): return enemy.voidbound), "Voidbound Baby", 0.0, needed)
 	track_enemies(game.marts, "Mart", 0.0, needed)

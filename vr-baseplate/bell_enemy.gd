@@ -15,6 +15,7 @@ const GONG_RADIUS := GRID.CHUNK_SIZE.x
 const GONG_CUE_LEAD := 0.95
 const GONG_PUSH_SPEED := LAUNCH_SPEED * 0.8
 const GONG_SOUND := preload("res://bell/Mighty_Gong_Shockwave.ogg")
+const VERTICAL_PREDICTION_SECONDS := 0.5
 const FRONT_OFFSET := 1.25 * GRID.CHUNK_SIZE.x
 const HITBOX := AABB(Vector3(-0.55, 0, -0.55), Vector3(1.1, 1.3, 1.1))
 const IDLE_SOUND := preload("res://bell/Bell_Idle.ogg")
@@ -178,7 +179,8 @@ func begin_teleport(target: Vector3, momentum: Vector3, facing: Vector3) -> void
 	if forward.is_zero_approx():
 		forward = Vector3.FORWARD
 	var right := forward.cross(Vector3.UP)
-	destination = first_location if first_location.is_finite() else target + forward * FRONT_OFFSET
+	destination = first_location if first_location.is_finite() else target + forward * FRONT_OFFSET \
+		+ Vector3.UP * (momentum.y * VERTICAL_PREDICTION_SECONDS)
 	destination += right * randf_range(-2.0, 2.0) + Vector3.UP * randf_range(-2.0, 2.0)
 	first_location = Vector3.INF
 	active = false

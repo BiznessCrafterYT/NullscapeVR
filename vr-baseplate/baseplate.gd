@@ -960,6 +960,17 @@ func normal_pool(chaos := false) -> Array[Dictionary]:
 		if not normal_stacks.has(offer.id) and (not offer.has("requires_curse") or normal_stacks.has(offer.requires_curse)):
 			curses.append(offer)
 
+	for offer in [
+		{"id": &"camouflage", "title": "Camouflage", "requires_enemy": &"guardian", "level": 8,
+			"detail": "Guardians vanish while moving and fire faster bullets", "icon": preload("res://icons/Camouflage.png")},
+		{"id": &"ambush", "title": "Ambush", "requires_enemy": &"telefragger", "level": 1,
+			"detail": "Telefragger can teleport behind you and dash", "icon": preload("res://icons/Ambush.png")},
+		{"id": &"accurate_telefragger", "title": "Accurate Telefragger", "requires_enemy": &"telefragger", "level": 1,
+			"detail": "Telefragger has the chance to lock in.", "icon": preload("res://icons/AccurateTelefragger.png")},
+	]:
+		if level_number >= offer.level and not normal_stacks.has(offer.id):
+			curses.append(offer)
+
 	if not in_level:
 		curses = curses.filter(func(offer):
 			var active := medal_curses.active_count(offer.id)
@@ -1268,7 +1279,8 @@ func apply_greater(id: StringName) -> void:
 func apply_curse(curse: StringName) -> void:
 	if curse in [&"run", &"barotrauma", &"minefield", &"concussive_blast", &"seahorse",
 		&"jumping_instruments", &"resonating_shockwaves", &"alluring_arrangement", &"encore",
-		&"leo", &"sagittarius", &"lost_embers", &"scorched_earth", &"incendiary_shrapnel", &"magic_missile"]:
+		&"leo", &"sagittarius", &"lost_embers", &"scorched_earth", &"incendiary_shrapnel", &"magic_missile",
+		&"camouflage", &"ambush", &"accurate_telefragger"]:
 		normal_stacks[curse] = mini(normal_stacks.get(curse, 0) + 1, 2 if curse == &"minefield" else 1)
 		return
 	if curse in [&"fragile_gihs", &"lap_two"]:
@@ -1620,6 +1632,7 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scal
 			var enemy := GUARDIAN.new()
 			enemy.voidbound = kind == &"void_guardian"
 			enemy.shotgun = normal_stacks.has(&"shotgun")
+			enemy.camouflage = normal_stacks.has(&"camouflage")
 			enemy.position = at
 			geometry.add_child(enemy)
 			if guardian_enraged:
@@ -1702,6 +1715,8 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scal
 			flesh_enemies.append(enemy)
 		&"telefragger":
 			var enemy:= TELEFRAGGER.new()
+			enemy.ambush = normal_stacks.has(&"ambush")
+			enemy.accurate = normal_stacks.has(&"accurate_telefragger")
 			enemy.position = at
 			geometry.add_child(enemy)
 			telefraggers.append(enemy)
@@ -3072,8 +3087,8 @@ func update_level(delta: float) -> void :
 		if infection.severity != old_rank:
 			apply_jump_upgrades()
 	for enemy in telefraggers:
-		enemy.advance(delta, waist, - head.global_basis.z, rig.velocity.length())
-		if damage_is_lethal(sphere_probe_hits(probes, enemy.global_position, TELEFRAGGER.RADIUS), parts):
+		enemy.advance(delta, waist, -head.global_basis.z, rig.velocity)
+		if damage_is_lethal(enemy.contact_hits(probes), parts):
 			end_run(&"player_death")
 			return
 	for red in red_marts:
