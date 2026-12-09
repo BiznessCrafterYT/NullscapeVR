@@ -880,7 +880,11 @@ func normal_pool(chaos := false) -> Array[Dictionary]:
 			curses.append(offer)
 	for offer in [
 		{"id":&"weaker_jump_pads","title":"Weaker Jump Pads","level":1,"detail":"Jump Pads and Grapple Points launch 40% slower","icon":preload("res://icons/WeakerJumpPads.png")},
-		{"id":&"airborne_flesh","title":"Airborne Flesh","level":5,"requires_enemy":&"flesh","detail":"Flesh infects Jump Pads and Grapple Points","icon":preload("res://icons/AirborneFlesh.png")},
+		{"id": &"bloodier_meat", "title": "Bloodier Meat", "level": 5, "requires_enemy": &"flesh",
+			"detail": "Flesh infects tiles from 3× farther away", "icon": preload("res://icons/BloodierMeat.png")},
+		{"id": &"airborne_flesh", "title": "Airborne Flesh", "level": 5, "requires_enemy": &"flesh",
+			"requires_additional_enemy": &"springer", "detail": "Flesh infects Jump Pads, Grapple Points, and Springers",
+			"icon": preload("res://icons/AirborneFlesh.png")},
 		{"id":&"problem_child","title":"Problem Child","level":5,"requires_enemy":&"baby","detail":"40% chance to feint before a dash","icon":preload("res://baby/ProblemChildIcon.png")},
 		{"id":&"big_baby","title":"Big Baby","level":1,"requires_enemy":&"baby","detail":"25% bigger · 15 m dashes","icon":preload("res://baby/BigBaby.png")},
 		{"id":&"shotgun","title":"Shotgun","level":5,"requires_enemy":&"guardian","detail":"Adds six spreading bullets","icon":preload("res://guardian/ShotgunIcon.png")},
@@ -893,7 +897,7 @@ func normal_pool(chaos := false) -> Array[Dictionary]:
 		{"id":&"nothing","title":"Nothing?","level":8,"icon":preload("res://icons/Nothing.png")},
 		{"id":&"red_marts","title":"Red Marts","level":1,"requires_mart":true,"detail":"Each Mart spawns an explosive Red Mart","icon":preload("res://mart/red/curse.png")},
 		{"id":&"bigger_marts","title":"Bigger Marts","level":1,"requires_mart":true,"icon":preload("res://icons/Bigger_Marts.png")}]:
-		if (level_number >= offer.level or (chaos and offer.id != &"springloaded")) and (offer.id == &"bigger_marts" or not normal_stacks.has(offer.id)):
+		if (level_number >= offer.level or (chaos and offer.id not in [&"springloaded", &"bloodier_meat", &"airborne_flesh"])) and (offer.id == &"bigger_marts" or not normal_stacks.has(offer.id)):
 			curses.append(offer)
 	if (level_number >= 5 or chaos) and (chaos or normal_stacks.get(&"bigger_blast", 0) < 2):
 		curses.append({"id": &"bigger_blast", "title": "Bigger Blast", "requires_enemy": &"icbm",
@@ -1249,7 +1253,7 @@ func apply_curse(curse: StringName) -> void:
 		if level_number >= 8 and not normal_stacks.has(&"fragile_gihs") and not normal_stacks.has(&"lap_two"):
 			normal_stacks[curse] = 1
 		return
-	if curse in [&"random_spawn", &"scattered_gihs", &"savory_ring", &"nothing", &"bigger_marts", &"volatile_implosions", &"beacon_mirage", &"weaker_jump_pads", &"airborne_flesh", &"springloaded", &"horse_skipping", &"bigger_blast", &"problem_child", &"big_baby", &"baby_steps", &"red_marts", &"shotgun"]:
+	if curse in [&"random_spawn", &"scattered_gihs", &"savory_ring", &"nothing", &"bigger_marts", &"volatile_implosions", &"beacon_mirage", &"weaker_jump_pads", &"bloodier_meat", &"airborne_flesh", &"springloaded", &"horse_skipping", &"bigger_blast", &"problem_child", &"big_baby", &"baby_steps", &"red_marts", &"shotgun"]:
 		normal_stacks[curse] = normal_stacks.get(curse,0) + 1
 		if curse == &"savory_ring":
 			savory_since = level_number
@@ -1784,6 +1788,8 @@ func on_operator_failed() -> void :
 func ensure_infection() -> void :
 	if infection == null:
 		infection = INFECTION.new()
+		infection.tile_spread_multiplier = 3.0 if normal_stacks.has(&"bloodier_meat") else 1.0
+		infection.airborne_flesh = normal_stacks.has(&"airborne_flesh")
 		geometry.add_child(infection)
 
 
@@ -2830,15 +2836,9 @@ func spawn_springer(near: Vector3, size_multiplier: float) -> void:
 
 
 func update_springers(delta: float, probes: PackedVector3Array, waist: Vector3, parts: PackedInt32Array) -> bool:
-	var airborne_flesh := normal_stacks.has(&"airborne_flesh")
 	var duration := 1.5 if level_number >= PROGRESSION.STRONGER_FLESH else 1.0
 	for springer in springers:
 		var landed := springer.advance(delta)
-		if airborne_flesh and not springer.infected:
-			for flesh in flesh_enemies:
-				if flesh.global_position.distance_squared_to(springer.global_position + Vector3.UP * 0.65 * springer.body_scale) <= (flesh.RADIUS + 0.45 * springer.body_scale) ** 2:
-					springer.infected = true
-					break
 		if landed:
 			var mine: Node3D = springer.mine_target
 			if is_instance_valid(mine) and traversal and traversal.entries.has(mine):
@@ -2847,10 +2847,10 @@ func update_springers(delta: float, probes: PackedVector3Array, waist: Vector3, 
 				if resolve_seamine_explosion(center, waist):
 					return true
 				springer.begin_jump(false)
-			if springer.infected and infection:
-				for tile in infection.nearby(springer.global_position, 0.16):
-					if infection.immune_until.get(tile, 0.0) <= infection.clock:
-						infection.infect_tile(tile, 1, duration)
+			elif springer.infected and infection:
+				var tile := springer.landing_tile
+				if is_instance_valid(tile) and infection.immune_until.get(tile, 0.0) <= infection.clock:
+					infection.infect_tile(tile, 1, duration)
 			var contacts := {}
 			for i in probes.size():
 				if springer.impact_contains(probes[i]):
@@ -2863,7 +2863,7 @@ func update_springers(delta: float, probes: PackedVector3Array, waist: Vector3, 
 				apply_hazard_overtuning(15.0)
 				if concussion_curse:
 					apply_concussion(4.0)
-			if springer.infected and infection and infection.infect_player(1, duration):
+			if wave.infected and infection and infection.infect_player(1, duration):
 				apply_jump_upgrades()
 			var direction: Vector3 = waist - wave.point
 			direction.y = 0.0
@@ -2979,7 +2979,7 @@ func update_level(delta: float) -> void :
 		for enemy in flesh_enemies:
 			enemy.global_position = enemy.global_position.move_toward(waist, 2.0 * delta)
 		var old_rank:= infection.severity
-		infection.advance(delta, level_number, flesh_enemies, probes, traversal if normal_stacks.has(&"airborne_flesh") else null)
+		infection.advance(delta, level_number, flesh_enemies, probes, traversal)
 		if infection.severity != old_rank:
 			apply_jump_upgrades()
 	for enemy in telefraggers:

@@ -18,7 +18,9 @@ var spread_at := 0.0
 var shape := SphereShape3D.new()
 var query := PhysicsShapeQueryParameters3D.new()
 var infected_material := ShaderMaterial.new()
-var infected_pad_material := ShaderMaterial.new()
+var redwashed_pads := {}
+var tile_spread_multiplier := 1.0
+var airborne_flesh := false
 
 func _ready() -> void:
 	query.shape = shape
@@ -26,8 +28,6 @@ func _ready() -> void:
 	infected_material.shader = preload("res://tile_surface.gdshader")
 	infected_material.set_shader_parameter("fleshed", true)
 	infected_material.set_shader_parameter("flesh_texture", preload("res://flesh/red.png"))
-	infected_pad_material.shader = preload("res://flesh/pad_surface.gdshader")
-	infected_pad_material.set_shader_parameter("flesh_texture", preload("res://flesh/red.png"))
 
 func nearby(point: Vector3, radius: float, measure_distance := false) -> Dictionary:
 	shape.radius = radius
@@ -77,7 +77,15 @@ func paint(tile: Node3D, infected: bool) -> void:
 	if not is_instance_valid(tile) or tile.has_meta(&"collapsed"):
 		return
 	if tile is MeshInstance3D:
-		tile.material_override = infected_pad_material if infected else tile.get_parent().materials[tile.get_parent().entries[tile]]
+		var traversal := tile.get_parent()
+		var kind: StringName = traversal.entries[tile]
+		var clean: StandardMaterial3D = traversal.materials[kind]
+		if infected and not redwashed_pads.has(kind):
+			var redwashed := clean.duplicate() as StandardMaterial3D
+			redwashed.albedo_color = clean.albedo_color.lerp(Color.RED, 0.9)
+			redwashed.emission = clean.emission.lerp(Color.RED, 0.9)
+			redwashed_pads[kind] = redwashed
+		tile.material_override = redwashed_pads[kind] if infected else clean
 		return
 	for body in tile.get_children():
 		if body is StaticBody3D:
@@ -98,7 +106,7 @@ func sound(clip: AudioStream, point: Variant = null) -> void:
 func cleanse(point: Vector3, radius: float) -> void:
 	var targets := nearby(point, radius)
 	for surface in tiles:
-		if surface is MeshInstance3D and surface.global_position.distance_squared_to(point) <= radius * radius:
+		if is_instance_valid(surface) and surface is MeshInstance3D and surface.global_position.distance_squared_to(point) <= radius * radius:
 			targets[surface] = true
 	for tile in targets:
 		if tiles.has(tile) or pending.has(tile):
@@ -149,11 +157,9 @@ func advance(delta: float, level: int, enemies: Array, probes: PackedVector3Arra
 		var exposed := {}
 		var heavy := {}
 		for enemy in enemies:
-			if traversal:
-				for pad in traversal.pads_touching(enemy.global_position, enemy.RADIUS):
-					if immune_until.get(pad, 0.0) <= clock:
-						infect_tile(pad, 1, duration)
-			var distances := nearby(enemy.global_position, GRID.CHUNK_SIZE.x * (3.0 if level >= PROGRESSION.STRONGER_FLESH else 1.5), true)
+			if airborne_flesh:
+				infect_airborne_contacts(enemy.global_position, enemy.RADIUS, traversal, duration)
+			var distances := nearby(enemy.global_position, tile_spread_radius(level), true)
 			for tile in distances:
 				exposed[tile] = minf(exposed.get(tile, INF), distances[tile])
 				if level >= PROGRESSION.HEAVY_FLESH and distances[tile] <= enemy.RADIUS ** 2:
@@ -184,7 +190,7 @@ func advance(delta: float, level: int, enemies: Array, probes: PackedVector3Arra
 	for tile in touched:
 		if tiles.has(tile):
 			contact = maxi(contact, tiles[tile].rank)
-	if traversal:
+	if airborne_flesh and traversal:
 		for pad in traversal.touching:
 			if tiles.has(pad):
 				contact = maxi(contact, tiles[pad].rank)
@@ -193,6 +199,22 @@ func advance(delta: float, level: int, enemies: Array, probes: PackedVector3Arra
 		for tile in touched:
 			if immune_until.get(tile, 0.0) <= clock:
 				infect_tile(tile, severity, duration)
+
+func tile_spread_radius(level: int) -> float:
+	return GRID.CHUNK_SIZE.x * (3.0 if level >= PROGRESSION.STRONGER_FLESH else 1.5) * tile_spread_multiplier
+
+
+func infect_airborne_contacts(point: Vector3, radius: float, traversal: Node3D, duration: float) -> void:
+	if traversal:
+		for pad in traversal.pads_touching(point, radius):
+			if immune_until.get(pad, 0.0) <= clock:
+				infect_tile(pad, 1, duration)
+	shape.radius = radius
+	query.transform.origin = point
+	for hit in get_world_3d().direct_space_state.intersect_shape(query, 256):
+		if hit.collider.is_in_group(&"springers"):
+			hit.collider.apply_flesh()
+
 
 func infect_player(rank: int, duration: float) -> bool:
 	if immunity > 0.0 or rank <= severity:

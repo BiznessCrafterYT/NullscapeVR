@@ -45,6 +45,7 @@ var marker: Node3D
 var marker_material := StandardMaterial3D.new()
 var waves: Array[Dictionary] = []
 var infected := false
+var visual := MeshInstance3D.new()
 var mine_target_picker: Callable
 var release_mine: Callable
 var mine_target: Node3D
@@ -55,7 +56,6 @@ func _ready() -> void:
 	collision_layer = 1
 	collision_mask = 0
 	sync_to_physics = false
-	var visual := MeshInstance3D.new()
 	visual.mesh = MODEL
 	var model_scale := MODEL_SCALE * body_scale
 	visual.scale = Vector3.ONE * model_scale
@@ -206,6 +206,17 @@ func begin_jump(allow_mine := true) -> void:
 		emit_wave(origin, false)
 
 
+func apply_flesh() -> void:
+	if infected:
+		return
+	infected = true
+	var material := StandardMaterial3D.new()
+	material.albedo_texture = preload("res://flesh/red.png")
+	material.uv1_triplanar = true
+	material.uv1_scale = Vector3.ONE * MODEL_SCALE * body_scale / 1.3716
+	visual.material_override = material
+
+
 func emit_wave(point: Vector3, charged: bool) -> void:
 	if not charged:
 		play_at(get_parent(), SHOCKWAVE, point)
@@ -215,18 +226,18 @@ func emit_wave(point: Vector3, charged: bool) -> void:
 	mesh.inner_radius = maximum * 0.86
 	mesh.rings = 24
 	mesh.ring_segments = 8
-	var visual := MeshInstance3D.new()
-	visual.mesh = mesh
+	var wave_mesh := MeshInstance3D.new()
+	wave_mesh.mesh = mesh
 	var material := StandardMaterial3D.new()
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	material.albedo_color = Color("#ff774d") if charged else Color("#ebdaff")
-	visual.material_override = material
-	get_parent().add_child(visual)
-	visual.global_position = point + Vector3.UP * WAVE_HEIGHT * 0.5
-	visual.scale = Vector3(0.01, WAVE_HEIGHT / (maximum * 0.14), 0.01)
-	waves.append({"point": point, "radius": maximum, "age": 0.0, "hit": false,
-		"strength": body_scale * (2.5 if charged else 1.0), "visual": visual})
+	wave_mesh.material_override = material
+	get_parent().add_child(wave_mesh)
+	wave_mesh.global_position = point + Vector3.UP * WAVE_HEIGHT * 0.5
+	wave_mesh.scale = Vector3(0.01, WAVE_HEIGHT / (maximum * 0.14), 0.01)
+	waves.append({"point": point, "radius": maximum, "age": 0.0, "hit": false, "infected": infected,
+		"strength": body_scale * (2.5 if charged else 1.0), "wave_mesh": wave_mesh})
 
 
 func advance_waves(delta: float, probes: PackedVector3Array) -> Array[Dictionary]:
@@ -234,10 +245,10 @@ func advance_waves(delta: float, probes: PackedVector3Array) -> Array[Dictionary
 	for wave in waves.duplicate():
 		wave.age += delta
 		var progress := clampf(wave.age / WAVE_SECONDS, 0.0, 1.0)
-		var visual: MeshInstance3D = wave.visual
-		visual.scale.x = maxf(0.01, progress)
-		visual.scale.z = visual.scale.x
-		visual.material_override.albedo_color.a = 1.0 - progress
+		var wave_mesh: MeshInstance3D = wave.wave_mesh
+		wave_mesh.scale.x = maxf(0.01, progress)
+		wave_mesh.scale.z = wave_mesh.scale.x
+		wave_mesh.material_override.albedo_color.a = 1.0 - progress
 		if not wave.hit:
 			for point in probes:
 				var offset: Vector3 = point - wave.point
@@ -247,7 +258,7 @@ func advance_waves(delta: float, probes: PackedVector3Array) -> Array[Dictionary
 					break
 		if progress >= 1.0:
 			waves.erase(wave)
-			visual.queue_free()
+			wave_mesh.queue_free()
 	return hits
 
 
