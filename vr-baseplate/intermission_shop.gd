@@ -167,7 +167,9 @@ func draw_delusion_options(avoid: Array = []) -> void:
 
 static func enemy_requirements_met(option: Dictionary, counts: Dictionary) -> bool:
 	var required: StringName = option.get("requires_enemy", &"")
+	var additional: StringName = option.get("requires_additional_enemy", &"")
 	return (required == &"" or counts.get(required, 0) > 0) \
+		and (additional == &"" or counts.get(additional, 0) > 0) \
 		and (not option.get("requires_bell", false) or counts.get(&"bell", 0) > 0) \
 		and (not option.get("requires_mart", false) or counts.get(&"mart", 0) > 0) \
 		and counts.get(&"husk", 0) >= option.get("min_husks", 0)

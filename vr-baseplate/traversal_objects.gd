@@ -193,7 +193,7 @@ func place_one(tile: Node3D, kind: StringName) -> bool:
 			break
 	if score == -INF:
 		return false
-	add_object(kind, best)
+	add_object(kind, best).set_meta(&"placement_tile", tile)
 	return true
 
 
@@ -429,14 +429,25 @@ func move_armed_mine(mine: Node3D, target: Vector3, delta: float) -> void:
 	mine.get_meta(&"mine_body").global_position = point
 
 
-func reserve_seahorse_mine(origin: Vector3) -> Node3D:
+func reserve_seahorse_mine(origin: Vector3, duration: float, tile_survives: Callable) -> Node3D:
 	if not seahorse or randf() >= 0.25:
 		return null
 	var candidates := nearby(origin, 20.0)
 	candidates.shuffle()
 	for mine in candidates:
 		if entries[mine] == &"seamine" and not armed.has(mine) and not mine.has_meta(&"seahorse_targeted") and mine.global_position.distance_squared_to(origin) <= 400.0:
+			if not mine.has_meta(&"placement_tile") or not tile_survives.call(mine.get_meta(&"placement_tile"), duration):
+				continue
 			mine.set_meta(&"seahorse_targeted", true)
 			show_mine_ranges(mine)
 			return mine
 	return null
+
+
+func release_seahorse_mine(mine: Node3D) -> void:
+	mine.remove_meta(&"seahorse_targeted")
+	if armed.has(mine):
+		return
+	for child in mine.get_meta(&"mine_body").get_children():
+		if child is MeshInstance3D:
+			child.hide()

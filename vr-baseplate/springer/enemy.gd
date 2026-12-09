@@ -7,7 +7,12 @@ const MOVE := preload("res://springer/Springer_-_Move.ogg")
 const LOCK_ON := preload("res://springer/Springer_-_LockOn.ogg")
 const SHOCKWAVE := preload("res://springer/Springer_-_Shockwaved.ogg")
 const SPRINGFIRE := preload("res://springer/Springer_-_Springfire.ogg")
+const RESONATING_LAND := preload("res://springer/Resonatingspringerlanding.mp3")
 const JUMP_SECONDS := 2.75
+const MAX_JUMP_DISTANCE := 150.0
+const INSTRUMENT_SLOWDOWN := 2.25
+const INSTRUMENT_IDLE := 7.0
+const WAVE_RADIUS := 2.5 * 2.5
 const WAVE_SECONDS := 0.25
 const WAVE_HEIGHT := 0.2
 const MODEL := preload("res://springer/Springer.obj")
@@ -22,17 +27,26 @@ var springloaded := false
 var horse_skipping := false
 var jump_speed := 1.0
 var idle_multiplier := 1.0
-var spots := PackedVector3Array()
+var spots: Dictionary
+var spot_points: Array
+var tile_survives: Callable
+var resonating := false
+var carried_instruments: Array[Node3D] = []
 var jumps := 0
 var idle_time := 0.0
 var flight := -1.0
 var origin := Vector3.ZERO
 var destination := Vector3.ZERO
+var landing_tile: Node3D
+var arc_height := 6.0
+var segment_start := 0.0
+var segment_origin := Vector3.ZERO
 var marker: Node3D
 var marker_material := StandardMaterial3D.new()
 var waves: Array[Dictionary] = []
 var infected := false
 var mine_target_picker: Callable
+var release_mine: Callable
 var mine_target: Node3D
 
 
@@ -84,20 +98,42 @@ func _ready() -> void:
 func advance(delta: float) -> bool:
 	if flight < 0.0:
 		idle_time += delta
-		var pause := (1.0 if horse_skipping and (jumps + 1) % 3 == 0 else 3.0) * idle_multiplier
-		if idle_time >= pause and not spots.is_empty():
+		if idle_time >= idle_after(jumps):
 			begin_jump()
 		return false
 	var before := flight
-	flight += delta * jump_speed
+	flight += delta * flight_speed()
 	if before < 0.12 and flight >= 0.12:
 		play_at(self, MOVE, global_position)
 		play_at(self, LOCK_ON, global_position)
 	var t := clampf(flight / JUMP_SECONDS, 0.0, 1.0)
+	var time_left := (1.0 - t) * JUMP_SECONDS / flight_speed()
 	if is_instance_valid(mine_target) and not mine_target.is_queued_for_deletion():
-		destination = mine_target.global_position + Vector3.UP * float(mine_target.get_meta(&"landing_height"))
-		marker.global_position = destination + Vector3.UP * 0.025
-	global_position = origin.lerp(destination, t) + Vector3.UP * (sin(t * PI) * 6.0)
+		var moving_target := mine_landing_position(mine_target)
+		if origin.distance_squared_to(moving_target) <= MAX_JUMP_DISTANCE ** 2 and tile_survives.call(landing_tile, time_left):
+			destination = moving_target
+		else:
+			release_mine.call(mine_target)
+			mine_target = null
+			landing_tile = null
+	if not is_instance_valid(mine_target) and not tile_survives.call(landing_tile, time_left + idle_after(jumps)):
+		var replacement := choose_spot(time_left + idle_after(jumps))
+		if replacement.is_finite():
+			var old_progress := clampf(before / JUMP_SECONDS, 0.0, 1.0)
+			segment_origin = global_position - Vector3.UP * (sin(old_progress * PI) * arc_height)
+			segment_start = old_progress
+			destination = replacement
+			landing_tile = spots[replacement]
+		else:
+			# The route changed in flight and nothing safe is within range.
+			flight = -1.0
+			idle_time = idle_after(jumps) - 0.25
+			marker.hide()
+			return false
+	var segment_progress := clampf(inverse_lerp(segment_start, 1.0, t), 0.0, 1.0)
+	var point := segment_origin.lerp(destination, segment_progress) + Vector3.UP * (sin(t * PI) * arc_height)
+	global_position = origin + (point - origin).limit_length(MAX_JUMP_DISTANCE)
+	marker.global_position = destination + Vector3.UP * 0.025
 	marker.scale = Vector3.ONE * lerpf(0.55, 1.55, t) * body_scale
 	marker_material.albedo_color.a = lerpf(0.18, 1.0, t)
 	if t < 1.0:
@@ -107,21 +143,59 @@ func advance(delta: float) -> bool:
 	flight = -1.0
 	idle_time = 0.0
 	var charged := springloaded and jumps % 2 == 0
-	play_at(get_parent(), SPRINGFIRE if charged else (LAND_ONE if randf() < 0.5 else LAND_TWO), destination)
+	var landing_sound: AudioStream = RESONATING_LAND if resonating else (SPRINGFIRE if charged else (LAND_ONE if randf() < 0.5 else LAND_TWO))
+	play_at(get_parent(), landing_sound, destination)
 	emit_wave(destination, charged)
 	return true
 
 
+func flight_speed() -> float:
+	return jump_speed if carried_instruments.is_empty() else jump_speed / INSTRUMENT_SLOWDOWN
+
+
+func idle_after(jump_count: int) -> float:
+	if not carried_instruments.is_empty():
+		return INSTRUMENT_IDLE
+	return (1.0 if horse_skipping and (jump_count + 1) % 3 == 0 else 3.0) * idle_multiplier
+
+
+func instrument_position(instrument: Node3D) -> Vector3:
+	var model_top := MODEL.get_aabb().end.y * MODEL_SCALE * body_scale
+	return global_position + Vector3.UP * (model_top + 0.45 + 0.8 * carried_instruments.find(instrument))
+
+
+func choose_spot(horizon: float) -> Vector3:
+	if spot_points.is_empty():
+		return Vector3.INF
+	var offset := randi_range(0, spot_points.size() - 1)
+	for i in spot_points.size():
+		var point: Vector3 = spot_points[(offset + i) % spot_points.size()]
+		if not point.is_equal_approx(origin) and point.distance_squared_to(origin) <= MAX_JUMP_DISTANCE ** 2 and tile_survives.call(spots[point], horizon):
+			return point
+	return Vector3.INF
+
+
+func mine_landing_position(mine: Node3D) -> Vector3:
+	return mine.global_position + Vector3.UP * float(mine.get_meta(&"landing_height"))
+
+
 func begin_jump(allow_mine := true) -> void:
-	jumps += 1
 	origin = global_position
-	var choice := randi_range(0, spots.size() - 1)
-	destination = spots[choice]
-	if destination.is_equal_approx(origin) and spots.size() > 1:
-		destination = spots[(choice + 1) % spots.size()]
-	mine_target = mine_target_picker.call(origin) if allow_mine and mine_target_picker.is_valid() else null
+	var duration := JUMP_SECONDS / flight_speed()
+	mine_target = mine_target_picker.call(origin, duration) if allow_mine and mine_target_picker.is_valid() else null
 	if is_instance_valid(mine_target):
-		destination = mine_target.global_position + Vector3.UP * float(mine_target.get_meta(&"landing_height"))
+		destination = mine_landing_position(mine_target)
+		landing_tile = mine_target.get_meta(&"placement_tile")
+	else:
+		destination = choose_spot(duration + idle_after(jumps + 1))
+		if not destination.is_finite():
+			idle_time = idle_after(jumps) - 0.25
+			return
+		landing_tile = spots[destination]
+	jumps += 1
+	arc_height = 6.0 + origin.distance_to(destination) * 0.08
+	segment_origin = origin
+	segment_start = 0.0
 	flight = 0.0
 	marker.global_position = destination + Vector3.UP * 0.025
 	marker.scale = Vector3.ONE * 0.55 * body_scale
@@ -135,7 +209,7 @@ func begin_jump(allow_mine := true) -> void:
 func emit_wave(point: Vector3, charged: bool) -> void:
 	if not charged:
 		play_at(get_parent(), SHOCKWAVE, point)
-	var maximum := 2.5 * body_scale * (2.0 if charged else 1.0)
+	var maximum := WAVE_RADIUS * body_scale * (2.0 if charged else 1.0)
 	var mesh := TorusMesh.new()
 	mesh.outer_radius = maximum
 	mesh.inner_radius = maximum * 0.86

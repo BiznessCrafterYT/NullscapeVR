@@ -21,6 +21,7 @@ var collider_center_depth:= 0.25
 
 const BOOST_WINDUP:= 0.15
 var quick_dropped:= false
+var instrument_pull := Vector3.ZERO
 var pad_quick_drop := false
 var boost_active_this_step := false
 var boost_bonk_window := 0.0
@@ -228,6 +229,10 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 		if is_floor_contact(contact) and is_ice_contact(contact):
 			floor_on_ice = true
 	check_bonk_impact(impact_velocity)
+	if not instrument_pull.is_zero_approx():
+		var pull_collision := player.move_and_collide(instrument_pull * delta)
+		if pull_collision:
+			player.move_and_collide(pull_collision.get_remainder().slide(pull_collision.get_normal()))
 	if player.is_on_floor():
 		bonked = false
 		boost_bonk_window = 0.0

@@ -2,11 +2,19 @@ extends Node3D
 
 const FIRST_LEVEL := 15
 const TIMER_CAP := 50.0
+const ENCORE_INSTRUMENTS := 6
+const CURRENT_RANGE := 100.0
+const HISTORY_RANGE := 50.0
+const HISTORY_INTERVAL := 0.1
+const HISTORY_SAMPLES := 101
+const ALLURING_SPEED := 2.0
 const CLOCK := preload("res://cadence/clock.png")
 const EYE := preload("res://cadence/eye.png")
 const MOUTH := preload("res://cadence/mouth.png")
 const CHAIN := preload("res://cadence/chain.png")
 const FACING := preload("res://enemy_facing.gd")
+const SPRINGER := preload("res://springer/enemy.gd")
+const LEVEL := preload("res://generated_level.gd")
 const BELL := preload("res://bell_enemy.gd")
 const INSTRUMENTS := [preload("res://cadence/harp.png"), preload("res://cadence/violin.png")]
 const INSTRUMENT_LOOPS := [preload("res://cadence/HarpAmbience.ogg"), preload("res://cadence/ViolinAmbience.ogg")]
@@ -15,7 +23,17 @@ const TICKS := [preload("res://cadence/Cad_lv1.ogg"), preload("res://cadence/Cad
 	preload("res://cadence/Cad_lv3.ogg"), preload("res://cadence/Cad_lv4.ogg")]
 
 var home := Vector3.ZERO
-var candidates := PackedVector3Array()
+var candidates: Dictionary
+var springers: Array[SPRINGER]
+var jumping_instruments := false
+var alluring_arrangement := false
+var encore := false
+var instrument_sequence := 0
+var alluring_instrument: Node3D
+var player_position := Vector3.ZERO
+var history := PackedVector3Array()
+var history_elapsed := 0.0
+var history_cursor := 0
 var timer := TIMER_CAP
 var spawn_elapsed := 0.0
 var enraged := false
@@ -26,7 +44,7 @@ var smoke: CPUParticles3D
 var ticking: AudioStreamPlayer3D
 var instruments: Array[Node3D] = []
 var chase_audio: AudioStreamPlayer3D
-@onready var level: Node3D = get_parent()
+@onready var level := get_parent() as LEVEL
 
 
 func _ready() -> void:
@@ -44,14 +62,15 @@ func _ready() -> void:
 
 
 func advance(delta: float, target: Vector3, probes: PackedVector3Array, contacts: Dictionary = {}) -> bool:
+	record_player_position(delta, target)
 	for instrument in instruments.duplicate():
+		update_carrier(instrument)
 		update_chain(instrument)
 		var point: Vector3 = instrument.global_position
 		for probe in probes:
 			if probe.distance_squared_to(point) <= 0.65 ** 2:
 				play_at(level, COLLECT[instrument.get_meta(&"kind")], false, point)
-				instruments.erase(instrument)
-				instrument.queue_free()
+				collect_instrument(instrument)
 				break
 	timer = clampf(timer + (-delta if instruments.size() >= 2 else delta), 0.0, TIMER_CAP)
 	if enraged and timer > 0.0:
@@ -61,10 +80,11 @@ func advance(delta: float, target: Vector3, probes: PackedVector3Array, contacts
 			set_enraged(true)
 		else:
 			update_ticks()
-			spawn_elapsed += delta
-			if spawn_elapsed >= (30.0 if instruments.size() >= 2 else 25.0):
+			if level.encore_remaining == 0:
+				spawn_elapsed += delta
+			if level.encore_remaining == 0 and spawn_elapsed >= (30.0 if instruments.size() >= 2 else 25.0):
 				spawn_elapsed = 0.0
-				spawn_instrument(target)
+				spawn_instrument(target, position_ten_seconds_ago(target))
 			return false
 	var previous := global_position
 	breakout += delta
@@ -117,21 +137,71 @@ func update_ticks() -> void:
 		ticking.play()
 
 
-func spawn_instrument(target: Vector3) -> void:
-	var nearby: Array[Vector3] = []
-	var existing := get_tree().get_nodes_in_group(&"cadence_instrument")
-	for point in candidates:
-		var clear := true
-		for instrument in existing:
-			if instrument.global_position.distance_squared_to(point) < 1.0:
-				clear = false
-				break
-		if clear:
-			nearby.append(point)
-	if nearby.is_empty():
+func record_player_position(delta: float, target: Vector3) -> void:
+	player_position = target
+	if history.is_empty():
+		history.resize(HISTORY_SAMPLES)
+		history.fill(target)
+	history_elapsed += delta
+	while history_elapsed >= HISTORY_INTERVAL:
+		history_elapsed -= HISTORY_INTERVAL
+		history[history_cursor] = target
+		history_cursor = (history_cursor + 1) % HISTORY_SAMPLES
+
+
+func position_ten_seconds_ago(target: Vector3) -> Vector3:
+	return target if history.is_empty() else history[history_cursor]
+
+
+func begin_encore(target: Vector3) -> void:
+	if not encore or level.beacon_open or level.encore_remaining > 0:
 		return
-	nearby.sort_custom(func(a: Vector3, b: Vector3): return a.distance_squared_to(target) < b.distance_squared_to(target))
-	var point: Vector3 = nearby[randi_range(0, mini(nearby.size() - 1, 11))]
+	player_position = target
+	level.encore_remaining = ENCORE_INSTRUMENTS
+	spawn_elapsed = 0.0
+	var previous := position_ten_seconds_ago(target)
+	for i in ENCORE_INSTRUMENTS:
+		if not spawn_instrument(target, previous, true):
+			var fallback := encore_backup_point(target, i)
+			make_instrument(fallback.point, fallback.tile, true)
+
+
+func encore_backup_point(target: Vector3, index: int) -> Dictionary:
+	# Try a nearby floor when the route has too few free instrument spots.
+	var offset := Vector3.RIGHT.rotated(Vector3.UP, TAU * index / ENCORE_INSTRUMENTS) * 2.5
+	var point := target + offset
+	var ray := PhysicsRayQueryParameters3D.create(point + Vector3.UP, point - Vector3.UP * 5.0, 1)
+	var ground := get_world_3d().direct_space_state.intersect_ray(ray)
+	if not ground.is_empty() and ground.normal.y > 0.5:
+		var tile: Node3D = ground.collider.get_parent()
+		if tile.get_parent() == level.get_node("Chunks") and level.can_hold_for_instrument(tile):
+			return {"point": ground.position + Vector3.UP * 0.65, "tile": tile}
+	var spawn: Vector3 = level.get_node("Spawn").global_position
+	var platform_point := spawn + offset * 0.6 + Vector3.UP * 0.65
+	if platform_point.distance_squared_to(target) <= CURRENT_RANGE ** 2:
+		return {"point": platform_point, "tile": null}
+	return {"point": point, "tile": null}
+
+
+func spawn_instrument(target: Vector3, old_target: Vector3, required := false) -> bool:
+	var nearby: Array[Vector3] = []
+	for point: Vector3 in candidates:
+		if point.distance_squared_to(target) > CURRENT_RANGE ** 2 and point.distance_squared_to(old_target) > HISTORY_RANGE ** 2:
+			continue
+		var tile = candidates[point]
+		if not is_instance_valid(tile) or tile.has_meta(&"collapsed") or (encore and not level.can_hold_for_instrument(tile)):
+			continue
+		if instruments.any(func(instrument): return instrument.global_position.distance_squared_to(point) < 1.0):
+			continue
+		nearby.append(point)
+	if nearby.is_empty():
+		return false
+	var point: Vector3 = nearby.pick_random()
+	make_instrument(point, candidates[point], required)
+	return true
+
+
+func make_instrument(point: Vector3, tile: Node3D, required: bool) -> void:
 	var index := randi_range(0, INSTRUMENTS.size() - 1)
 	var instrument := Node3D.new()
 	instrument.set_meta(&"kind", index)
@@ -166,11 +236,63 @@ func spawn_instrument(target: Vector3) -> void:
 	sparks.mesh = mesh
 	instrument.add_child(sparks)
 	instruments.append(instrument)
+	instrument.set_meta(&"encore_required", required)
+	instrument_sequence += 1
+	var carrier := choose_carrier()
+	if is_instance_valid(carrier):
+		carrier.carried_instruments.append(instrument)
+		instrument.set_meta(&"springer_carrier", carrier)
+		update_carrier(instrument)
+	elif encore and level.can_hold_for_instrument(tile):
+		level.hold_for_instrument(tile)
+		instrument.set_meta(&"held_tile", tile)
+	if alluring_arrangement and not is_instance_valid(alluring_instrument):
+		alluring_instrument = instrument
 	update_chain(instrument)
 
 
+func choose_carrier() -> SPRINGER:
+	if not jumping_instruments or instrument_sequence % 3 != 0:
+		return null
+	var carrier: SPRINGER
+	for springer in springers:
+		if not is_instance_valid(carrier) or springer.carried_instruments.size() < carrier.carried_instruments.size():
+			carrier = springer
+	return carrier
+
+
+func update_carrier(instrument: Node3D) -> void:
+	if instrument.has_meta(&"springer_carrier"):
+		var carrier := instrument.get_meta(&"springer_carrier") as SPRINGER
+		if is_instance_valid(carrier):
+			instrument.global_position = carrier.instrument_position(instrument)
+
+
+func collect_instrument(instrument: Node3D) -> void:
+	if instrument.has_meta(&"springer_carrier"):
+		var carrier := instrument.get_meta(&"springer_carrier") as SPRINGER
+		if is_instance_valid(carrier):
+			carrier.carried_instruments.erase(instrument)
+	if instrument.has_meta(&"held_tile"):
+		level.release_instrument_hold(instrument.get_meta(&"held_tile"))
+	if alluring_instrument == instrument:
+		alluring_instrument = null
+	if instrument.get_meta(&"encore_required", false):
+		level.encore_remaining -= 1
+		level.check_beacon_unlock()
+	instruments.erase(instrument)
+	instrument.queue_free()
+
+
+func instrument_pull(target: Vector3) -> Vector3:
+	if not is_instance_valid(alluring_instrument):
+		return Vector3.ZERO
+	return (alluring_instrument.global_position - target).normalized() * ALLURING_SPEED
+
+
 func update_chain(instrument: Node3D) -> void:
-	var span := global_position - instrument.global_position
+	var anchor := player_position if instrument == alluring_instrument else global_position
+	var span := anchor - instrument.global_position
 	if span.length_squared() < 0.0001:
 		return
 	var along := span.normalized()

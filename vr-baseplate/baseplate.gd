@@ -151,7 +151,7 @@ var springer_idle_multiplier := 1.0
 var airborne_ability_used := false
 const CADENCE := preload("res://cadence/enemy.gd")
 var cadences: Array[CADENCE] = []
-var cadence_locations := PackedVector3Array()
+var cadence_locations := {}
 const BELL:= preload("res://bell_enemy.gd")
 const INITIAL_GOLDEN_MULTIPLIER:= 1
 const HAND_SIZE:= Vector3.ONE * 0.1
@@ -202,6 +202,7 @@ var mighty_gong:= false
 const CONCUSSION_SECONDS:= 7.0
 var concussion_curse:= false
 var concussion_remaining:= 0.0
+var concussion_duration := CONCUSSION_SECONDS
 var concussion_stars: MeshInstance3D
 var concussion_material: ShaderMaterial
 var odds_curse: Dictionary = {}
@@ -227,7 +228,7 @@ var previous_strafe_velocity := Vector2.INF
 var air_strafe_speed_limit := 0.0
 var just_raised:= false
 var overtuned_bells:= 0
-var seamine_overtuned_remaining := 0.0
+var hazard_overtuned_remaining := 0.0
 var view_effect:= preload("res://view_effect.gd").new()
 var redwash:= 0.0
 var redwash_target:= 0.0
@@ -483,6 +484,9 @@ func _physics_process(delta: float) -> void :
 	if rig.is_on_floor():
 		airborne_ability_used = false
 	var was_boosting: bool = port.boost_bonk_window > 0.0
+	port.instrument_pull = Vector3.ZERO
+	for cadence in cadences:
+		port.instrument_pull += cadence.instrument_pull(head.global_position - Vector3.UP * body_depth * 0.5)
 	if not step_grindrails(delta):
 		port.step(delta, quick_drop, forward_boost or aimed_boost, aimed_boost, abilities_enabled,
 			booster_upgrades.has(&"enhancing_thew"), b_pressed, x_pressed, concussion_remaining <= 0.0)
@@ -918,6 +922,18 @@ func normal_pool(chaos := false) -> Array[Dictionary]:
 	]:
 		if level_number >= offer.level and normal_stacks.get(offer.id, 0) < offer.get("cap", 1):
 			curses.append(offer)
+	for offer in [
+		{"id": &"jumping_instruments", "title": "Jumping Instruments", "level": 15, "requires_enemy": &"springer",
+			"requires_additional_enemy": &"cadence", "detail": "Every third instrument rides a Springer", "icon": preload("res://icons/Jumping_Instruments.png")},
+		{"id": &"resonating_shockwaves", "title": "Resonating Shockwaves", "level": 5, "requires_enemy": &"springer",
+			"requires_bell": true, "detail": "Springer waves Overtune for 15 s", "icon": preload("res://icons/Resonating_Shockwaves.png")},
+		{"id": &"alluring_arrangement", "title": "Alluring Arrangement", "level": 1, "requires_enemy": &"cadence",
+			"requires_bell": true, "detail": "One instrument at a time pulls you toward it", "icon": preload("res://icons/Alluring_Arrangement.png")},
+		{"id": &"encore", "title": "Encore", "level": 15, "requires_enemy": &"cadence",
+			"detail": "Collect six instruments to unlock the Beacon", "icon": preload("res://cadence/icon.png")},
+	]:
+		if level_number >= offer.level and not normal_stacks.has(offer.id):
+			curses.append(offer)
 
 	if not in_level:
 		curses = curses.filter(func(offer):
@@ -1050,8 +1066,8 @@ func cleanse_booster_debuffs() -> void :
 		return
 	var cleansed:= overtuned_bells > 0 or concussion_remaining > 0.0
 	concussion_remaining = 0.0
-	if seamine_overtuned_remaining > 0.0:
-		seamine_overtuned_remaining = 0.0
+	if hazard_overtuned_remaining > 0.0:
+		hazard_overtuned_remaining = 0.0
 		update_overtuned(false)
 	for bell in bells:
 		bell.clear_overtuned()
@@ -1184,6 +1200,7 @@ func enter_level() -> void :
 	geometry.fanny_pack_tile_completed.connect(add_fanny_pack_bonus)
 	geometry.all_golden_gihs_collected.connect($SoundEffects.play_cue.bind(&"all_gold"))
 	geometry.beacon_opened.connect(on_beacons_opened)
+	geometry.collapse_started.connect(begin_cadence_encore, CONNECT_ONE_SHOT)
 	if medal_equipped:
 		geometry.beacon_opened.connect(spawn_medal, CONNECT_ONE_SHOT)
 	port.gravity_scale = 1.0 - (0.14 if lower_gravity else 0.0) + (0.2 if higher_gravity else 0.0)
@@ -1224,7 +1241,8 @@ func apply_greater(id: StringName) -> void:
 
 
 func apply_curse(curse: StringName) -> void:
-	if curse in [&"run", &"barotrauma", &"minefield", &"concussive_blast", &"seahorse"]:
+	if curse in [&"run", &"barotrauma", &"minefield", &"concussive_blast", &"seahorse",
+		&"jumping_instruments", &"resonating_shockwaves", &"alluring_arrangement", &"encore"]:
 		normal_stacks[curse] = mini(normal_stacks.get(curse, 0) + 1, 2 if curse == &"minefield" else 1)
 		return
 	if curse in [&"fragile_gihs", &"lap_two"]:
@@ -1507,12 +1525,12 @@ func cache_cadence_locations() -> void:
 	if level_number < CADENCE.FIRST_LEVEL:
 		return
 	for gem in geometry.pickups:
-		cadence_locations.append(gem.global_position)
+		cadence_locations[gem.global_position] = gem.get_parent()
 	for altar in geometry.altars:
 		var body: StaticBody3D = altar.get_child(0)
 		var visual := altar.chance_model as MeshInstance3D if is_instance_valid(altar.chance_model) else body.get_child(1) as MeshInstance3D
 		var bounds: AABB = visual.global_transform * visual.get_aabb()
-		cadence_locations.append(Vector3(bounds.get_center().x, bounds.end.y + 0.65, bounds.get_center().z))
+		cadence_locations[Vector3(bounds.get_center().x, bounds.end.y + 0.65, bounds.get_center().z)] = altar.get_parent()
 	var blocked := {}
 	for trih in geometry.trihs:
 		var point: Vector3 = trih.global_position
@@ -1525,15 +1543,15 @@ func cache_cadence_locations() -> void:
 					if not blocked.has(key):
 						blocked[key] = PackedVector3Array()
 					blocked[key].append(point)
-	var safe := PackedVector3Array()
-	for point in cadence_locations:
+	var safe := {}
+	for point: Vector3 in cadence_locations:
 		var clear := true
 		for hazard: Vector3 in blocked.get(geometry.pickup_cell(point), []):
 			if point.distance_squared_to(hazard) < 0.7 ** 2:
 				clear = false
 				break
 		if clear:
-			safe.append(point)
+			safe[point] = cadence_locations[point]
 	cadence_locations = safe
 
 
@@ -1541,8 +1559,21 @@ func spawn_cadence() -> void:
 	var cadence := CADENCE.new()
 	cadence.home = geometry.get_node("Spawn").global_position - Vector3.UP * (2.15 + cadences.size() * 2.6)
 	cadence.candidates = cadence_locations
+	cadence.springers = springers
+	cadence.jumping_instruments = normal_stacks.has(&"jumping_instruments")
+	cadence.alluring_arrangement = normal_stacks.has(&"alluring_arrangement")
+	cadence.encore = normal_stacks.has(&"encore")
 	geometry.add_child(cadence)
 	cadences.append(cadence)
+
+
+func begin_cadence_encore() -> void:
+	for cadence in cadences:
+		if cadence.encore:
+			$SoundEffects.play_cue(&"encore_collapse")
+			cadence.begin_encore(head.global_position - Vector3.UP * body_depth * 0.5)
+			refresh_wrists()
+			break
 
 
 func encounter_can_spawn(kind: StringName) -> bool:
@@ -2243,7 +2274,7 @@ func discard_geometry() -> void :
 	telefraggers.clear()
 	bells.clear()
 	overtuned_bells = 0
-	seamine_overtuned_remaining = 0.0
+	hazard_overtuned_remaining = 0.0
 	stop_bell_ring_flash()
 	$SoundEffects.overtuned_loop.stop()
 	$SoundEffects.players[&"overtuned_clear"].stop()
@@ -2321,7 +2352,9 @@ func on_beacons_opened(real_position: Vector3) -> void:
 	for i in geometry.beacon_bases.size():
 		if i != geometry.real_beacon:
 			decoys.append(geometry.to_global(geometry.beacon_bases[i]))
-	$SoundEffects.start_beacon(real_position, decoys)
+	var encore := cadences.any(func(cadence: CADENCE): return cadence.encore)
+	$SoundEffects.start_beacon(real_position, decoys, &"encore_beacon" if encore else &"beacon_spawn")
+	refresh_wrists()
 
 
 func try_beacon(player_position: Vector3) -> void :
@@ -2690,9 +2723,7 @@ func resolve_seamine_explosion(center: Vector3, waist: Vector3) -> bool:
 		port.hand_release_time = 0.10
 		if concussive:
 			apply_concussion()
-			if seamine_overtuned_remaining <= 0.0:
-				update_overtuned(true)
-			seamine_overtuned_remaining = BELL.OVERTUNED_SECONDS
+			apply_hazard_overtuning(BELL.OVERTUNED_SECONDS)
 	return false
 
 
@@ -2740,8 +2771,8 @@ func update_tria_anchors(enabled: bool) -> void:
 			port.recharge_air_abilities()
 
 
-func cache_springer_spots(size_multiplier: float) -> PackedVector3Array:
-	var spots := PackedVector3Array()
+func cache_springer_spots(size_multiplier: float) -> Dictionary:
+	var spots := {}
 	var space := get_world_3d().direct_space_state
 	var bounds: AABB = SPRINGER.MODEL.get_aabb()
 	var fit := SPRINGER.MODEL_SCALE * size_multiplier
@@ -2759,21 +2790,22 @@ func cache_springer_spots(size_multiplier: float) -> PackedVector3Array:
 		clearance.exclude = [ground.rid]
 		clearance.transform.origin = ground.position + bounds.get_center() * fit + Vector3.UP * 0.02
 		if space.intersect_shape(clearance, 1).is_empty():
-			spots.append(ground.position)
+			spots[ground.position] = gem.get_parent()
 	return spots
 
 
 func spawn_springer(near: Vector3, size_multiplier: float) -> void:
 	if not springer_spots.has(size_multiplier):
 		springer_spots[size_multiplier] = cache_springer_spots(size_multiplier)
-	var spots: PackedVector3Array = springer_spots[size_multiplier]
-	if spots.is_empty():
+	var spots: Dictionary = springer_spots[size_multiplier]
+	var viable := spots.keys().filter(func(point): return geometry.tile_survives(spots[point], 0.0))
+	if viable.is_empty():
 		return
 	var occupied := {}
 	for springer in springers:
 		occupied[springer.global_position] = true
-	var point := spots[0]
-	for candidate in spots:
+	var point: Vector3 = viable[0]
+	for candidate: Vector3 in viable:
 		var used := occupied.has(candidate)
 		var current_used := occupied.has(point)
 		if (current_used and not used) or (current_used == used and candidate.distance_squared_to(near) < point.distance_squared_to(near)):
@@ -2785,8 +2817,12 @@ func spawn_springer(near: Vector3, size_multiplier: float) -> void:
 	enemy.jump_speed = springer_jump_speed
 	enemy.idle_multiplier = springer_idle_multiplier
 	enemy.spots = spots
+	enemy.spot_points = spots.keys()
+	enemy.tile_survives = geometry.tile_survives
+	enemy.resonating = normal_stacks.has(&"resonating_shockwaves")
 	if traversal and traversal.seahorse:
-		enemy.mine_target_picker = traversal.reserve_seahorse_mine
+		enemy.mine_target_picker = traversal.reserve_seahorse_mine.bind(geometry.tile_survives)
+		enemy.release_mine = traversal.release_seahorse_mine
 	geometry.add_child(enemy)
 	enemy.global_position = point
 	enemy.reset_physics_interpolation()
@@ -2823,6 +2859,10 @@ func update_springers(delta: float, probes: PackedVector3Array, waist: Vector3, 
 				end_run(&"springer_kill")
 				return true
 		for wave in springer.advance_waves(delta, probes):
+			if springer.resonating:
+				apply_hazard_overtuning(15.0)
+				if concussion_curse:
+					apply_concussion(4.0)
 			if springer.infected and infection and infection.infect_player(1, duration):
 				apply_jump_upgrades()
 			var direction: Vector3 = waist - wave.point
@@ -2891,11 +2931,14 @@ func update_level(delta: float) -> void :
 		return
 	if update_springers(delta, probes, waist, parts):
 		return
+	var remaining_instruments: int = geometry.encore_remaining
 	for cadence in cadences:
 		var contacts := {}
 		if cadence.advance(delta, waist, probes, contacts) and damage_is_lethal(contacts, parts):
 			end_run(&"cadence_death")
 			return
+	if geometry.encore_remaining != remaining_instruments:
+		refresh_wrists()
 	if traversal and update_traversal(delta, probes, waist):
 		return
 	if geometry.protection and geometry.protection.step_bubble(delta, probes):
@@ -3135,6 +3178,8 @@ func refresh_wrists() -> void :
 			readout = "Lap 2  %d/%d Golden Gihs\n" % [geometry.golden_gihs_picked_up, unlock_count] + readout
 		else:
 			readout = "Gihs  %d/%d\n" % [geometry.total, geometry.required_gihs] + readout
+	if in_level and geometry.encore_remaining > 0:
+		readout = "Encore  %d/%d Instruments\n" % [CADENCE.ENCORE_INSTRUMENTS - geometry.encore_remaining, CADENCE.ENCORE_INSTRUMENTS] + readout
 	if nearby_altar and nearby_altar.can_activate():
 		var title: String = nearby_altar.target_label(previous_altar) if nearby_altar is ECHO else nearby_altar.wrist_name()
 		if nearby_altar is DUALITY and wish_charges > 0 and not owned_delusions.is_empty():
@@ -3175,7 +3220,7 @@ func overtuned_whitening(remaining: float) -> float:
 
 
 func apply_bell_visuals() -> void :
-	var remaining := seamine_overtuned_remaining
+	var remaining := hazard_overtuned_remaining
 	for bell in bells:
 		remaining = maxf(remaining, bell.overtuned_remaining)
 	geometry.apply_bell_visuals(0.0 if photosensitivity_mode else bell_ring_strength, overtuned_whitening(remaining))
@@ -3200,11 +3245,19 @@ func apply_concussion_from_bell() -> void :
 		apply_concussion()
 
 
-func apply_concussion() -> void:
+func apply_concussion(duration := CONCUSSION_SECONDS) -> void:
 	if concussion_remaining <= 0.0:
 		concussion_material.set_shader_parameter("left_count", randi_range(2, 5))
-	concussion_remaining = CONCUSSION_SECONDS
+	if duration >= concussion_remaining:
+		concussion_duration = duration
+		concussion_remaining = duration
 	port.patch_hand = -1
+
+
+func apply_hazard_overtuning(duration: float) -> void:
+	if hazard_overtuned_remaining <= 0.0:
+		update_overtuned(true)
+	hazard_overtuned_remaining = maxf(hazard_overtuned_remaining, duration)
 
 
 func _process(delta: float) -> void :
@@ -3223,14 +3276,14 @@ func _process(delta: float) -> void :
 	update_progression_notice(delta)
 	var notice_visible := progression_time > 0.0 and not update_prompt.visible
 	altar_popup.visible = (altar_result_time > 0.0 or notice_visible) and bell_death_elapsed < 0.0 and death_black_remaining <= 0.0
-	if seamine_overtuned_remaining > 0.0:
-		seamine_overtuned_remaining = maxf(0.0, seamine_overtuned_remaining - delta)
-		if seamine_overtuned_remaining == 0.0:
+	if hazard_overtuned_remaining > 0.0:
+		hazard_overtuned_remaining = maxf(0.0, hazard_overtuned_remaining - delta)
+		if hazard_overtuned_remaining == 0.0:
 			update_overtuned(false)
 	concussion_remaining = maxf(0.0, concussion_remaining - delta)
 	concussion_stars.visible = concussion_remaining > 0.0 and bell_death_elapsed < 0.0 and death_black_remaining <= 0.0
 	if concussion_stars.visible:
-		var elapsed := CONCUSSION_SECONDS - concussion_remaining
+		var elapsed := concussion_duration - concussion_remaining
 		concussion_material.set_shader_parameter("phase", elapsed * 2.2)
 		concussion_material.set_shader_parameter("stereo", get_viewport().use_xr)
 	var target:= 0.0

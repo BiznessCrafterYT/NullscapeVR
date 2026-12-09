@@ -8,6 +8,7 @@ signal fanny_pack_tile_completed(gift_amount: int)
 signal all_golden_gihs_collected
 signal beacon_opened(world_position: Vector3)
 signal golden_phase_started
+signal collapse_started
 
 const CHANCE_ALTAR := preload("res://chance_altar.gd")
 const GRID := preload("res://chunk_grid.gd")
@@ -34,6 +35,11 @@ var collapse_clock := 0.0
 var collapse_queue: Array[Dictionary] = []
 var collapsing: Array[Dictionary] = []
 var collapse_index := 0
+var held_collapses := {}
+var instrument_holds := {}
+var collapse_deadlines := {}
+var deadlines_current := false
+var encore_remaining := 0
 var passage_bounds: Array[AABB] = []
 var passage_tiles: Array[Node3D] = []
 var golden_required := 0
@@ -1107,8 +1113,7 @@ func collect_matching(candidates: Dictionary, matches: Callable) -> void:
 			fanny_pack_tile_completed.emit(gift_amount)
 		if golden_gihs_picked_up == golden_required:
 			all_golden_gihs_collected.emit()
-		if lap_two and not beacon_open and golden_gihs_picked_up * 5 >= golden_required * 2:
-			open_beacon()
+		check_beacon_unlock()
 		return
 	total += collected
 	gihs_changed.emit(total)
@@ -1135,19 +1140,27 @@ func begin_golden_phase() -> void:
 		mark_fanny_pack_tiles()
 
 	schedule_collapse(level_number)
-	if not lap_two or golden_required == 0 or route_tiles.is_empty():
-		open_beacon()
+	collapse_started.emit()
+	check_beacon_unlock()
 	golden_phase_started.emit()
 
 
+func check_beacon_unlock() -> void:
+	if golden_phase and (not lap_two or route_tiles.is_empty() or golden_gihs_picked_up * 5 >= golden_required * 2):
+		open_beacon()
+
+
 func open_beacon() -> void:
-	if beacon_open:
+	if beacon_open or encore_remaining > 0:
 		return
 	beacon_open = true
 	if lap_two:
 		# Keep warnings already in progress at their full duration.
 		for i in range(collapse_index, collapse_queue.size()):
 			var entry := collapse_queue[i]
+			if not entry.get("passage", false):
+				entry.at = collapse_clock + (entry.at - collapse_clock) * 0.5
+		for entry: Dictionary in held_collapses.values():
 			if not entry.get("passage", false):
 				entry.at = collapse_clock + (entry.at - collapse_clock) * 0.5
 		sort_collapse_queue()
@@ -1391,11 +1404,75 @@ func schedule_collapse(level: int) -> void:
 	sort_collapse_queue()
 
 
+func can_hold_for_instrument(tile: Node3D) -> bool:
+	return is_instance_valid(tile) and not tile.has_meta(&"collapse_started") and not tile.has_meta(&"collapsed")
+
+
+func hold_for_instrument(tile: Node3D) -> void:
+	instrument_holds[tile] = instrument_holds.get(tile, 0) + 1
+	deadlines_current = false
+
+
+func release_instrument_hold(tile: Node3D) -> void:
+	if not instrument_holds.has(tile):
+		return
+	var remaining: int = instrument_holds[tile] - 1
+	if remaining > 0:
+		instrument_holds[tile] = remaining
+		return
+	instrument_holds.erase(tile)
+	if held_collapses.has(tile):
+		var entry: Dictionary = held_collapses[tile]
+		held_collapses.erase(tile)
+		entry.at = maxf(entry.at, collapse_clock)
+		collapse_queue.append(entry)
+		sort_collapse_queue()
+	deadlines_current = false
+
+
+func start_collapse_warning(entry: Dictionary) -> void:
+	entry.tile.set_meta(&"collapse_started", true)
+	collapsing.append(entry)
+
+
+func predicted_collapse_times() -> Dictionary:
+	if deadlines_current:
+		return collapse_deadlines
+	deadlines_current = true
+	collapse_deadlines.clear()
+	var regular_end := collapse_clock
+	for entry in collapsing:
+		var deadline: float = entry.at + entry.seconds
+		collapse_deadlines[entry.tile] = deadline
+		if not entry.get("passage", false):
+			regular_end = maxf(regular_end, deadline)
+	for entry: Dictionary in held_collapses.values():
+		collapse_deadlines[entry.tile] = collapse_clock + entry.seconds
+	for i in range(collapse_index, collapse_queue.size()):
+		var entry := collapse_queue[i]
+		var start: float = maxf(entry.at, collapse_clock)
+		if not entry.get("passage", false):
+			# Lap 2 can shrink future waiting times as soon as its beacon opens.
+			if lap_two and not beacon_open:
+				start = lerpf(collapse_clock, start, 0.5)
+			start = minf(start, regular_end)
+			if not instrument_holds.has(entry.tile):
+				regular_end = maxf(regular_end, start + entry.seconds)
+		collapse_deadlines[entry.tile] = start + entry.seconds
+	return collapse_deadlines
+
+
+func tile_survives(tile, seconds: float) -> bool:
+	return is_instance_valid(tile) and not tile.has_meta(&"collapsed") \
+		and predicted_collapse_times().get(tile, INF) > collapse_clock + seconds
+
+
 func edge_distance(tile: Node3D) -> float:
 	return Vector2(tile.position.x, tile.position.z).length_squared()
 
 
 func sort_collapse_queue() -> void:
+	deadlines_current = false
 	# Started entries stay out of the active queue when Passage adds new islands.
 	collapse_queue = collapse_queue.slice(collapse_index)
 	collapse_index = 0
@@ -1404,10 +1481,14 @@ func sort_collapse_queue() -> void:
 
 func advance_collapse(delta: float) -> void:
 	collapse_clock += delta
+	deadlines_current = false
 	while collapse_index < collapse_queue.size() and collapse_queue[collapse_index].at <= collapse_clock:
 		var entry := collapse_queue[collapse_index]
 		collapse_index += 1
-		collapsing.append(entry)
+		if instrument_holds.has(entry.tile):
+			held_collapses[entry.tile] = entry
+		else:
+			start_collapse_warning(entry)
 	for i in range(collapsing.size() - 1, -1, -1):
 		var entry := collapsing[i]
 		var tile: Node3D = entry.tile
@@ -1418,17 +1499,17 @@ func advance_collapse(delta: float) -> void:
 			collapsing.remove_at(i)
 			continue
 		show_collapse_warning(tile, elapsed, seconds)
-	if lap_two and golden_phase and not beacon_open and route_tiles.is_empty():
-		open_beacon()
+	if lap_two and not beacon_open and route_tiles.is_empty():
+		check_beacon_unlock()
 	if not collapsing.any(func(entry): return not entry.get("passage", false)):
 		for i in range(collapse_index, collapse_queue.size()):
 			var entry := collapse_queue[i]
 			# Passage islands have a separate lifetime.
-			if entry.get("passage", false):
+			if entry.get("passage", false) or instrument_holds.has(entry.tile):
 				continue
 			collapse_queue.remove_at(i)
 			entry.at = collapse_clock
-			collapsing.append(entry)
+			start_collapse_warning(entry)
 			show_collapse_warning(entry.tile, 0.0, entry.seconds)
 			break
 

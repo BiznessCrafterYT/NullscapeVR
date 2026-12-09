@@ -39,6 +39,8 @@ const CUES:= {
 	&"gih": preload("res://sfx/GiftCollect.ogg"), 
 	&"golden_gih": preload("res://sfx/GoldGiftCollect.ogg"), 
 	&"all_gold": preload("res://sfx/AllGoldGifts.ogg"), 
+	&"encore_collapse": preload("res://cadence/EncoreCollapseStart.wav"),
+	&"encore_beacon": preload("res://cadence/EncoreBeaconOpened.wav"),
 	&"beacon_spawn": preload("res://sfx/BeaconSpawn.ogg"), 
 	&"beacon_enter": preload("res://sfx/BeaconEnter.ogg"), 
 }
@@ -127,8 +129,8 @@ func play_death_quote() -> float:
 	return clip.get_length()
 
 
-func start_beacon(world_position: Vector3, decoys := PackedVector3Array()) -> void:
-	play_cue(&"beacon_spawn")
+func start_beacon(world_position: Vector3, decoys := PackedVector3Array(), cue := &"beacon_spawn") -> void:
+	play_cue(cue)
 	ambience.global_position = world_position
 	ambience.play()
 	for position in decoys:
