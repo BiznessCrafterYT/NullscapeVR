@@ -226,6 +226,8 @@ var arms_up:= false
 const FIRE_HAZARDS := preload("res://fire_hazards.gd")
 var fire_hazards: FIRE_HAZARDS
 var fire_status := preload("res://fire_status.gd").new()
+enum AirBrake { IDLE, BRAKING, RECOVERING }
+var air_brake := AirBrake.IDLE
 var previous_strafe_velocity := Vector2.INF
 var air_strafe_speed_limit := 0.0
 var just_raised:= false
@@ -2467,6 +2469,7 @@ func end_run(death_cue: StringName, bell_death:= false, operator_flash:= false) 
 		return
 	if not bell_death:
 		start_death_audio(death_cue)
+	fire_status.set_active(false)
 	menu_panel.hide()
 	concussion_stars.hide()
 	if is_instance_valid(kolona):
@@ -2574,6 +2577,7 @@ func place_player(destination: Vector3) -> void :
 	port.recharge_air_abilities()
 	port.ground_jump_speed = 0.0
 	port.ground_jump_up = 0.0
+	air_brake = AirBrake.IDLE
 	previous_strafe_velocity = Vector2.INF
 
 
@@ -2615,27 +2619,45 @@ func update_tracking(delta: float, medal_blocks_abilities: bool) -> void :
 
 func update_wing_momentum(delta: float, medal_blocks_abilities: bool) -> void:
 	wings_active = false
-	var strafing: bool = fire_status.active or (not medal_blocks_abilities
-			and (not port.bonked or port.helmet_equipped) and concussion_remaining <= 0.0
-			and wing_sticks_active(hands[0].get_vector2(&"primary"), hands[1].get_vector2(&"primary")))
-	if not strafing or port.has_ground_contact():
+	var forced: bool = fire_status.active
+	var controls_allowed: bool = not medal_blocks_abilities and (not port.bonked or port.helmet_equipped) and concussion_remaining <= 0.0
+	if port.has_ground_contact() or (not forced and not controls_allowed):
+		air_brake = AirBrake.IDLE
+		previous_strafe_velocity = Vector2.INF
+		return
+	if forced:
+		air_brake = AirBrake.IDLE
+	elif arms_up:
+		air_brake = AirBrake.BRAKING
+	elif air_brake == AirBrake.BRAKING:
+		air_brake = AirBrake.RECOVERING
+
+	var stick_steering := wing_sticks_active(hands[0].get_vector2(&"primary"), hands[1].get_vector2(&"primary"))
+	if not forced and air_brake == AirBrake.IDLE and not stick_steering:
 		previous_strafe_velocity = Vector2.INF
 		return
 	wings_active = booster_upgrades.has(&"grace_wings")
 	var horizontal := Vector2(rig.velocity.x, rig.velocity.z)
 	var look := -head.global_basis.z
+	var facing := Vector2(look.x, look.z)
 	var rate := float(air_strafe_acceleration) if wings_active else air_strafe_acceleration * 0.1
-	horizontal = steer_horizontal_velocity(horizontal, Vector2(look.x, look.z), rate * delta)
+	horizontal = steer_horizontal_velocity(horizontal, facing, rate * delta, air_brake == AirBrake.BRAKING)
+	if air_brake == AirBrake.RECOVERING and (is_zero_approx(air_strafe_speed_limit) or (
+			not facing.is_zero_approx() and horizontal.is_equal_approx(facing.normalized() * air_strafe_speed_limit))):
+		air_brake = AirBrake.IDLE
 	rig.velocity.x = horizontal.x
 	rig.velocity.z = horizontal.y
 
 
-func steer_horizontal_velocity(velocity: Vector2, look: Vector2, max_change: float) -> Vector2:
-	# Keep the speed through a reversal, but use the new speed after an impulse or collision.
+func steer_horizontal_velocity(velocity: Vector2, look: Vector2, max_change: float, braking := false) -> Vector2:
+	# Keep the speed reference through a brake or turn. External impulses establish a new speed.
 	if not previous_strafe_velocity.is_finite() or not velocity.is_equal_approx(previous_strafe_velocity):
 		air_strafe_speed_limit = velocity.length()
 	previous_strafe_velocity = velocity
-	if not look.is_zero_approx():
+	if braking:
+		# Steering directly against the velocity ends at zero while the gesture is held.
+		previous_strafe_velocity = velocity.move_toward(Vector2.ZERO, max_change)
+	elif not look.is_zero_approx():
 		var target := look.normalized() * air_strafe_speed_limit
 		previous_strafe_velocity = velocity.move_toward(target, max_change).limit_length(air_strafe_speed_limit)
 	return previous_strafe_velocity
@@ -2974,8 +2996,9 @@ func update_level(delta: float) -> void :
 		if not enemy.advance(delta, feet + Vector3.UP * 0.04, normal_stacks.get(&"bigger_blast", 0)):
 			continue
 		var impact := enemy.target.global_position
+		var pool_hit: AudioStreamPlayer3D
 		if normal_stacks.has(&"scorched_earth"):
-			ensure_fire_hazards().add_fire_pool(impact, enemy.blast_radius, normal_stacks.has(&"magic_missile"))
+			pool_hit = ensure_fire_hazards().add_fire_pool(impact, enemy.blast_radius, normal_stacks.has(&"magic_missile"))
 		if enemy.shrapnel:
 			ensure_fire_hazards().launch_shrapnel(impact + Vector3.UP * 0.5, enemy.shrapnel_directions)
 		for point in body_probes:
@@ -2985,6 +3008,8 @@ func update_level(delta: float) -> void :
 				end_run(&"")
 				if is_instance_valid(voice):
 					voice.play(playback)
+				if is_instance_valid(pool_hit):
+					pool_hit.play()
 				return
 	if is_instance_valid(void_icbm) and void_icbm.advance_pattern(delta, feet + Vector3.UP * 0.04,
 			rig.velocity.length(), -head.global_basis.z, body_probes):

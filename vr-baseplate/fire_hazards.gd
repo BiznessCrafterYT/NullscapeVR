@@ -10,6 +10,8 @@ const SHRAPNEL_SECONDS := 8.0
 const SHRAPNEL_SPEED := 10.0
 const PROJECTILE_RADIUS := 0.5
 const FIRE_DURATION := 7.0
+const POOL_HIT := preload("res://sfx/ScorchedEarth_Hit.ogg")
+const POOL_BURNING := preload("res://sfx/Scorchedearth_burning.mp3")
 const EFFECTS: Array[StringName] = [&"insanity", &"flesh", &"fire", &"concussion"]
 const PALETTES := {
 	&"insanity": [Color("#ffffff"), Color("#e1e5ef"), Color("#f2f4f8")],
@@ -28,7 +30,7 @@ func launch_heat_wave(origin: Vector3, target: Vector3) -> void:
 		"inside_for": 0.0, "applied": false})
 
 
-func add_fire_pool(center: Vector3, radius: float, magic: bool) -> void:
+func add_fire_pool(center: Vector3, radius: float, magic: bool) -> AudioStreamPlayer3D:
 	var effect: StringName = EFFECTS.pick_random() if magic else &"fire"
 	var visual := MeshInstance3D.new()
 	var cylinder := CylinderMesh.new()
@@ -51,6 +53,23 @@ func add_fire_pool(center: Vector3, radius: float, magic: bool) -> void:
 	visual.global_position = center
 	pools.append({"visual": visual, "radius": radius, "age": 0.0,
 		"touching": false, "effect": effect, "seed": randf_range(0.0, 2047.0)})
+	var burning := POOL_BURNING.duplicate() as AudioStreamMP3
+	burning.loop = true
+	play_pool_audio(visual, burning, radius)
+	return play_pool_audio(visual, POOL_HIT, radius * 2.0)
+
+
+func play_pool_audio(pool: Node3D, stream: AudioStream, distance: float) -> AudioStreamPlayer3D:
+	var player := AudioStreamPlayer3D.new()
+	player.stream = stream
+	player.unit_size = distance
+	player.max_distance = distance * 5.0
+	player.max_db = 0.0
+	pool.add_child(player)
+	player.top_level = true
+	player.global_transform = Transform3D(Basis.IDENTITY, pool.global_position)
+	player.play()
+	return player
 
 
 func launch_shrapnel(center: Vector3, directions: PackedVector3Array) -> void:

@@ -14,6 +14,7 @@ var fade_from := 0.0
 var wash_target := 0.0
 var wash_duration := EXTINGUISH_SECONDS
 var screen := ShaderMaterial.new()
+var burning_audio := AudioStreamPlayer.new()
 
 
 func _ready() -> void:
@@ -24,6 +25,11 @@ func _ready() -> void:
 	extra_cull_margin = 4.0
 	cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	position.z = -0.5
+	var burning := preload("res://sfx/On_Fire.ogg").duplicate() as AudioStreamOggVorbis
+	burning.loop = true
+	burning_audio.stream = burning
+	burning_audio.volume_db = linear_to_db(0.75)
+	add_child(burning_audio)
 	hide()
 
 
@@ -36,7 +42,9 @@ func set_active(enabled: bool) -> void:
 	if active:
 		opacity = maxf(opacity, MIN_WASH)
 		palette_time = float(randi_range(0, 2047))
+		burning_audio.play()
 	else:
+		burning_audio.stop()
 		fade_to(0.0, EXTINGUISH_SECONDS)
 
 
@@ -46,6 +54,7 @@ func ignite(duration: float) -> void:
 
 
 func reset() -> void:
+	burning_audio.stop()
 	active = false
 	remaining = 0.0
 	fade_remaining = 0.0
