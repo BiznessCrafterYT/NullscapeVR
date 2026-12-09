@@ -210,6 +210,9 @@ var infinite_gihconomy := false
 const DEBUG_ALTARS := ["None", "Chance", "Purgatory", "Echo", "Chaos", "Protection", "Duality", "Passage"]
 var debug_altar := 0
 var debug_level := 1
+const AIR_STRAFE_ACCELERATION_STEP := 5
+const AIR_STRAFE_ACCELERATION_MAX := 50
+var air_strafe_acceleration := AIR_STRAFE_ACCELERATION_STEP
 var forced_altar := ""
 var jackpot_curse:= false
 var more_trihs:= 0
@@ -220,6 +223,8 @@ var telefraggers: Array[TELEFRAGGER] = []
 var marts: Array[MART] = []
 var arms_up:= false
 var fire_status := preload("res://fire_status.gd").new()
+var previous_strafe_velocity := Vector2.INF
+var air_strafe_speed_limit := 0.0
 var just_raised:= false
 var overtuned_bells:= 0
 var seamine_overtuned_remaining := 0.0
@@ -522,7 +527,7 @@ func update_player_menu(stick: Vector2, confirm: bool) -> void :
 			if classes_open:
 				class_cursor = clampi(class_cursor + (-1 if axis > 0 else 1), 0, MENU_CLASSES.size() - 1)
 			else:
-				menu_row = clampi(menu_row + (-1 if axis > 0 else 1), 0, 5)
+				menu_row = clampi(menu_row + (-1 if axis > 0 else 1), 0, 6)
 		elif absi(axis) == 1 and not classes_open:
 			if menu_row == 0:
 				set_alternate_colors(axis > 0)
@@ -535,6 +540,9 @@ func update_player_menu(stick: Vector2, confirm: bool) -> void :
 				debug_altar = posmod(debug_altar + axis, DEBUG_ALTARS.size())
 			elif menu_row == 5:
 				debug_level = clampi(debug_level + axis, 1, maxi(level_number, 60))
+			elif menu_row == 6:
+				air_strafe_acceleration = clampi(air_strafe_acceleration + axis * AIR_STRAFE_ACCELERATION_STEP,
+					AIR_STRAFE_ACCELERATION_STEP, AIR_STRAFE_ACCELERATION_MAX)
 		menu_axis_held = axis
 	if confirm and menu_row == 2:
 		if classes_open:
@@ -563,6 +571,7 @@ func refresh_menu() -> void :
 		"Infinite Gihconomy   " + ("On" if infinite_gihconomy else "Off"),
 		"Force an Altar   ‹ %s ›" % DEBUG_ALTARS[debug_altar],
 		"Skip to Level   ‹ %d ›" % debug_level,
+		"Grace Wings Acceleration   ‹ %d m/s² ›" % air_strafe_acceleration,
 	]
 	for index in debug_options.size():
 		menu_panel.text += "\n%s%s" % ["› " if menu_row == index + 3 else "", debug_options[index]]
@@ -2500,6 +2509,7 @@ func place_player(destination: Vector3) -> void :
 	port.recharge_air_abilities()
 	port.ground_jump_speed = 0.0
 	port.ground_jump_up = 0.0
+	previous_strafe_velocity = Vector2.INF
 
 
 func clear_spawn_hand_overlap() -> void:
@@ -2534,33 +2544,36 @@ func update_tracking(delta: float, medal_blocks_abilities: bool) -> void :
 			raised_hands += 1
 	just_raised = not arms_up and raised_hands == hands.size()
 	arms_up = raised_hands == hands.size()
-	wings_active = false
-	if fire_status.active or not medal_blocks_abilities:
-		update_wing_momentum(delta)
+	update_wing_momentum(delta, medal_blocks_abilities)
 	update_gih_wrist()
 
 
-func update_wing_momentum(delta: float) -> void:
-	if port.has_ground_contact():
+func update_wing_momentum(delta: float, medal_blocks_abilities: bool) -> void:
+	wings_active = false
+	var strafing: bool = fire_status.active or (not medal_blocks_abilities
+			and (not port.bonked or port.helmet_equipped) and concussion_remaining <= 0.0
+			and wing_sticks_active(hands[0].get_vector2(&"primary"), hands[1].get_vector2(&"primary")))
+	if not strafing or port.has_ground_contact():
+		previous_strafe_velocity = Vector2.INF
 		return
-	var forced := fire_status.active
-	if not forced and ((port.bonked and not port.helmet_equipped) or concussion_remaining > 0.0
-			or not wing_sticks_active(hands[0].get_vector2(&"primary"), hands[1].get_vector2(&"primary"))):
-		return
-	wings_active = forced or booster_upgrades.has(&"grace_wings")
+	wings_active = booster_upgrades.has(&"grace_wings")
 	var horizontal := Vector2(rig.velocity.x, rig.velocity.z)
 	var look := -head.global_basis.z
-	var rate := 5.0 if wings_active else 0.5
+	var rate := float(air_strafe_acceleration) if wings_active else air_strafe_acceleration * 0.1
 	horizontal = steer_horizontal_velocity(horizontal, Vector2(look.x, look.z), rate * delta)
 	rig.velocity.x = horizontal.x
 	rig.velocity.z = horizontal.y
 
 
-static func steer_horizontal_velocity(velocity: Vector2, look: Vector2, max_change: float) -> Vector2:
-	if look.is_zero_approx():
-		return velocity
-	var speed := velocity.length()
-	return velocity.move_toward(look.normalized() * speed, max_change).limit_length(speed)
+func steer_horizontal_velocity(velocity: Vector2, look: Vector2, max_change: float) -> Vector2:
+	# Keep the speed through a reversal, but use the new speed after an impulse or collision.
+	if not previous_strafe_velocity.is_finite() or not velocity.is_equal_approx(previous_strafe_velocity):
+		air_strafe_speed_limit = velocity.length()
+	previous_strafe_velocity = velocity
+	if not look.is_zero_approx():
+		var target := look.normalized() * air_strafe_speed_limit
+		previous_strafe_velocity = velocity.move_toward(target, max_change).limit_length(air_strafe_speed_limit)
+	return previous_strafe_velocity
 
 
 func set_on_fire(enabled: bool) -> void:
