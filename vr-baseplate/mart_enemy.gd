@@ -2,6 +2,8 @@ extends Node3D
 
 const DANCE_RANGE := 3.0
 const BASE_RADIUS := 0.35 * 0.8
+const TURN_RATE := 0.55 * 1.75 * 1.5
+const TURN_BONUS_PER_SIZE := 0.1
 var bigger_stacks := 0
 var body_scale := 1.0
 var size := 1.0
@@ -68,7 +70,8 @@ func advance(delta: float, target: Vector3, grounded: bool, arms_up: bool, just_
 		var axis := heading.cross(desired)
 		if axis.is_zero_approx():
 			axis = heading.cross(Vector3.RIGHT if absf(heading.x) < 0.9 else Vector3.UP)
-		desired = heading.rotated(axis.normalized(), minf(heading.angle_to(desired), 0.55 * 1.75 * delta))
+		var turn_rate := TURN_RATE * (1.0 + TURN_BONUS_PER_SIZE * (size - 1.0))
+		desired = heading.rotated(axis.normalized(), minf(heading.angle_to(desired), turn_rate * delta))
 	var target_speed := speed if not offset.is_zero_approx() else 0.0
 	velocity = desired * move_toward(velocity.length(), target_speed, 0.55 * merge_speed * speed_multiplier * delta)
 	global_position += velocity * delta

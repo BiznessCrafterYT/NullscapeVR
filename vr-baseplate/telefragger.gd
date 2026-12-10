@@ -8,6 +8,7 @@ const AMBUSH_DURATION := 0.5
 const RADIUS := 0.36
 const AURA_RADIUS := 0.75
 const PERIOD := 7.0
+const TURN_RATE := 0.55 * 5.0 * 1.75 * 1.5
 var remaining := PERIOD
 var velocity := Vector3.ZERO
 var facing := Vector3.FORWARD
@@ -65,14 +66,14 @@ func advance(delta: float, target: Vector3, forward: Vector3, player_velocity: V
 	else:
 		var desired := global_position.direction_to(target)
 		var current_speed := move_toward(velocity.length(), 1.5, 0.55 * 2.5 * delta)
-		# Steer at Mart's normalized steering rate, scaled independently of top speed.
+		# Turning is independent of movement speed.
 		var direction := desired
 		if not velocity.is_zero_approx() and not desired.is_zero_approx():
 			var heading := velocity.normalized()
 			var axis := heading.cross(desired)
 			if axis.is_zero_approx():
 				axis = heading.cross(Vector3.RIGHT if absf(heading.x) < 0.9 else Vector3.UP)
-			direction = heading.rotated(axis.normalized(), minf(heading.angle_to(desired), 0.55 * 5.0 * 1.75 * delta))
+			direction = heading.rotated(axis.normalized(), minf(heading.angle_to(desired), TURN_RATE * delta))
 		velocity = direction * current_speed
 		global_position += velocity * delta
 		contact_start = global_position
