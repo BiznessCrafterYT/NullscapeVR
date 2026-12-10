@@ -72,6 +72,7 @@ const PROTECTION := preload("res://protection_altar.gd")
 const CHAOS := preload("res://chaos_altar.gd")
 const ECHO := preload("res://echo_altar.gd")
 const PURGATORY := preload("res://purgatory_altar.gd")
+const CURSES := preload("res://curses_altar.gd")
 var echo_allowed := false
 var duality_eligible := false
 var delusions_available := false
@@ -81,7 +82,6 @@ var protection: PROTECTION
 var purgatory_allowed := false
 var purgatory: PURGATORY
 var altar_count := 0
-var chaos_spawn := false
 var forced_altar := ""
 var altars: Array[CHANCE_ALTAR] = []
 var route_tiles: Array[Node3D] = []
@@ -155,52 +155,7 @@ func _ready() -> void:
 	highlight.hide()
 	$Spawn.position = Vector3(0, (3.0 - WALK_Y) * TILE_FOOT.y, 0)
 	generate()
-	var altar_order := altars.duplicate()
-	altar_order.shuffle()
-	if not altar_order.is_empty() and has_duality_slot():
-		var pillar: CHANCE_ALTAR = altar_order.pop_back()
-		pillar.set_script(DUALITY)
-		pillar.setup()
-	if not altar_order.is_empty() and (chaos_spawn or forced_altar == "Chaos"):
-		var chaos_pillar: CHANCE_ALTAR = altar_order.pop_back()
-		chaos_pillar.set_script(CHAOS)
-		chaos_pillar.setup()
-	if not altar_order.is_empty() and forced_altar in ["Chance", "Echo", "Passage", "Purgatory", "Protection"]:
-		var forced: CHANCE_ALTAR = altar_order.pop_back()
-		if forced_altar == "Echo":
-			forced.set_script(ECHO)
-			forced.setup()
-		elif forced_altar == "Passage":
-			forced.set_script(PASSAGE)
-			forced.setup()
-		elif forced_altar == "Protection":
-			configure_protection(forced)
-		elif forced_altar == "Purgatory":
-			forced.set_script(PURGATORY)
-			purgatory = forced
-			purgatory.setup()
-	for altar in altar_order:
-		var echo_weight := 2 if echo_allowed else 0
-		var purgatory_weight := 3 if purgatory_allowed and not purgatory else 0
-		var protection_weight := PROTECTION.WEIGHT if protection_allowed and not protection else 0
-		var roll := randi_range(1, 1 + 2 * echo_weight + purgatory_weight + protection_weight)
-		if roll == 1:
-			continue
-		if roll <= 1 + echo_weight:
-			altar.set_script(ECHO)
-			altar.setup()
-		elif roll <= 1 + 2 * echo_weight:
-			altar.set_script(PASSAGE)
-			altar.setup()
-		elif roll <= 1 + 2 * echo_weight + protection_weight:
-			configure_protection(altar)
-		else:
-			altar.set_script(PURGATORY)
-			purgatory = altar
-			purgatory.setup()
-	for altar in altars:
-		if altar.get_script() == CHANCE_ALTAR:
-			altar.install_chance_model()
+	configure_altars()
 	if scattered:
 		scatter_pickups()
 	var candidates := pickups.duplicate()
@@ -245,10 +200,55 @@ func has_duality_slot() -> bool:
 	return forced_altar == "Duality" or (duality_eligible and (delusions_available or wishes_altar_present))
 
 
-func configure_protection(altar: CHANCE_ALTAR) -> void:
-	altar.set_script(PROTECTION)
-	protection = altar
-	protection.setup()
+func eligible_altar_types() -> Array[String]:
+	var kinds: Array[String] = ["Chance"]
+	if level_number >= CHAOS.FIRST_LEVEL:
+		kinds.append("Chaos")
+	if echo_allowed:
+		kinds.append_array(["Echo", "Passage"])
+	if protection_allowed:
+		kinds.append("Protection")
+	if has_duality_slot():
+		kinds.append("Duality")
+	if level_number >= CURSES.FIRST_LEVEL:
+		kinds.append("Curses")
+	return kinds
+
+
+func configure_altars() -> void:
+	var slots := altars.duplicate()
+	slots.shuffle()
+	var kinds := eligible_altar_types()
+	if purgatory_allowed and not slots.is_empty():
+		configure_altar(slots.pop_back(), "Purgatory")
+	if forced_altar not in ["", "None", "Purgatory"] and not slots.is_empty():
+		configure_altar(slots.pop_back(), forced_altar)
+		if forced_altar in ["Protection", "Chaos", "Duality", "Curses"]:
+			kinds.erase(forced_altar)
+	for altar in slots:
+		var kind: String = kinds.pick_random()
+		configure_altar(altar, kind)
+		if kind in ["Protection", "Chaos", "Duality", "Curses"]:
+			kinds.erase(kind)
+
+
+func configure_altar(altar: CHANCE_ALTAR, kind: String) -> void:
+	match kind:
+		"Chance":
+			altar.install_chance_model()
+			return
+		"Echo": altar.set_script(ECHO)
+		"Passage": altar.set_script(PASSAGE)
+		"Protection":
+			altar.set_script(PROTECTION)
+			protection = altar
+		"Purgatory":
+			altar.set_script(PURGATORY)
+			purgatory = altar
+		"Chaos": altar.set_script(CHAOS)
+		"Duality": altar.set_script(DUALITY)
+		"Curses": altar.set_script(CURSES)
+	altar.setup()
 
 
 func make_tile_plan() -> Array[bool]:
@@ -310,8 +310,8 @@ func install_spawn_emblem() -> void:
 
 
 func altar_slot_count() -> int:
-	var normal_slots := maxi(altar_count, 1) if forced_altar in ["Chance", "Echo", "Passage", "Purgatory", "Protection"] else altar_count
-	return normal_slots + int(chaos_spawn or forced_altar == "Chaos") + int(has_duality_slot())
+	var forced_slot := forced_altar not in ["", "None", "Purgatory"]
+	return maxi(altar_count, int(purgatory_allowed) + int(forced_slot))
 
 
 func place_altars(count: int) -> void:

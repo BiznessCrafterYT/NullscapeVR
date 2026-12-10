@@ -27,6 +27,7 @@ const PROTECTION := preload("res://protection_altar.gd")
 const CHAOS := preload("res://chaos_altar.gd")
 const PASSAGE := preload("res://passage_altar.gd")
 const ECHO := preload("res://echo_altar.gd")
+const CURSES := preload("res://curses_altar.gd")
 var previous_altar: StringName = &""
 const PURGATORY := preload("res://purgatory_altar.gd")
 var purgatory_blocked_through := 0
@@ -49,6 +50,7 @@ var barrier_stacks := 0
 var barrier_hits := 0
 var shield_upgrade := false
 var temporary_backup := {}
+var altar_curse_rewards: Array[Dictionary] = []
 var temporary_curse_bar := Label3D.new()
 var normal_stacks := {}
 var savory_since := -1
@@ -209,7 +211,7 @@ var concussion_material: ShaderMaterial
 var odds_curse: Dictionary = {}
 var chaos_pending: StringName = &""
 var infinite_gihconomy := false
-const DEBUG_ALTARS := ["None", "Chance", "Purgatory", "Echo", "Chaos", "Protection", "Duality", "Passage"]
+const DEBUG_ALTARS := ["None", "Chance", "Purgatory", "Echo", "Chaos", "Protection", "Duality", "Passage", "Curses"]
 var debug_altar := 0
 var debug_level := 1
 const AIR_STRAFE_ACCELERATION_STEP := 5
@@ -456,7 +458,7 @@ func _physics_process(delta: float) -> void :
 	var left:= hands[0]
 	var x_pressed: bool = left.is_button_pressed(&"ax_button")
 	var medal_blocks_abilities := update_medal_grab(delta)
-	var wish_pressed := not medal_blocks_abilities and x_pressed and not x_held and nearby_altar is CHAOS and not menu_panel.visible
+	var wish_pressed := not medal_blocks_abilities and x_pressed and not x_held and altar_accepts_wish(nearby_altar) and not menu_panel.visible
 	var aimed_boost := x_pressed and not x_held and not wish_pressed and booster_upgrades.has(&"shark_tail")
 	x_held = x_pressed
 	var menu_pressed:= left.is_button_pressed(&"menu_button")
@@ -638,6 +640,9 @@ func run_debug_action() -> void :
 				var offset := target - level_number
 				for curse in medal_curses.active:
 					curse.end_level += mini(offset, 0)
+				for reward in altar_curse_rewards:
+					reward.start_level += mini(offset, 0)
+					reward.end_level += mini(offset, 0)
 				if target > level_number:
 					for upcoming in range(level_number + 1, target + 1):
 						if upcoming % 5 == 0: rerolls[&"enemy"] += 1
@@ -978,7 +983,7 @@ func normal_pool(chaos := false) -> Array[Dictionary]:
 	if not in_level:
 		curses = curses.filter(func(offer):
 			var active := medal_curses.active_count(offer.id)
-			return active == 0 or (offer.id == &"more_trihs" and more_trihs + active < 2))
+			return (active == 0 or (offer.id == &"more_trihs" and more_trihs + active < 2)) and not altar_reward_reserves(offer))
 	return curses
 
 
@@ -1185,7 +1190,6 @@ func enter_level() -> void :
 	geometry.protection_allowed = level_number >= PROTECTION.FIRST_LEVEL
 	geometry.purgatory_allowed = level_number >= PURGATORY.FIRST_LEVEL and level_number > purgatory_blocked_through
 	geometry.altar_count = CHANCE_ALTAR.slots_for_level(level_number)
-	geometry.chaos_spawn = level_number >= CHAOS.FIRST_LEVEL and randf() < CHAOS.SPAWN_CHANCE
 	geometry.forced_altar = forced_altar
 	forced_altar = ""
 	geometry.focus_gih_glow = level_number >= 25
@@ -1198,7 +1202,7 @@ func enter_level() -> void :
 	var greater: StringName = level_selections.get(&"greater",&"")
 	apply_greater(greater)
 	apply_curse(level_selections.get(&"curse",&""))
-	if greater_owned.has(&"mania") or not medal_curses.active.is_empty():
+	if greater_owned.has(&"mania") or not medal_curses.active.is_empty() or not altar_curse_rewards.is_empty():
 		for key in NORMAL_STATE:
 			var value = get(key)
 			temporary_backup[key] = value.duplicate() if value is Dictionary else value
@@ -1209,6 +1213,7 @@ func enter_level() -> void :
 			timed_names.append("%s (%d)" % [String(curse.id).capitalize(), curse.end_level - level_number])
 		if not timed_names.is_empty():
 			temporary_curse_bar.text = "Medal   " + "  •  ".join(timed_names)
+		apply_altar_curse_rewards()
 		if greater_owned.has(&"mania"):
 			roll_mania()
 		temporary_curse_bar.visible = not temporary_curse_bar.text.is_empty()
@@ -1392,9 +1397,76 @@ func apply_greed(wished: bool) -> String:
 		spawn_budgeted_enemies(floori(level_number * 1.5))
 	return PURGATORY.GREED_MESSAGE
 
+func altar_reward_reserves(offer: Dictionary) -> bool:
+	return altar_curse_rewards.any(func(reward):
+		return reward.id != &"" and (reward.id == offer.id or reward.id == offer.get("excludes_curse")))
+
+
+func altar_curse_pool() -> Array[Dictionary]:
+	# Check prerequisites against permanent state, then rule out active and queued conflicts.
+	var live_pool := normal_pool()
+	var live_ids := live_pool.map(func(offer): return offer.id)
+	var permanent_pool := live_pool
+	if not temporary_backup.is_empty():
+		var live_state := {}
+		for key in temporary_backup:
+			live_state[key] = get(key)
+			set(key, temporary_backup[key])
+		permanent_pool = normal_pool()
+		for key in live_state:
+			set(key, live_state[key])
+	return permanent_pool.filter(func(offer):
+		return offer.id in live_ids and medal_curses.active_count(offer.id) == 0 and not altar_reward_reserves(offer) \
+			and INTERMISSION_SHOP.enemy_requirements_met(offer, enemy_counts))
+
+
+func altar_accepts_wish(altar: CHANCE_ALTAR) -> bool:
+	return altar is CHAOS or altar is CURSES or (altar is ECHO and previous_altar == &"Curses")
+
+
+func activate_curse_altar(altar: CHANCE_ALTAR, wished: bool) -> void:
+	var pool := altar_curse_pool()
+	if pool.is_empty():
+		altar_popup.text = "No eligible curses available"
+	else:
+		var offer: Dictionary = pool.pick_random()
+		# Start on the next level so generation-time effects get five whole levels.
+		var start := level_number + 1
+		altar_curse_rewards.append({"id": &"" if wished else offer.id, "title": "" if wished else offer.title,
+			"start_level": start, "end_level": start + CURSES.REWARD_LEVELS})
+		previous_altar = &"Echo" if altar is ECHO else &"Curses"
+		altar.consume()
+		nearby_altar = null
+		$SoundEffects.play_cue(&"altar_activate")
+		var curse_name: String = "Wish prevented the curse" if wished else offer.title
+		altar_popup.text = "%s · +0.25× Golden Gift yield for %d levels, starting next level" % [curse_name, CURSES.REWARD_LEVELS]
+	altar_result_time = ALTAR_POPUP_SECONDS
+	altar_popup.show()
+	refresh_wrists()
+
+
+func apply_altar_curse_rewards() -> void:
+	var names := PackedStringArray()
+	for reward in altar_curse_rewards:
+		if level_number < reward.start_level or level_number >= reward.end_level:
+			continue
+		if reward.id != &"":
+			apply_curse(reward.id)
+		golden_multiplier += CURSES.YIELD_BONUS
+		var title: String = reward.title if reward.id != &"" else "+0.25× Golden Gift yield"
+		names.append("%s (%d)" % [title, reward.end_level - level_number])
+	if not names.is_empty():
+		if not temporary_curse_bar.text.is_empty():
+			temporary_curse_bar.text += "\n"
+		temporary_curse_bar.text += "Altar   " + "  •  ".join(names)
+
+
 func activate_echo(altar: ECHO, wished := false) -> void:
 	if not in_level or not altar.can_activate() or not geometry.altars.has(altar): return
 	var target := previous_altar
+	if target == &"Curses":
+		activate_curse_altar(altar, wished)
+		return
 	altar.consume()
 	nearby_altar = null
 	previous_altar = &"Echo"
@@ -1889,12 +1961,20 @@ func update_altar(delta: float, pressed: bool, wished := false) -> void :
 		if altar.can_activate() and distance <= best:
 			best = distance
 			nearby_altar = altar
-	if wished and nearby_altar is CHAOS:
-		activate_chaos(nearby_altar, true)
+	if wished and altar_accepts_wish(nearby_altar):
+		if nearby_altar is CHAOS:
+			activate_chaos(nearby_altar, true)
+		elif nearby_altar is ECHO:
+			activate_echo(nearby_altar, true)
+		else:
+			activate_curse_altar(nearby_altar, true)
 	elif pressed and nearby_altar:
 		var altar:= nearby_altar
 		if altar is CHAOS:
 			activate_chaos(altar)
+			return
+		if altar is CURSES:
+			activate_curse_altar(altar, false)
 			return
 		if altar is DUALITY:
 			activate_duality(altar)
@@ -2192,6 +2272,7 @@ func lose_hand(index: int, cause: StringName, direction: Vector3, springer: SPRI
 
 func make_intermission(lobby:= false, game_over:= false) -> void :
 	medal_curses.expire(level_number)
+	altar_curse_rewards = altar_curse_rewards.filter(func(reward): return level_number < reward.end_level)
 	var stages:= intermission_stages()
 	progression_notices = PROGRESSION.notices_at(level_number)
 	if stages.is_empty() and progression_notices.is_empty():
@@ -2586,6 +2667,7 @@ func reset_after_death() -> void :
 	previous_altar = &""
 	purgatory_blocked_through = 0
 	temporary_backup.clear()
+	altar_curse_rewards.clear()
 	normal_stacks.clear()
 	greater_owned.clear()
 	barrier_stacks = 0
@@ -3354,7 +3436,7 @@ func refresh_wrists() -> void :
 			title += " · 1 Wish for Clarity"
 		if nearby_altar is PROTECTION:
 			title += " · " + ("1 Wish" if wish_charges > 0 else "%d Golden Gihs" % PROTECTION.price(level_start_golden_gihs, level_number))
-		readout += "\n" + title + (" · Y to activate · X to Wish" if nearby_altar is CHAOS else " · Y to activate")
+		readout += "\n" + title + (" · Y to activate · X to Wish" if altar_accepts_wish(nearby_altar) else " · Y to activate")
 	gih_wrist.text = readout
 
 

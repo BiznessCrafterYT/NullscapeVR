@@ -1,7 +1,6 @@
 extends "res://chance_altar.gd"
 
 const FIRST_LEVEL := 8
-const WEIGHT := 2
 const BUBBLE_SECONDS := 40.0
 const BUBBLE_RADIUS := 1.15
 const PILLAR_COLOR := Color("#49f3ff")
