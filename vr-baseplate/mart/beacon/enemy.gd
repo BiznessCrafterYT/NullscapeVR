@@ -8,6 +8,8 @@ const MAX_SPEED := 6.0
 const BIG_MAX_SPEED := 9.0
 const FULL_SPEED_DISTANCE := 12.0
 const FLEE_RANGE := 10.0
+const PLAYER_BOOST_START_DISTANCE := 20.0
+const PLAYER_BOOST_FULL_DISTANCE := 5.0
 const EDGE_UPDATE_INTERVAL := 0.25
 
 static var animations: SpriteFrames
@@ -85,8 +87,14 @@ func advance(delta: float, target: Vector3, edges: Dictionary, home: Vector3) ->
 		var nearest := global_position.clamp(bounds.position, bounds.end)
 		nearest.y = bounds.end.y + radius
 		edge_distance = minf(edge_distance, global_position.distance_to(nearest))
-	var speed := lerpf(BASE_SPEED, BIG_MAX_SPEED if bigger else MAX_SPEED, clampf(edge_distance / FULL_SPEED_DISTANCE, 0.0, 1.0))
+	var speed := travel_speed(edge_distance, global_position.distance_to(target))
 	global_position = global_position.move_toward(destination, speed * delta)
+
+
+func travel_speed(edge_distance: float, player_distance: float) -> float:
+	var edge_boost := clampf(edge_distance / FULL_SPEED_DISTANCE, 0.0, 1.0)
+	var player_boost := clampf(inverse_lerp(PLAYER_BOOST_START_DISTANCE, PLAYER_BOOST_FULL_DISTANCE, player_distance), 0.0, 1.0)
+	return lerpf(BASE_SPEED, BIG_MAX_SPEED if bigger else MAX_SPEED, maxf(edge_boost, player_boost))
 
 
 func pick_edge(target: Vector3, edges: Dictionary) -> void:
