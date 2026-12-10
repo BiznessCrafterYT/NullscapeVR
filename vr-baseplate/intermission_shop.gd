@@ -33,7 +33,8 @@ var reroll_label: Label3D
 var desktop_buttons: Array[Button] = []
 
 
-func setup(shop_stages: Array[Dictionary], starting_balance: int, starting_rerolls: Dictionary, desktop_preview: bool) -> void :
+func setup(shop_stages: Array[Dictionary], starting_balance: int, starting_rerolls: Dictionary, desktop_preview: bool, reduce_choices := false) -> void :
+	one_less_choice = reduce_choices
 	stages = shop_stages
 	balance = starting_balance
 	rerolls = starting_rerolls.duplicate()
@@ -100,6 +101,7 @@ func update_pads(hand_boxes: Array[AABB], feet: Vector3) -> void :
 
 
 var showed_stage := false
+var one_less_choice := false
 
 
 func open_stage() -> void :
@@ -151,8 +153,20 @@ func open_stage() -> void :
 				advance_stage()
 				return
 			roll_choices(pool)
+	apply_one_less_choice(stage.kind)
 	showed_stage = true
 	refresh()
+
+
+func apply_one_less_choice(kind: StringName) -> void:
+	var chaos_pick: Dictionary = selections.get(&"chaos", {})
+	if not one_less_choice and chaos_pick.get("id") != &"one_less_choice":
+		return
+	if options.size() < 2:
+		return
+	var category: StringName = options[1].get("category", &"") if kind == &"chaos" else kind
+	if category in [&"enemy", &"curse", &"greater", &"medal_curse"]:
+		options[1] = {}
 
 
 func draw_purification_options(avoid: Array = []) -> void:
@@ -161,7 +175,7 @@ func draw_purification_options(avoid: Array = []) -> void:
 	pool.shuffle()
 	if not avoid.is_empty():
 		pool = pool.filter(func(offer): return offer.id not in avoid) + pool.filter(func(offer): return offer.id in avoid)
-	options.assign([pool[0], {}, pool[1] if pool.size() > 1 and stage.choice_count > 1 else {}])
+	options.assign([pool[0], {}, pool[1] if pool.size() > 1 else {}])
 
 
 func draw_delusion_options(avoid: Array = []) -> void:
@@ -255,7 +269,8 @@ func reroll() -> void :
 	else:
 		rerolls[stage.kind] -= 1
 		rerolled.emit(stage.kind)
-		roll_choices(eligible_choices(stage), options.map( func(option): return option.id))
+		roll_choices(eligible_choices(stage), options.map(func(option): return option.get("id")))
+	apply_one_less_choice(stage.kind)
 	refresh()
 
 

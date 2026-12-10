@@ -47,6 +47,7 @@ var intermission_waiting_for_notices: Variant = null
 const ALTAR_POPUP_SECONDS:= 6.0
 var altar_result_time:= 0.0
 const GREATER_CURSE_ICONS := {
+	&"one_less_choice": preload("res://icons/One_Less_Choice.png"),
 	&"mania": preload("res://icons/Mania.png"),
 	&"trap_card": preload("res://icons/Trap_Card.png"),
 	&"void_implosions": preload("res://icons/Void_Implosions.png"),
@@ -734,8 +735,7 @@ func available_enemies(ignore_caps := false, ignore_level := false) -> Array[Dic
 func intermission_stages() -> Array[Dictionary]:
 	var stages: Array[Dictionary] = []
 	if purification_pending:
-		stages.append({"kind": &"purification", "title": "Purification", "pool": purification_offers(),
-			"choice_count": 1 if &"one_less_choice" in owned_delusions else 2})
+		stages.append({"kind": &"purification", "title": "Purification", "pool": purification_offers()})
 	if not chaos_pending.is_empty():
 		var pool := chaos_pool(chaos_pending == &"wish")
 		if not pool.is_empty():
@@ -827,6 +827,9 @@ func greater_pool(ignore_level := false, defer_enemy_requirement := false) -> Ar
 	for id in [&"void_implosions", &"trap_card", &"mania"]:
 		if (ignore_level or level_number >= (10 if id == &"void_implosions" else 20)) and not greater_owned.has(id):
 			offers.append({"id": id, "title": String(id).capitalize(), "icon": GREATER_CURSE_ICONS[id]})
+	if level_number >= 20 and not greater_owned.has(&"one_less_choice"):
+		offers.append({"id": &"one_less_choice", "title": "One Less Choice",
+			"detail": "Removes the middle Enemy or Curse option", "icon": GREATER_CURSE_ICONS[&"one_less_choice"]})
 	return offers
 
 
@@ -1289,7 +1292,7 @@ func enter_level() -> void :
 func apply_greater(id: StringName) -> void:
 	if id == &"malfunction" and enemy_counts[&"operator"] > 0:
 		malfunction = true
-	elif id in [&"trap_card", &"void_implosions", &"mania"] and not greater_owned.has(id):
+	elif id in [&"trap_card", &"void_implosions", &"mania", &"one_less_choice"] and not greater_owned.has(id):
 		greater_owned[id] = true
 		if id == &"trap_card":
 			enemy_counts[&"random"] += 3
@@ -2553,7 +2556,7 @@ func make_intermission(lobby:= false, game_over:= false) -> void :
 		intermission_shop.medal_curse_picked.connect(accept_medal_curse)
 		intermission_shop.purification_picked.connect(accept_purification)
 		intermission_shop.finished.connect(finish_intermission, CONNECT_DEFERRED)
-		intermission_shop.setup(stages, shop_balance(), rerolls, desktop_preview)
+		intermission_shop.setup(stages, shop_balance(), rerolls, desktop_preview, greater_owned.has(&"one_less_choice"))
 	if desktop_preview:
 		rig.position = Vector3.ZERO
 		head.position = Vector3(0, 1.65, 3.0)
