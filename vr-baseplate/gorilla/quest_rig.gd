@@ -23,6 +23,7 @@ func reset_motion() -> void :
 	springer_regrab_blocked.fill(false)
 	floor_on_ice = false
 	hand_on_ice = false
+	ice_push_speed_scale = 1.0
 	pad_quick_drop = false
 	hand_release_time = 0.0
 	charge_button = 0

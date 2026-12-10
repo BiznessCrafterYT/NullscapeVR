@@ -127,7 +127,10 @@ func step_charged_boost(delta: float, pressed: bool, aimed: bool, b_held: bool, 
 
 
 const ICE_DECELERATION := 1.0
-var ice_effect := 1.0
+const ICE_JUMP_HEIGHT := 0.5
+const SKATES_JUMP_HEIGHT := 0.9
+var ice_skates_equipped := false
+var ice_push_speed_scale := 1.0
 var hand_on_ice := false
 var floor_on_ice := false
 
@@ -136,23 +139,28 @@ func is_ice_contact(contact: KinematicCollision3D) -> bool:
 	return contact != null and contact.get_collider() != null and contact.get_collider().has_meta(&"ice")
 
 
+func resting_ice_contact(body: CharacterBody3D) -> KinematicCollision3D:
+	var support := KinematicCollision3D.new()
+	if body.test_move(body.global_transform, Vector3.DOWN * 0.002, support, body.safe_margin, true):
+		if is_floor_contact(support) and is_ice_contact(support):
+			return support
+	return null
+
+
 func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vector3.ZERO, full_direction:= false, double_jump_enabled:= true) -> void :
 	player_collision.global_position = head.global_position - Vector3.UP * collider_center_depth
 
-	if not player.is_on_floor():
+	var was_grounded := player.is_on_floor()
+	if not was_grounded:
 		player.velocity += Vector3.DOWN * delta * 9.8 * gravity_scale
-	elif not floor_on_ice:
-		player.velocity *= 1 - (drag * delta * (1 - player.get_floor_angle()))
 	var had_patch_contact:= patch_contact
 	var had_ground_hand_contact:= ground_hand_contact
 	move_followers(true, delta)
-	if player.is_on_floor() and floor_on_ice and not hand_on_ice:
-		var horizontal := Vector2(player.velocity.x, player.velocity.z)
-		var normal_traction := horizontal * (1.0 - drag * delta * (1.0 - player.get_floor_angle()))
-		var ice_traction := horizontal.move_toward(Vector2.ZERO, ICE_DECELERATION * delta)
-		horizontal = normal_traction.lerp(ice_traction, ice_effect)
-		player.velocity.x = horizontal.x
-		player.velocity.z = horizontal.y
+	var on_ice := hand_on_ice or (was_grounded and floor_on_ice)
+	if on_ice:
+		apply_ice_traction(delta, player.get_floor_angle() if was_grounded else 0.0)
+	elif was_grounded:
+		player.velocity *= 1 - (drag * delta * (1 - player.get_floor_angle()))
 	if ground_hand_contact and not had_ground_hand_contact:
 		recharge_air_abilities()
 
@@ -165,7 +173,7 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 	else:
 		movement = (left_hand_velocity if is_left_hand_colliding else Vector3.ZERO) + (right_hand_velocity if is_right_hand_colliding else Vector3.ZERO)
 
-	var was_grounded:= player.is_on_floor()
+	var sampled_push_scale := 1.0
 	if bonked:
 		is_moving = false
 	elif hand_release_time > 0.0:
@@ -175,31 +183,27 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 		patch_push = movement / delta
 		player.velocity = air_jump_velocity(patch_push)
 		is_moving = true
-	elif hand_on_ice:
-		# Hand penetration correction on ice is support, not a launch impulse.
-		var horizontal := Vector2(player.velocity.x, player.velocity.z)
-		var target := Vector2(movement.x, movement.z) / delta
-		var sliding := horizontal.move_toward(target, ICE_DECELERATION * delta)
-		var traction := target.lerp(sliding, ice_effect)
-		player.velocity.x = traction.x
-		player.velocity.z = traction.y
-		if ground_hand_contact:
-			player.velocity.y = maxf(0.0, player.velocity.y)
-		is_moving = false
 	elif is_left_hand_colliding or is_right_hand_colliding:
-		player.velocity = movement / delta
+		ice_push_speed_scale = ice_jump_speed_scale() if on_ice else 1.0
+		if on_ice:
+			var push_up: float = maxf(0.0, movement.y / delta) * ice_push_speed_scale
+			if push_up > player.velocity.y:
+				player.velocity.y = push_up
+				sampled_push_scale = ice_push_speed_scale
+		else:
+			player.velocity = movement / delta
 		is_moving = true
 	elif is_moving:
 		if had_patch_contact:
 			player.velocity = air_jump_velocity(patch_push)
+		elif ice_push_speed_scale < 1.0 or on_ice:
+			var launch_scale := ice_jump_speed_scale() if on_ice else ice_push_speed_scale
+			player.velocity.y = maxf(player.velocity.y, release_velocity(launch_scale).y)
 		else:
-			player.velocity = Vector3.ZERO
-			if velocity_average.length() > velocity_limit:
-				player.velocity = (jump_multiplier * velocity_average).limit_length(max_jump_speed)
-				if player.velocity.y > 0.0:
-					player.velocity.y *= upward_release_multiplier
-			if had_ground_hand_contact and player.velocity.y > 0.0:
-				record_ground_jump(player.velocity)
+			player.velocity = release_velocity()
+		if had_ground_hand_contact and player.velocity.y > 0.0:
+			record_ground_jump(player.velocity)
+		ice_push_speed_scale = 1.0
 		is_moving = false
 
 	var takeoff_velocity:= player.velocity
@@ -226,8 +230,12 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 	floor_on_ice = false
 	for i in player.get_slide_collision_count():
 		var contact := player.get_slide_collision(i)
-		if is_floor_contact(contact) and is_ice_contact(contact):
-			floor_on_ice = true
+		if is_floor_contact(contact):
+			floor_on_ice = is_ice_contact(contact)
+			break
+	if player.is_on_floor() and not floor_on_ice:
+		# Floor snapping may keep standing contact without reporting a slide collision.
+		floor_on_ice = resting_ice_contact(player) != null
 	check_bonk_impact(impact_velocity)
 	if not instrument_pull.is_zero_approx():
 		var pull_collision := player.move_and_collide(instrument_pull * delta)
@@ -249,7 +257,35 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 	patch_contact = pushed_on_patch
 	ground_hand_contact = pushed_on_ground
 
-	store_velocities(delta)
+	store_velocities(delta, sampled_push_scale)
+
+
+func ice_jump_speed_scale() -> float:
+	# Ballistic jump height is proportional to the square of launch speed.
+	return sqrt(SKATES_JUMP_HEIGHT if ice_skates_equipped else ICE_JUMP_HEIGHT)
+
+
+func apply_ice_traction(delta: float, floor_angle: float) -> void:
+	var horizontal := Vector2(player.velocity.x, player.velocity.z)
+	if ice_skates_equipped:
+		var traction := drag * (1.0 - floor_angle)
+		if hand_on_ice:
+			traction *= 0.5
+		horizontal *= maxf(0.0, 1.0 - traction * delta)
+	else:
+		horizontal = horizontal.move_toward(Vector2.ZERO, ICE_DECELERATION * delta)
+	player.velocity.x = horizontal.x
+	player.velocity.z = horizontal.y
+
+
+func release_velocity(vertical_scale := 1.0) -> Vector3:
+	if velocity_average.length() <= velocity_limit:
+		return Vector3.ZERO
+	var launch := (jump_multiplier * velocity_average).limit_length(max_jump_speed)
+	if launch.y > 0.0:
+		launch.y *= upward_release_multiplier * vertical_scale
+	return launch
+
 
 func check_bonk_impact(incoming: Vector3) -> void:
 	if boost_bonk_window <= 0.0:
@@ -300,6 +336,11 @@ func move_followers(include_velocity: bool, delta: float) -> void :
 	var previous_hands := PackedVector3Array([left_hand_follower.global_position, right_hand_follower.global_position])
 	var left_hand_collision = left_hand_follower.move_and_collide(left_hand_follower.velocity, false, 1e-07, true)
 	var right_hand_collision = right_hand_follower.move_and_collide(right_hand_follower.velocity, false, 1e-07, true)
+	# A sweep can stop at the floor without returning the resting contact.
+	if not left_hand_collision and left_hand.global_position.y < left_hand_follower.global_position.y:
+		left_hand_collision = resting_ice_contact(left_hand_follower)
+	if not right_hand_collision and right_hand.global_position.y < right_hand_follower.global_position.y:
+		right_hand_collision = resting_ice_contact(right_hand_follower)
 
 	if include_velocity and boost_bonk_window > 0.0:
 		for contact in [left_hand_collision, right_hand_collision]:
@@ -309,9 +350,8 @@ func move_followers(include_velocity: bool, delta: float) -> void :
 
 	is_left_hand_colliding = left_hand_collision != null
 	is_right_hand_colliding = right_hand_collision != null
-	hand_on_ice = (is_left_hand_colliding or is_right_hand_colliding) and (
-		(not is_left_hand_colliding or is_ice_contact(left_hand_collision)) and
-		(not is_right_hand_colliding or is_ice_contact(right_hand_collision)))
+	hand_on_ice = (is_floor_contact(left_hand_collision) and is_ice_contact(left_hand_collision)) or (
+		is_floor_contact(right_hand_collision) and is_ice_contact(right_hand_collision))
 	ground_hand_contact = is_floor_contact(left_hand_collision) or is_floor_contact(right_hand_collision)
 	apply_hand_anchors(left_hand_collision, right_hand_collision, previous_hands)
 	patch_contact = false
@@ -352,10 +392,13 @@ func init() -> void :
 		velocity_history.append(Vector3.ZERO)
 	previous_position = player.global_position
 
-func store_velocities(delta: float) -> void :
+func store_velocities(delta: float, vertical_push_scale := 1.0) -> void :
 	velocity_index = (velocity_index + 1) % velocity_history_size
 	var oldest_velocity:= velocity_history[velocity_index]
 	var current_velocity:= (player.global_position - previous_position) / delta
+	# Keep the jump history at full strength so release applies the ice penalty once.
+	if current_velocity.y > 0.0:
+		current_velocity.y /= vertical_push_scale
 	velocity_average += (current_velocity - oldest_velocity) / float(velocity_history_size);
 	velocity_history[velocity_index] = current_velocity
 	previous_position = player.global_position

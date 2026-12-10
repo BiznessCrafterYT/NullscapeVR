@@ -83,7 +83,7 @@ const TRAVERSAL_UPGRADES := {
 	&"radar_tripmines": {"title": "Radar Module: Tripmines", "detail": "Marks Trihs through walls", "cost": 300},
 	&"radar_instruments": {"title": "Radar Module: Instruments", "detail": "Marks Cadence’s instruments every 12 s", "minimum": 15, "cost": 750},
 	&"helmet": {"title": "Helmet", "detail": "Redirects Bonk upward · Quick Drop clears Bonk", "minimum": 8, "cost": 325, "icon": preload("res://icons/Helmet.png")},
-	&"ice_skates": {"title": "Ice Skates", "detail": "Halves the effect of ice on hand and body traction", "minimum": 8, "cost": 325},
+	&"ice_skates": {"title": "Ice Skates", "detail": "90% jump height on ice · normal body friction · half friction for hands", "minimum": 8, "cost": 325},
 	&"larger_grapple_points": {"title": "Larger Grapple Points", "detail": "Grapple Points are 25% bigger", "minimum": 13, "cost": 300, "icon": preload("res://icons/LargerGrapplePoints.png")},
 	&"grapple_point": {"title": "Grapple Points", "detail": "Touch to launch 12 m up · steer up to 30°", "icon": preload("res://icons/GrapplePoints.png")},
 	&"tria_orb": {"title": "Tria Orbs", "detail": "Grip inside an orb to make temporary solid ground", "icon": preload("res://icons/TriaOrbs.png")},
@@ -1080,7 +1080,7 @@ func grant_upgrade(id: StringName) -> void:
 		if id == &"helmet":
 			port.helmet_equipped = true
 		if id == &"ice_skates":
-			port.ice_effect = 0.5
+			port.ice_skates_equipped = true
 		return
 	match id:
 		&"medal": medal_equipped = true
@@ -2954,7 +2954,7 @@ func reset_after_death() -> void :
 	gift_magnet_stacks = 0
 	traversal_upgrades.clear()
 	port.helmet_equipped = false
-	port.ice_effect = 1.0
+	port.ice_skates_equipped = false
 	fanny_pack_equipped = false
 	movement_upgrade_stacks.clear()
 	booster_upgrades.clear()
