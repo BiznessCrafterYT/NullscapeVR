@@ -282,6 +282,20 @@ func collect_instrument(instrument: Node3D) -> void:
 	instrument.queue_free()
 
 
+func clear_encore() -> void:
+	var had_required := false
+	for instrument in instruments:
+		if instrument.has_meta(&"held_tile"):
+			level.release_instrument_hold(instrument.get_meta(&"held_tile"))
+			instrument.remove_meta(&"held_tile")
+		if instrument.get_meta(&"encore_required", false):
+			had_required = true
+			instrument.set_meta(&"encore_required", false)
+	if had_required:
+		level.encore_remaining = 0
+		level.check_beacon_unlock()
+
+
 func instrument_pull(target: Vector3) -> Vector3:
 	if not is_instance_valid(alluring_instrument):
 		return Vector3.ZERO

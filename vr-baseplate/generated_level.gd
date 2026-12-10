@@ -72,6 +72,8 @@ const PROTECTION := preload("res://protection_altar.gd")
 const CHAOS := preload("res://chaos_altar.gd")
 const ECHO := preload("res://echo_altar.gd")
 const PURGATORY := preload("res://purgatory_altar.gd")
+const PURIFICATION := preload("res://purification_altar.gd")
+var purification_allowed := false
 const CURSES := preload("res://curses_altar.gd")
 var echo_allowed := false
 var duality_eligible := false
@@ -102,6 +104,7 @@ var beacon_marts: Array[BEACON_MART] = []
 var beacon_edge_cache := {}
 var beacon_edge_tile_count := -1
 var beacon_bases := PackedVector3Array()
+var mirage_visuals: Array[MeshInstance3D] = []
 var real_beacon := 0
 var lowest_map_y := INF
 const PICKUP_CELL_SIZE := 2.0
@@ -221,7 +224,9 @@ func configure_altars() -> void:
 	var kinds := eligible_altar_types()
 	if purgatory_allowed and not slots.is_empty():
 		configure_altar(slots.pop_back(), "Purgatory")
-	if forced_altar not in ["", "None", "Purgatory"] and not slots.is_empty():
+	if purification_allowed and not slots.is_empty():
+		configure_altar(slots.pop_back(), "Purification")
+	if forced_altar not in ["", "None", "Purgatory", "Purification"] and not slots.is_empty():
 		configure_altar(slots.pop_back(), forced_altar)
 		if forced_altar in ["Protection", "Chaos", "Duality", "Curses"]:
 			kinds.erase(forced_altar)
@@ -248,6 +253,7 @@ func configure_altar(altar: CHANCE_ALTAR, kind: String) -> void:
 		"Chaos": altar.set_script(CHAOS)
 		"Duality": altar.set_script(DUALITY)
 		"Curses": altar.set_script(CURSES)
+		"Purification": altar.set_script(PURIFICATION)
 	altar.setup()
 
 
@@ -310,8 +316,8 @@ func install_spawn_emblem() -> void:
 
 
 func altar_slot_count() -> int:
-	var forced_slot := forced_altar not in ["", "None", "Purgatory"]
-	return maxi(altar_count, int(purgatory_allowed) + int(forced_slot))
+	var forced_slot := forced_altar not in ["", "None", "Purgatory", "Purification"]
+	return maxi(altar_count, int(purgatory_allowed) + int(purification_allowed) + int(forced_slot))
 
 
 func place_altars(count: int) -> void:
@@ -1182,6 +1188,8 @@ func open_beacon() -> void:
 		var beacon := make_beacon(0.25 if i == real_beacon else 0.275)
 		beacon.position = beacon_bases[i]
 		add_child(beacon)
+		if i != real_beacon:
+			mirage_visuals.append(beacon)
 	beacon_opened.emit(to_global(beacon_bases[real_beacon]))
 
 
@@ -1212,6 +1220,27 @@ func beacon_mart_edges() -> Dictionary:
 	for entry: Dictionary in sectors.values():
 		beacon_edge_cache[entry.tile] = entry.bounds
 	return beacon_edge_cache
+
+
+func update_live_beacon_mirage(enabled: bool) -> void:
+	if beacon_mirage == enabled:
+		return
+	beacon_mirage = enabled
+	if not beacon_open or not beacon_marts.is_empty():
+		return
+	beacon_bases = PackedVector3Array([beacon_bases[real_beacon]])
+	real_beacon = 0
+	for visual in mirage_visuals:
+		visual.hide()
+		visual.queue_free()
+	mirage_visuals.clear()
+	if enabled:
+		add_mirage_locations()
+		for i in range(1, beacon_bases.size()):
+			var beacon := make_beacon(0.275)
+			beacon.position = beacon_bases[i]
+			add_child(beacon)
+			mirage_visuals.append(beacon)
 
 
 func add_mirage_locations() -> void:
@@ -1417,8 +1446,82 @@ func safe_gih_location() -> Vector3:
 func scatter_pickups() -> void:
 	for gem in pickups:
 		var offset := Vector3(randi_range(-100, 100), 0, randi_range(-100, 100)) * 0.005
+		gem.set_meta(&"unscattered_position", gem.position)
 		gem.global_position += offset
 		gem.set_meta(&"rest_position", gem.position)
+
+
+func set_live_scattered(enabled: bool) -> void:
+	if enabled == scattered:
+		return
+	scattered = enabled
+	for gem in pickups:
+		var rest: Vector3 = gem.get_meta(&"rest_position")
+		var key := pickup_cell(gem.get_parent().to_global(rest))
+		if pickup_cells.has(key):
+			pickup_cells[key].erase(gem)
+		drifting_pickups.erase(gem)
+		if enabled:
+			gem.set_meta(&"unscattered_position", rest)
+			rest += Vector3(randf_range(-0.5, 0.5), 0.0, randf_range(-0.5, 0.5))
+		else:
+			rest = gem.get_meta(&"unscattered_position", rest)
+		gem.position = rest
+		gem.set_meta(&"rest_position", rest)
+		key = pickup_cell(gem.global_position)
+		if not pickup_cells.has(key):
+			pickup_cells[key] = []
+		pickup_cells[key].append(gem)
+
+
+func update_live_trihs(multiplier: int, size_multiplier: float) -> void:
+	var difference := multiplier - trih_multiplier
+	trih_multiplier = multiplier
+	trih_scale = size_multiplier
+	if difference > 0:
+		var candidates := pickups.filter(func(gem): return gem.visible)
+		candidates.shuffle()
+		for source in candidates.slice(0, roundi((required_gihs + trihs.size()) * 0.05) * difference):
+			var gem: Node3D = source.duplicate()
+			source.get_parent().add_child(gem)
+			gem.position = source.get_meta(&"rest_position") + Vector3.RIGHT * 0.45
+			gem.set_meta(&"rest_position", gem.position)
+			var visual := gem.get_child(0) as MeshInstance3D
+			visual.mesh = trih_mesh
+			visual.material_override = trih_material
+			visual.get_child(0).material_override = trih_glow
+			visual.get_child(0).show()
+			trihs[gem] = true
+			var cell := pickup_cell(gem.global_position)
+			if not pickup_cells.has(cell):
+				pickup_cells[cell] = []
+			pickup_cells[cell].append(gem)
+	elif difference < 0:
+		var count := roundi(trihs.size() * float(-difference) / (multiplier - difference))
+		var mines := trihs.keys()
+		mines.reverse()
+		for gem in mines.slice(0, count):
+			remove_trih(gem)
+	for gem in trihs:
+		gem.scale = Vector3.ONE * trih_scale
+
+
+func update_live_collapse_curses(fragile: bool, lap: bool) -> void:
+	if fragile == fragile_gihs and lap == lap_two:
+		return
+	var old_multiplier := 0.5 if fragile_gihs else (2.0 if lap_two and not beacon_open else 1.0)
+	fragile_gihs = fragile
+	lap_two = lap
+	if not golden_phase:
+		return
+	var new_multiplier := 0.5 if fragile else (2.0 if lap and not beacon_open else 1.0)
+	for i in range(collapse_index, collapse_queue.size()):
+		var entry := collapse_queue[i]
+		if not entry.get("passage", false):
+			entry.at = collapse_clock + (entry.at - collapse_clock) * new_multiplier / old_multiplier
+			entry.seconds = 5.0 if fragile else BREAK_SECONDS
+	sort_collapse_queue()
+	check_beacon_unlock()
 
 
 static func normal_collapse_duration(level: int) -> float:

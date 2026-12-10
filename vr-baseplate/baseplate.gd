@@ -30,6 +30,12 @@ const ECHO := preload("res://echo_altar.gd")
 const CURSES := preload("res://curses_altar.gd")
 var previous_altar: StringName = &""
 const PURGATORY := preload("res://purgatory_altar.gd")
+const PURIFICATION := preload("res://purification_altar.gd")
+const PURIFICATION_HARD_CAPS := {&"operator": 1, &"cadence": 1, &"kolona": 1, &"sigil": 2, &"scrapmaw": 1, &"void_icbm": 1}
+var purification_blocked_through := 0
+var purification_pending := false
+var purification_wished := false
+var permanent_curses := {}
 var purgatory_blocked_through := 0
 var nearby_altar: CHANCE_ALTAR
 const PROGRESSION := preload("res://progression_events.gd")
@@ -211,7 +217,7 @@ var concussion_material: ShaderMaterial
 var odds_curse: Dictionary = {}
 var chaos_pending: StringName = &""
 var infinite_gihconomy := false
-const DEBUG_ALTARS := ["None", "Chance", "Purgatory", "Echo", "Chaos", "Protection", "Duality", "Passage", "Curses"]
+const DEBUG_ALTARS := ["None", "Chance", "Purgatory", "Echo", "Chaos", "Protection", "Duality", "Passage", "Curses", "Purification"]
 var debug_altar := 0
 var debug_level := 1
 const AIR_STRAFE_ACCELERATION_STEP := 5
@@ -727,6 +733,9 @@ func available_enemies(ignore_caps := false, ignore_level := false) -> Array[Dic
 
 func intermission_stages() -> Array[Dictionary]:
 	var stages: Array[Dictionary] = []
+	if purification_pending:
+		stages.append({"kind": &"purification", "title": "Purification", "pool": purification_offers(),
+			"choice_count": 1 if &"one_less_choice" in owned_delusions else 2})
 	if not chaos_pending.is_empty():
 		var pool := chaos_pool(chaos_pending == &"wish")
 		if not pool.is_empty():
@@ -1149,6 +1158,8 @@ func finish_intermission(selections: Dictionary) -> void :
 		intermission_waiting_for_notices = selections
 		return
 	medal_curses.pending = false
+	purification_pending = false
+	purification_wished = false
 	settle_duality(selections)
 	level_selections = selections.duplicate()
 	chaos_pending = &""
@@ -1156,7 +1167,7 @@ func finish_intermission(selections: Dictionary) -> void :
 	if not chaos_pick.is_empty():
 		match chaos_pick.category:
 			&"enemy": record_enemy_selection(chaos_pick.id)
-			&"curse": apply_curse(chaos_pick.id)
+			&"curse": add_permanent_curse(chaos_pick.id)
 			&"greater": apply_greater(chaos_pick.id)
 			&"upgrade": grant_upgrade(chaos_pick.id)
 	enter_level()
@@ -1189,6 +1200,7 @@ func enter_level() -> void :
 	geometry.delusions_available = not delusion_offers(false).is_empty()
 	geometry.protection_allowed = level_number >= PROTECTION.FIRST_LEVEL
 	geometry.purgatory_allowed = level_number >= PURGATORY.FIRST_LEVEL and level_number > purgatory_blocked_through
+	geometry.purification_allowed = level_number >= PURIFICATION.FIRST_LEVEL and level_number > purification_blocked_through
 	geometry.altar_count = CHANCE_ALTAR.slots_for_level(level_number)
 	geometry.forced_altar = forced_altar
 	forced_altar = ""
@@ -1201,11 +1213,9 @@ func enter_level() -> void :
 		record_enemy_selection(choice)
 	var greater: StringName = level_selections.get(&"greater",&"")
 	apply_greater(greater)
-	apply_curse(level_selections.get(&"curse",&""))
+	add_permanent_curse(level_selections.get(&"curse", &""))
 	if greater_owned.has(&"mania") or not medal_curses.active.is_empty() or not altar_curse_rewards.is_empty():
-		for key in NORMAL_STATE:
-			var value = get(key)
-			temporary_backup[key] = value.duplicate() if value is Dictionary else value
+		save_permanent_curse_state()
 		for curse in medal_curses.active:
 			apply_curse(curse.id)
 		var timed_names := PackedStringArray()
@@ -1244,8 +1254,7 @@ func enter_level() -> void :
 	geometry.golden_gihs_collected.connect(add_golden_gihs)
 	geometry.fanny_pack_tile_completed.connect(add_fanny_pack_bonus)
 	geometry.all_golden_gihs_collected.connect($SoundEffects.play_cue.bind(&"all_gold"))
-	if normal_stacks.has(&"beacon_mart"):
-		geometry.beacon_opening.connect(convert_beacon_marts, CONNECT_ONE_SHOT)
+	geometry.beacon_opening.connect(convert_beacon_marts, CONNECT_ONE_SHOT)
 	geometry.beacon_opened.connect(on_beacons_opened)
 	geometry.collapse_started.connect(begin_cadence_encore, CONNECT_ONE_SHOT)
 	if medal_equipped:
@@ -1260,8 +1269,7 @@ func enter_level() -> void :
 		place_player(spawn_center + Vector3.UP * 0.20)
 	else:
 		reset_level_spawn()
-	if savory_since >= 0:
-		geometry.golden_phase_started.connect(on_savory_collapse, CONNECT_ONE_SHOT)
+	geometry.golden_phase_started.connect(on_savory_collapse, CONNECT_ONE_SHOT)
 	refresh_wrists()
 	if desktop_preview:
 		rig.position = Vector3.ZERO
@@ -1358,6 +1366,8 @@ func temporary_enemies(count: int) -> void:
 		spawn_enemy(pool.pick_random().id,spawn_point(slots[i%8]))
 
 func on_savory_collapse() -> void:
+	if savory_since < 0:
+		return
 	spawn_budgeted_enemies(floori(level_number / 3.0))
 
 func spawn_budgeted_enemies(points: int) -> void:
@@ -1421,7 +1431,7 @@ func altar_curse_pool() -> Array[Dictionary]:
 
 
 func altar_accepts_wish(altar: CHANCE_ALTAR) -> bool:
-	return altar is CHAOS or altar is CURSES or (altar is ECHO and previous_altar == &"Curses")
+	return altar is CHAOS or altar is PURIFICATION or altar is CURSES or (altar is ECHO and previous_altar == &"Curses")
 
 
 func activate_curse_altar(altar: CHANCE_ALTAR, wished: bool) -> void:
@@ -1430,19 +1440,45 @@ func activate_curse_altar(altar: CHANCE_ALTAR, wished: bool) -> void:
 		altar_popup.text = "No eligible curses available"
 	else:
 		var offer: Dictionary = pool.pick_random()
-		# Start on the next level so generation-time effects get five whole levels.
-		var start := level_number + 1
-		altar_curse_rewards.append({"id": &"" if wished else offer.id, "title": "" if wished else offer.title,
-			"start_level": start, "end_level": start + CURSES.REWARD_LEVELS})
+		save_permanent_curse_state()
+		var reward := {"id": &"" if wished else offer.id, "title": "" if wished else offer.title,
+			"start_level": level_number, "end_level": level_number + CURSES.REWARD_LEVELS}
+		altar_curse_rewards.append(reward)
+		if not wished:
+			apply_live_curse(reward.id)
+		golden_multiplier += CURSES.YIELD_BONUS
+		append_altar_curse_notice([altar_curse_notice(reward)])
 		previous_altar = &"Echo" if altar is ECHO else &"Curses"
 		altar.consume()
 		nearby_altar = null
 		$SoundEffects.play_cue(&"altar_activate")
 		var curse_name: String = "Wish prevented the curse" if wished else offer.title
-		altar_popup.text = "%s · +0.25× Golden Gift yield for %d levels, starting next level" % [curse_name, CURSES.REWARD_LEVELS]
+		altar_popup.text = "%s · +0.25× Golden Gift yield for %d levels" % [curse_name, CURSES.REWARD_LEVELS]
 	altar_result_time = ALTAR_POPUP_SECONDS
 	altar_popup.show()
 	refresh_wrists()
+
+
+func save_permanent_curse_state() -> void:
+	if not temporary_backup.is_empty():
+		return
+	for key in NORMAL_STATE:
+		var value = get(key)
+		temporary_backup[key] = value.duplicate() if value is Dictionary else value
+
+
+func altar_curse_notice(reward: Dictionary) -> String:
+	var title: String = reward.title if reward.id != &"" else "+0.25× Golden Gift yield"
+	return "%s (%d)" % [title, reward.end_level - level_number]
+
+
+func append_altar_curse_notice(names: PackedStringArray) -> void:
+	if names.is_empty():
+		return
+	if not temporary_curse_bar.text.is_empty():
+		temporary_curse_bar.text += "\n"
+	temporary_curse_bar.text += "Altar   " + "  •  ".join(names)
+	temporary_curse_bar.show()
 
 
 func apply_altar_curse_rewards() -> void:
@@ -1453,12 +1489,208 @@ func apply_altar_curse_rewards() -> void:
 		if reward.id != &"":
 			apply_curse(reward.id)
 		golden_multiplier += CURSES.YIELD_BONUS
-		var title: String = reward.title if reward.id != &"" else "+0.25× Golden Gift yield"
-		names.append("%s (%d)" % [title, reward.end_level - level_number])
-	if not names.is_empty():
-		if not temporary_curse_bar.text.is_empty():
-			temporary_curse_bar.text += "\n"
-		temporary_curse_bar.text += "Altar   " + "  •  ".join(names)
+		names.append(altar_curse_notice(reward))
+	append_altar_curse_notice(names)
+
+
+func apply_live_curse(id: StringName) -> void:
+	var old_savory := savory_since
+	var old_mart_stacks: int = normal_stacks.get(&"bigger_marts", 0)
+	apply_curse(id)
+	sync_live_curse_state(old_savory)
+	match id:
+		&"nothing":
+			temporary_enemies(mini(8, floori(level_number / 5.0)))
+		&"jackpot":
+			roll_chance("Jackpot", geometry.get_node("Spawn").global_position)
+		&"random_spawn":
+			if not geometry.pickups.is_empty():
+				spawn_center = geometry.safe_gih_location()
+				spawn_angle = randf() * TAU
+				make_spawn_pad()
+				place_player(spawn_center + Vector3.UP * 0.20)
+		&"bigger_marts":
+			if normal_stacks.get(&"bigger_marts", 0) > old_mart_stacks:
+				spawn_enemy(&"mart", spawn_point(randi_range(0, 7)))
+		&"encore":
+			if geometry.golden_phase and not geometry.beacon_open:
+				begin_cadence_encore()
+		&"red_marts":
+			for mart in marts:
+				spawn_red_mart(mart.position)
+
+
+func clear_temporary_curses() -> void:
+	var old_savory := savory_since
+	for key in temporary_backup:
+		var value = temporary_backup[key]
+		set(key, value.duplicate() if value is Dictionary else value)
+	medal_curses.active.clear()
+	var remaining_rewards := PackedStringArray()
+	for reward in altar_curse_rewards:
+		reward.id = &""
+		reward.title = ""
+		if level_number < reward.end_level:
+			remaining_rewards.append(altar_curse_notice(reward))
+	temporary_curse_bar.text = ""
+	temporary_curse_bar.hide()
+	append_altar_curse_notice(remaining_rewards)
+	sync_live_curse_state(old_savory)
+
+
+func sync_live_curse_state(old_savory: int) -> void:
+	port.gravity_scale = 1.0 - (0.14 if lower_gravity else 0.0) + (0.2 if higher_gravity else 0.0)
+	golden_multiplier += savory_yield(savory_since) - savory_yield(old_savory)
+	var fragile := normal_stacks.has(&"fragile_gihs")
+	var lap := normal_stacks.has(&"lap_two")
+	golden_multiplier += (0.75 if fragile else 0.0) + (0.25 if lap else 0.0) \
+		- (0.75 if geometry.fragile_gihs else 0.0) - (0.25 if geometry.lap_two else 0.0)
+	geometry.update_live_collapse_curses(fragile, lap)
+	geometry.set_live_scattered(normal_stacks.has(&"scattered_gihs"))
+	geometry.update_live_trihs((1 << more_trihs) if level_number >= PROGRESSION.TRIPMINES else 0, 1.3 if bigger_trihs else 1.0)
+	geometry.update_live_beacon_mirage(normal_stacks.has(&"beacon_mirage"))
+	if infection:
+		infection.tile_spread_multiplier = 3.0 if normal_stacks.has(&"bloodier_meat") else 1.0
+		infection.airborne_flesh = normal_stacks.has(&"airborne_flesh")
+	if traversal:
+		traversal.update_mine_curses(normal_stacks.has(&"run"), normal_stacks.has(&"barotrauma"),
+			normal_stacks.get(&"minefield", 0))
+		traversal.seahorse = normal_stacks.has(&"seahorse")
+	if husk:
+		husk.spacing = 0.6 if husk_curses.has(&"closer_husk") else (1.6 if husk_curses.has(&"further_husk") else 1.2)
+		husk.express = husk_curses.has(&"husk_express")
+		husk.height_scale = 2.0 + PROGRESSION.milestones_reached(level_number, PROGRESSION.HUSKS) if husk_curses.has(&"taller_husk") else 1.0
+	for bell in bells:
+		bell.teleport_cooldown = BELL.ACTIVE_SECONDS * (0.75 if more_ringing else 1.0)
+		bell.set_mighty_gong(mighty_gong)
+	for mart in marts:
+		mart.bigger_stacks = normal_stacks.get(&"bigger_marts", 0)
+		mart.sprite.scale = Vector3.ONE * mart.size * mart.size_factor()
+		mart.bubble.scale = mart.sprite.scale
+	for baby in babies:
+		if baby.big != normal_stacks.has(&"big_baby"):
+			var old_factor := baby.size_factor()
+			baby.big = normal_stacks.has(&"big_baby")
+			baby.sprite.pixel_size *= baby.size_factor() / old_factor
+		baby.problem_child = normal_stacks.has(&"problem_child")
+		baby.baby_steps = normal_stacks.has(&"baby_steps")
+	for enemy in telefraggers:
+		enemy.ambush = normal_stacks.has(&"ambush")
+		enemy.accurate = normal_stacks.has(&"accurate_telefragger")
+	for enemy in guardians:
+		enemy.shotgun = normal_stacks.has(&"shotgun")
+		enemy.camouflage = normal_stacks.has(&"camouflage")
+		if not enemy.camouflage:
+			enemy.update_camouflage(0.0, enemy.CAMOUFLAGE_SECONDS)
+	for enemy in sigils:
+		enemy.set_beam_radius(1.5 if normal_stacks.has(&"leo") else SIGIL.BEAM_RADIUS)
+		enemy.sagittarius = normal_stacks.has(&"sagittarius")
+	for enemy in icbms:
+		enemy.set_shrapnel_enabled(normal_stacks.has(&"incendiary_shrapnel"))
+	if kolona:
+		kolona.lost_embers = normal_stacks.has(&"lost_embers")
+	for cadence in cadences:
+		cadence.jumping_instruments = normal_stacks.has(&"jumping_instruments")
+		cadence.alluring_arrangement = normal_stacks.has(&"alluring_arrangement")
+		cadence.encore = normal_stacks.has(&"encore")
+		if not cadence.alluring_arrangement:
+			cadence.alluring_instrument = null
+		if not cadence.encore:
+			cadence.clear_encore()
+	for springer in springers:
+		springer.springloaded = normal_stacks.has(&"springloaded")
+		springer.horse_skipping = normal_stacks.has(&"horse_skipping")
+		springer.resonating = normal_stacks.has(&"resonating_shockwaves")
+		if traversal and traversal.seahorse:
+			springer.mine_target_picker = traversal.reserve_seahorse_mine.bind(geometry.tile_survives)
+			springer.release_mine = traversal.release_seahorse_mine
+		else:
+			springer.mine_target_picker = Callable()
+
+
+func savory_yield(since: int) -> float:
+	return 0.15 + 0.05 * floori((level_number - since) / 5.0) if since >= 0 else 0.0
+
+
+func spawn_red_mart(at: Vector3) -> void:
+	var red := RED_MART.new()
+	red.position = at
+	geometry.add_child(red)
+	geometry.beacon_opened.connect(red.open_beacon)
+	red_marts.append(red)
+
+
+func purification_offers() -> Array[Dictionary]:
+	var offers: Array[Dictionary] = []
+	for curse: Dictionary in permanent_curses.values():
+		var offer := curse.duplicate()
+		offer.cost = 0 if purification_wished else PURIFICATION.price(curse, level_number)
+		offers.append(offer)
+	return offers
+
+
+func add_permanent_curse(id: StringName) -> void:
+	if id == &"":
+		return
+	if not permanent_curses.has(id):
+		var offer := {"id": id, "title": String(id).capitalize()}
+		for entry in normal_pool(true):
+			if entry.id == id:
+				offer = entry
+				break
+		permanent_curses[id] = offer
+	apply_curse(id)
+
+
+func accept_purification(id: StringName) -> void:
+	if not purification_pending or not permanent_curses.has(id):
+		return
+	var cost := 0 if purification_wished else PURIFICATION.price(permanent_curses[id], level_number)
+	if not infinite_gihconomy and golden_gihs < cost:
+		return
+	if not infinite_gihconomy:
+		golden_gihs -= cost
+	permanent_curses.erase(id)
+	normal_stacks.erase(id)
+	husk_curses.erase(id)
+	odds_curse.erase(id)
+	match id:
+		&"savory_ring": savory_since = -1
+		&"more_trihs": more_trihs = 0
+		&"bigger_trihs": bigger_trihs = false
+		&"more_ringing": more_ringing = false
+		&"mighty_gong": mighty_gong = false
+		&"concussion": concussion_curse = false
+		&"jackpot": jackpot_curse = false
+		&"lower_gravity": lower_gravity = false
+		&"higher_gravity": higher_gravity = false
+	purification_pending = false
+	$SoundEffects.play_cue(&"altar_activate")
+	if is_instance_valid(intermission_shop):
+		intermission_shop.set_balance(shop_balance())
+	refresh_wrists()
+
+
+func activate_purification(altar: PURIFICATION, wished: bool) -> void:
+	var enemy_pool := available_enemies(true).filter(func(option):
+		return enemy_counts[option.id] < PURIFICATION_HARD_CAPS.get(option.id, INF) \
+			and encounter_can_spawn(option.id))
+	purification_pending = true
+	purification_wished = wished
+	purification_blocked_through = level_number + PURIFICATION.COOLDOWN_LEVELS
+	clear_temporary_curses()
+	altar.consume()
+	nearby_altar = null
+	altar_popup.text = "Temporary curses cleared · Purification next level"
+	if not wished and not enemy_pool.is_empty():
+		var enemy: Dictionary = enemy_pool.pick_random()
+		record_enemy_selection(enemy.id)
+		spawn_enemy(enemy.id, spawn_point(randi_range(0, 7)))
+		altar_popup.text += "\nAdded %s to the run" % enemy.title
+	$SoundEffects.play_cue(&"altar_activate")
+	altar_result_time = ALTAR_POPUP_SECONDS
+	altar_popup.show()
+	refresh_wrists()
 
 
 func activate_echo(altar: ECHO, wished := false) -> void:
@@ -1825,11 +2057,7 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scal
 			if geometry.beacon_open and geometry.beacon_mirage and not geometry.beacon_marts.is_empty():
 				replace_mart_with_beacons(mart, 1)
 			if normal_stacks.has(&"red_marts"):
-				var red := RED_MART.new()
-				red.position = at
-				geometry.add_child(red)
-				geometry.beacon_opened.connect(red.open_beacon)
-				red_marts.append(red)
+				spawn_red_mart(at)
 
 
 func update_operator(delta: float) -> void :
@@ -1966,12 +2194,17 @@ func update_altar(delta: float, pressed: bool, wished := false) -> void :
 			activate_chaos(nearby_altar, true)
 		elif nearby_altar is ECHO:
 			activate_echo(nearby_altar, true)
+		elif nearby_altar is PURIFICATION:
+			activate_purification(nearby_altar, true)
 		else:
 			activate_curse_altar(nearby_altar, true)
 	elif pressed and nearby_altar:
 		var altar:= nearby_altar
 		if altar is CHAOS:
 			activate_chaos(altar)
+			return
+		if altar is PURIFICATION:
+			activate_purification(altar, false)
 			return
 		if altar is CURSES:
 			activate_curse_altar(altar, false)
@@ -2300,6 +2533,7 @@ func make_intermission(lobby:= false, game_over:= false) -> void :
 		intermission_shop.rerolled.connect(spend_reroll)
 		intermission_shop.option_picked.connect(play_shop_pick)
 		intermission_shop.medal_curse_picked.connect(accept_medal_curse)
+		intermission_shop.purification_picked.connect(accept_purification)
 		intermission_shop.finished.connect(finish_intermission, CONNECT_DEFERRED)
 		intermission_shop.setup(stages, shop_balance(), rerolls, desktop_preview)
 	if desktop_preview:
@@ -2486,7 +2720,7 @@ func update_medal_delivery(player_entered: bool) -> void:
 
 
 func convert_beacon_marts() -> void:
-	if marts.is_empty():
+	if not normal_stacks.has(&"beacon_mart") or marts.is_empty():
 		return
 	if not geometry.beacon_mirage:
 		replace_mart_with_beacons(marts.pick_random(), 1)
@@ -2666,6 +2900,10 @@ func reset_after_death() -> void :
 	forced_altar = ""
 	previous_altar = &""
 	purgatory_blocked_through = 0
+	purification_blocked_through = 0
+	purification_pending = false
+	purification_wished = false
+	permanent_curses.clear()
 	temporary_backup.clear()
 	altar_curse_rewards.clear()
 	normal_stacks.clear()

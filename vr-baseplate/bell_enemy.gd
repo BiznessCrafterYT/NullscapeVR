@@ -62,6 +62,21 @@ func _ready() -> void:
 		gong_outline = make_gong_outline()
 
 
+func set_mighty_gong(enabled: bool) -> void:
+	if enabled == mighty_gong:
+		return
+	mighty_gong = enabled
+	sprite.position.y = sprite_height()
+	sprite.pixel_size = 0.008 * size_multiplier()
+	if enabled:
+		gong_outline = make_gong_outline()
+	elif is_instance_valid(gong_outline):
+		if gong_expansion:
+			gong_expansion.kill()
+		gong_outline.queue_free()
+		gong_outline = null
+
+
 func size_multiplier() -> float:
 	return 1.25 if mighty_gong else 1.0
 

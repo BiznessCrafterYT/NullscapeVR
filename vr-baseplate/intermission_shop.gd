@@ -3,6 +3,7 @@ extends Node3D
 signal upgrade_requested(id: StringName)
 signal option_picked(kind: StringName)
 signal medal_curse_picked(id: StringName)
+signal purification_picked(id: StringName)
 signal rerolled(kind: StringName)
 signal finished(selections: Dictionary)
 
@@ -122,6 +123,11 @@ func open_stage() -> void :
 				return
 			pool.shuffle()
 			options.assign(pool.slice(0, 3))
+		&"purification":
+			var pool: Array = stage.pool.duplicate()
+			pool.shuffle()
+			options.assign([pool[0] if not pool.is_empty() else {}, {"id": &"skip_purification", "title": "Skip"},
+				pool[1] if pool.size() > 1 and stage.choice_count > 1 else {}])
 		&"delusion":
 			rerolls[&"delusion"] = stage.rerolls
 			draw_delusion_options()
@@ -268,7 +274,10 @@ func select(index: int) -> void :
 	if kind == &"shop" and option.id != &"continue":
 		upgrade_requested.emit(option.id)
 		return
-	if kind == &"delusion":
+	if kind == &"purification":
+		if option.id != &"skip_purification":
+			purification_picked.emit(option.id)
+	elif kind == &"delusion":
 		if option.id != &"skip_delusion":
 			selections[&"delusion"] = option.id
 			option_picked.emit(kind)

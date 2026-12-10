@@ -75,6 +75,17 @@ func apply_colors(enabled: bool) -> void:
 	orbit.tint = color
 
 
+func set_beam_radius(radius: float) -> void:
+	if is_equal_approx(radius, beam_radius):
+		return
+	beam_radius = radius
+	for i in beam.get_child_count():
+		var cylinder := beam.get_child(i).mesh as CylinderMesh
+		var width := radius * 0.72 if i == 0 else radius
+		cylinder.top_radius = width
+		cylinder.bottom_radius = width
+
+
 func add_beam_mesh(radius: float, material: StandardMaterial3D) -> void:
 	var cylinder := CylinderMesh.new()
 	cylinder.top_radius = radius

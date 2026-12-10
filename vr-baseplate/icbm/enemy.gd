@@ -97,6 +97,16 @@ func advance(delta: float, player_position: Vector3, stacks: int) -> bool:
 	return false
 
 
+func set_shrapnel_enabled(enabled: bool) -> void:
+	if enabled == shrapnel:
+		return
+	shrapnel = enabled
+	arrows.visible = enabled and phase != Phase.WAIT
+	if arrows.visible:
+		prepare_shrapnel(randf_range(0.0, TAU))
+		arrows.scale = Vector3.ONE * (blast_radius * 0.5 if phase == Phase.LOCK else blast_radius)
+
+
 func prepare_shrapnel(heading: float) -> void:
 	shrapnel_directions.clear()
 	var mesh := ImmediateMesh.new()

@@ -57,6 +57,15 @@ func _ready() -> void:
 	for kind in MESH_SCENES:
 		meshes[kind] = MODEL.load_mesh(MESH_SCENES[kind])
 		materials[kind] = make_material(COLOR[kind])
+	update_mine_profile()
+	mine_flash = make_material(Color("#ff1919"))
+	mine_hot = make_material(Color("#ff8a05"))
+	mine_hot.emission_energy_multiplier = 1.2
+	mine_grid = 5 + floori(maxi(0, level_number - 10) / 5.0)
+
+
+func update_mine_profile() -> void:
+	mine_ranges.clear()
 	var mesh: Mesh = meshes[&"seamine"]
 	mine_scale = object_size(&"seamine") / mesh.get_aabb().get_longest_axis_size()
 	var faces := mesh.get_faces()
@@ -78,10 +87,34 @@ func _ready() -> void:
 		material.cull_mode = BaseMaterial3D.CULL_DISABLED
 		shell.material = material
 		mine_ranges.append(shell)
-	mine_flash = make_material(Color("#ff1919"))
-	mine_hot = make_material(Color("#ff8a05"))
-	mine_hot.emission_energy_multiplier = 1.2
-	mine_grid = 5 + floori(maxi(0, level_number - 10) / 5.0)
+
+
+func update_mine_curses(run: bool, bigger: bool, stacks: int) -> void:
+	if run_mines != run or barotrauma != bigger:
+		run_mines = run
+		barotrauma = bigger
+		update_mine_profile()
+		for mine in entries:
+			if entries[mine] != &"seamine":
+				continue
+			mine.scale = Vector3.ONE * mine_scale
+			mine.set_meta(&"landing_height", mine.mesh.get_aabb().end.y * mine_scale)
+			var solid: StaticBody3D = mine.get_meta(&"mine_body")
+			var index := 0
+			for child in solid.get_children():
+				if child is MeshInstance3D:
+					child.mesh = mine_ranges[index]
+					index += 1
+	if stacks != minefield_stacks:
+		var factor := (1.0 + 0.5 * stacks) / (1.0 + 0.5 * minefield_stacks)
+		minefield_stacks = stacks
+		if factor > 1.0:
+			add_seamines(factor - 1.0)
+		else:
+			var mines := entries.keys().filter(func(node): return entries[node] == &"seamine")
+			mines.reverse()
+			for mine in mines.slice(0, roundi(mines.size() * (1.0 - factor))):
+				remove_object(mine)
 
 
 func sphere_mesh(radius: float) -> SphereMesh:
