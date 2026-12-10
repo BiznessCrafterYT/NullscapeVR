@@ -2,9 +2,32 @@ extends "res://chance_altar.gd"
 
 const FIRST_LEVEL := 14
 const COOLDOWN_LEVELS := 8
+const PILLAR_PINK := Color("#ff58a8")
+
+var pillar_material: StandardMaterial3D
+var glow: OmniLight3D
 
 func setup() -> void:
-	set_pillar_color(Color("#e8fff9"))
+	var pillar := get_child(0).get_child(1) as MeshInstance3D
+	pillar_material = pillar.material_override.duplicate() as StandardMaterial3D
+	pillar_material.albedo_color = PILLAR_PINK
+	pillar_material.emission_enabled = true
+	pillar_material.emission = PILLAR_PINK
+	pillar_material.emission_energy_multiplier = 0.65
+	pillar.material_override = pillar_material
+
+	glow = OmniLight3D.new()
+	glow.light_color = PILLAR_PINK
+	glow.light_energy = 0.8
+	glow.omni_range = 3.5
+	glow.position.y = 1.5
+	add_child(glow)
+
+
+func consume() -> void:
+	super.consume()
+	pillar_material.emission_enabled = false
+	glow.hide()
 
 
 func wrist_name() -> String:

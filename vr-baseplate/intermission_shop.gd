@@ -124,10 +124,7 @@ func open_stage() -> void :
 			pool.shuffle()
 			options.assign(pool.slice(0, 3))
 		&"purification":
-			var pool: Array = stage.pool.duplicate()
-			pool.shuffle()
-			options.assign([pool[0] if not pool.is_empty() else {}, {"id": &"skip_purification", "title": "Skip"},
-				pool[1] if pool.size() > 1 and stage.choice_count > 1 else {}])
+			draw_purification_options()
 		&"delusion":
 			rerolls[&"delusion"] = stage.rerolls
 			draw_delusion_options()
@@ -156,6 +153,15 @@ func open_stage() -> void :
 			roll_choices(pool)
 	showed_stage = true
 	refresh()
+
+
+func draw_purification_options(avoid: Array = []) -> void:
+	var stage: Dictionary = stages[stage_index]
+	var pool: Array = stage.pool.duplicate()
+	pool.shuffle()
+	if not avoid.is_empty():
+		pool = pool.filter(func(offer): return offer.id not in avoid) + pool.filter(func(offer): return offer.id in avoid)
+	options.assign([pool[0], {}, pool[1] if pool.size() > 1 and stage.choice_count > 1 else {}])
 
 
 func draw_delusion_options(avoid: Array = []) -> void:
@@ -225,6 +231,8 @@ func draw_upgrade() -> Dictionary:
 
 
 func can_reroll(kind: StringName) -> bool:
+	if kind == &"purification":
+		return true
 	return not upgrade_queue.is_empty() if kind == &"shop" else rerolls.get(kind, 0) > 0
 
 
@@ -239,6 +247,8 @@ func reroll() -> void :
 	if stage.kind == &"shop":
 		options[0] = draw_upgrade()
 		options[2] = draw_upgrade()
+	elif stage.kind == &"purification":
+		draw_purification_options(options.map(func(option): return option.get("id")))
 	elif stage.kind == &"delusion":
 		rerolls[stage.kind] -= 1
 		draw_delusion_options(options.map(func(option): return option.get("id")))
@@ -275,8 +285,7 @@ func select(index: int) -> void :
 		upgrade_requested.emit(option.id)
 		return
 	if kind == &"purification":
-		if option.id != &"skip_purification":
-			purification_picked.emit(option.id)
+		purification_picked.emit(option.id)
 	elif kind == &"delusion":
 		if option.id != &"skip_delusion":
 			selections[&"delusion"] = option.id
@@ -309,10 +318,12 @@ func advance_stage() -> void :
 
 func refresh() -> void :
 	var stage: Dictionary = stages[stage_index]
-	var show_reroll: bool = not confirming and stage.kind in [&"shop", &"enemy", &"curse", &"delusion"]
+	var show_reroll: bool = not confirming and stage.kind in [&"shop", &"enemy", &"curse", &"delusion", &"purification"]
 	var enabled_reroll:= show_reroll and can_reroll(stage.kind)
 	var reroll_text:= "Reroll"
-	if stage.kind != &"shop":
+	if stage.kind == &"purification":
+		reroll_text += " · ∞"
+	elif stage.kind != &"shop":
 		reroll_text += " · %d" % rerolls.get(stage.kind, 0)
 	reroll_label.text = reroll_text if show_reroll else ""
 	pad_materials[3].albedo_color = Color("#36d8ad") if enabled_reroll else Color("#41515e")

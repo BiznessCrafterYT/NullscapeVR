@@ -1620,6 +1620,14 @@ func spawn_red_mart(at: Vector3) -> void:
 	red_marts.append(red)
 
 
+func minimum_purification_cost() -> int:
+	var minimum := -1
+	for curse: Dictionary in permanent_curses.values():
+		var cost := PURIFICATION.price(curse, level_number + 1)
+		minimum = cost if minimum < 0 else mini(minimum, cost)
+	return minimum
+
+
 func purification_offers() -> Array[Dictionary]:
 	var offers: Array[Dictionary] = []
 	for curse: Dictionary in permanent_curses.values():
@@ -1672,6 +1680,13 @@ func accept_purification(id: StringName) -> void:
 
 
 func activate_purification(altar: PURIFICATION, wished: bool) -> void:
+	var minimum := minimum_purification_cost()
+	if minimum < 0 or (not wished and not infinite_gihconomy and golden_gihs < minimum):
+		altar_popup.text = "No permanent curses to purify" if minimum < 0 else "Purification requires at least %d Golden Gihs" % minimum
+		altar_result_time = ALTAR_POPUP_SECONDS
+		altar_popup.show()
+		refresh_wrists()
+		return
 	var enemy_pool := available_enemies(true).filter(func(option):
 		return enemy_counts[option.id] < PURIFICATION_HARD_CAPS.get(option.id, INF) \
 			and encounter_can_spawn(option.id))
@@ -2268,15 +2283,18 @@ func activate_duality(altar: DUALITY) -> void:
 
 func activate_protection(altar: PROTECTION) -> void:
 	var cost := PROTECTION.price(level_start_golden_gihs, level_number)
+	var reserved := minimum_purification_cost() if purification_pending and not purification_wished else 0
 	if wish_charges > 0:
 		wish_charges -= 1
 		altar_popup.text = "Protection bubble opened · Used 1 Wish"
-	elif infinite_gihconomy or golden_gihs >= cost:
+	elif infinite_gihconomy or golden_gihs >= cost + reserved:
 		if not infinite_gihconomy:
 			golden_gihs -= cost
 		altar_popup.text = "Protection bubble opened · %d Golden Gihs" % cost
 	else:
 		altar_popup.text = "Protection requires %d Golden Gihs" % cost
+		if reserved > 0:
+			altar_popup.text += " · %d reserved for Purification" % reserved
 		altar_result_time = ALTAR_POPUP_SECONDS
 		altar_popup.show()
 		refresh_wrists()
