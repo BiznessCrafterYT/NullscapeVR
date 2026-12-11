@@ -25,6 +25,7 @@ var duality_next_level := DUALITY.FIRST_LEVEL
 var duality_activated_level := 0
 const PROTECTION := preload("res://protection_altar.gd")
 const REROLL_ALTAR := preload("res://reroll_altar.gd")
+const PERFECTION := preload("res://perfection_altar.gd")
 const WISHES := preload("res://wishes_altar.gd")
 const CHAOS := preload("res://chaos_altar.gd")
 const PASSAGE := preload("res://passage_altar.gd")
@@ -117,6 +118,12 @@ var wishes_available_next_level := false
 var wishes_activated := false
 var wishes_blocked_through := 0
 var free_reroll_shops := 0
+var perfection_uses := 0
+var perfection_skip_pending := false
+var perfection_curses_pending := false
+var perfection_extra_enemies := 0
+var perfection_discount_level := 0
+var skipped_progression_notices: Array[Array] = []
 var spirit_form_active := false
 var shield_invincibility:= 0.0
 var shield_shells: Array[MeshInstance3D] = []
@@ -767,14 +774,15 @@ func intermission_stages() -> Array[Dictionary]:
 		var curses := normal_pool()
 		if not curses.is_empty():
 			stages.append({"kind": &"curse", "title": "Choose Curse", "pool": curses})
-	if level_number % 10 in [0, 3, 5, 8]:
+	if PERFECTION.has_regular_upgrade_shop(level_number) or level_number == perfection_discount_level:
 		var upgrades: Array[Dictionary] = []
 		for id: StringName in [&"paycheck", &"business", &"gift_magnet", &"medal", &"fanny_pack", &"shield", &"barrier"] + MOVEMENT_UPGRADES.keys() + BOOSTER_UPGRADES.keys() + TRAVERSAL_UPGRADES.keys():
 			var offer:= upgrade_offer(id)
 			if not offer.is_empty():
 				upgrades.append(offer)
 		if not upgrades.is_empty():
-			stages.append({"kind": &"shop", "title": "Upgrade Shop", "pool": upgrades})
+			var title := "Upgrade Shop · 10% off" if level_number == perfection_discount_level else "Upgrade Shop"
+			stages.append({"kind": &"shop", "title": title, "pool": upgrades})
 	if greater:
 		var offers := greater_pool(false, true)
 		if not offers.is_empty():
@@ -1005,6 +1013,8 @@ func upgrade_offer(id: StringName) -> Dictionary:
 	var offer := base_offer(id)
 	if offer.has("cost") and (normal_stacks.has(&"nothing") or (is_instance_valid(intermission_shop) and intermission_shop.selections.get(&"curse") == &"nothing")):
 		offer.cost = roundi(offer.cost * 0.85)
+	if offer.has("cost") and level_number == perfection_discount_level:
+		offer.cost = roundi(offer.cost * (1.0 - PERFECTION.DISCOUNT))
 	return offer
 
 func base_offer(id: StringName, ignore_requirements := false) -> Dictionary:
@@ -1065,7 +1075,11 @@ func base_offer(id: StringName, ignore_requirements := false) -> Dictionary:
 
 
 func buy_upgrade(id: StringName) -> void :
-	var offer:= upgrade_offer(id)
+	var offer: Dictionary = {}
+	for shown in intermission_shop.options:
+		if shown.get("id") == id:
+			offer = shown
+			break
 	if offer.get("requires_bell", false) and enemy_counts[&"bell"] == 0 and intermission_shop.selections.get(&"enemy") != &"bell" and intermission_shop.selections.get(&"chaos", {}).get("id") != &"bell":
 		return
 	if offer.is_empty() or not spend_golden_gihs(offer.cost):
@@ -1206,6 +1220,7 @@ func enter_level() -> void :
 	geometry.protection_allowed = level_number >= PROTECTION.FIRST_LEVEL
 	geometry.purgatory_allowed = level_number >= PURGATORY.FIRST_LEVEL and level_number > purgatory_blocked_through
 	geometry.purification_allowed = level_number >= PURIFICATION.FIRST_LEVEL and level_number > purification_blocked_through
+	geometry.perfection_allowed = level_number >= PERFECTION.FIRST_LEVEL and level_selections.get(&"upgrade_shop_opened", false)
 	geometry.reroll_allowed = rerolls[&"curse"] >= REROLL_ALTAR.COST
 	geometry.wishes_altar_present = wishes_available_next_level
 	if level_number > wishes_blocked_through:
@@ -1223,7 +1238,7 @@ func enter_level() -> void :
 	var greater: StringName = level_selections.get(&"greater",&"")
 	apply_greater(greater)
 	add_permanent_curse(level_selections.get(&"curse", &""))
-	if greater_owned.has(&"mania") or not medal_curses.active.is_empty() or not altar_curse_rewards.is_empty():
+	if greater_owned.has(&"mania") or not medal_curses.active.is_empty() or not altar_curse_rewards.is_empty() or perfection_curses_pending:
 		save_permanent_curse_state()
 		for curse in medal_curses.active:
 			apply_curse(curse.id)
@@ -1233,6 +1248,8 @@ func enter_level() -> void :
 		if not timed_names.is_empty():
 			temporary_curse_bar.text = "Medal   " + "  •  ".join(timed_names)
 		apply_altar_curse_rewards()
+		if perfection_curses_pending:
+			apply_perfection_curses()
 		if greater_owned.has(&"mania"):
 			roll_mania()
 		temporary_curse_bar.visible = not temporary_curse_bar.text.is_empty()
@@ -1288,6 +1305,11 @@ func enter_level() -> void :
 	await get_tree().create_timer(1.0, false).timeout
 	setup_traversal()
 	spawn_level_enemies()
+	for i in perfection_extra_enemies:
+		var pool := available_enemies(true).filter(func(enemy): return encounter_can_spawn(enemy.id))
+		if not pool.is_empty():
+			spawn_enemy(pool.pick_random().id, spawn_point(i % 8), 0.0, 1.0, false)
+	perfection_extra_enemies = 0
 	if jackpot_curse:
 		var spawn: Node3D = geometry.get_node("Spawn")
 		roll_chance("Jackpot", spawn.global_position)
@@ -1447,7 +1469,40 @@ func altar_accepts_wish(altar: CHANCE_ALTAR) -> bool:
 		return previous_altar in [&"Chance", &"Greed", &"Curses", &"Passage"]
 	if altar is PURGATORY:
 		return altar.phase == PURGATORY.Phase.GREED
-	return altar is CHAOS or altar is PURIFICATION or altar is CURSES or altar is REROLL_ALTAR or altar is PASSAGE
+	return altar is CHAOS or altar is PURIFICATION or altar is CURSES or altar is REROLL_ALTAR or altar is PASSAGE or altar is PERFECTION
+
+
+func activate_perfection_altar(altar: PERFECTION, wished: bool) -> void:
+	if wished:
+		wish_charges -= 1
+		perfection_discount_level = level_number + 1
+		altar_popup.text = "Next intermission: Upgrade Shop · 10% off"
+	else:
+		perfection_skip_pending = true
+		altar_popup.text = "Finish this level to skip to Level %d · 2 temporary curses · %d extra enemies" % [
+			PERFECTION.next_upgrade_shop(level_number), perfection_uses * 2]
+	altar.consume()
+	nearby_altar = null
+	$SoundEffects.play_cue(&"altar_activate")
+	altar_result_time = ALTAR_POPUP_SECONDS
+	altar_popup.show()
+	refresh_wrists()
+
+
+func apply_perfection_curses() -> void:
+	perfection_curses_pending = false
+	var names := PackedStringArray()
+	for i in 2:
+		var pool := altar_curse_pool()
+		if pool.is_empty():
+			break
+		var offer: Dictionary = pool.pick_random()
+		var reward := {"id": offer.id, "title": offer.title, "start_level": level_number,
+			"end_level": level_number + PERFECTION.CURSE_LEVELS, "yield_bonus": 0.0}
+		altar_curse_rewards.append(reward)
+		apply_curse(offer.id)
+		names.append(altar_curse_notice(reward))
+	append_altar_curse_notice(names)
 
 
 func activate_reroll_altar(altar: REROLL_ALTAR, wished: bool) -> void:
@@ -1539,7 +1594,7 @@ func apply_altar_curse_rewards() -> void:
 			continue
 		if reward.id != &"":
 			apply_curse(reward.id)
-		golden_multiplier += CURSES.YIELD_BONUS
+		golden_multiplier += reward.get("yield_bonus", CURSES.YIELD_BONUS)
 		names.append(altar_curse_notice(reward))
 	append_altar_curse_notice(names)
 
@@ -1578,6 +1633,7 @@ func clear_temporary_curses() -> void:
 		set(key, value.duplicate() if value is Dictionary else value)
 	medal_curses.active.clear()
 	var remaining_rewards := PackedStringArray()
+	altar_curse_rewards = altar_curse_rewards.filter(func(reward): return reward.get("yield_bonus", CURSES.YIELD_BONUS) > 0.0)
 	for reward in altar_curse_rewards:
 		reward.id = &""
 		reward.title = ""
@@ -2005,7 +2061,7 @@ func encounter_can_spawn(kind: StringName) -> bool:
 	return true
 
 
-func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scale := 1.0) -> void :
+func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scale := 1.0, progression_copies := true) -> void :
 	if not encounter_can_spawn(kind):
 		return
 	match kind:
@@ -2042,13 +2098,13 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scal
 			void_icbm = VOID_ICBM.new()
 			geometry.add_child(void_icbm)
 		&"icbm":
-			for i in 1 + PROGRESSION.milestones_reached(level_number, PROGRESSION.ICBMS):
+			for i in 1 + (PROGRESSION.milestones_reached(level_number, PROGRESSION.ICBMS) if progression_copies else 0):
 				var enemy := ICBM.new()
 				enemy.shrapnel = normal_stacks.has(&"incendiary_shrapnel")
 				geometry.add_child(enemy)
 				icbms.append(enemy)
 		&"springer":
-			for i in 1 + PROGRESSION.milestones_reached(level_number, PROGRESSION.SPRINGERS):
+			for i in 1 + (PROGRESSION.milestones_reached(level_number, PROGRESSION.SPRINGERS) if progression_copies else 0):
 				spawn_springer(geometry.to_global(at), mart_body_scale)
 		&"cadence":
 			spawn_cadence()
@@ -2066,7 +2122,7 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scal
 				husk.loop_stream = loop.duplicate()
 				husk.loop_stream.set("loop", true)
 				geometry.add_child(husk)
-			for i in 1 + husk_milestones:
+			for i in 1 + (husk_milestones if progression_copies else 0):
 				husk.add_husk()
 		&"kolona":
 			kolona = KOLONA.new()
@@ -2263,6 +2319,9 @@ func update_altar(delta: float, pressed: bool) -> void :
 	if pressed and nearby_altar:
 		var altar := nearby_altar
 		var wished := wish_charges > 0 and altar_accepts_wish(altar)
+		if altar is PERFECTION:
+			activate_perfection_altar(altar, wished)
+			return
 		if altar is WISHES:
 			activate_wishes_altar(altar)
 			return
@@ -2587,7 +2646,9 @@ func make_intermission(lobby:= false, game_over:= false) -> void :
 	medal_curses.expire(level_number)
 	altar_curse_rewards = altar_curse_rewards.filter(func(reward): return level_number < reward.end_level)
 	var stages:= intermission_stages()
-	progression_notices = PROGRESSION.notices_at(level_number)
+	progression_notices = skipped_progression_notices.duplicate()
+	progression_notices.append_array(PROGRESSION.notices_at(level_number))
+	skipped_progression_notices.clear()
 	if stages.is_empty() and progression_notices.is_empty():
 		medal_curses.pending = false
 		settle_duality({})
@@ -2875,12 +2936,22 @@ func try_beacon(player_position: Vector3) -> void :
 
 
 func advance_level() -> void :
-	level_number += 1
-	if level_number % 5 == 0:
-		rerolls[&"enemy"] += 1
-	if level_number % 7 == 0:
-		rerolls[&"curse"] += 1
-	next_gih_tile_count = next_tile_count(next_gih_tile_count, level_number)
+	var destination := level_number + 1
+	if perfection_skip_pending:
+		destination = PERFECTION.next_upgrade_shop(level_number)
+		perfection_skip_pending = false
+		perfection_curses_pending = true
+		perfection_extra_enemies = perfection_uses * 2
+		perfection_uses += 1
+	for upcoming in range(level_number + 1, destination + 1):
+		if upcoming % 5 == 0:
+			rerolls[&"enemy"] += 1
+		if upcoming % 7 == 0:
+			rerolls[&"curse"] += 1
+		next_gih_tile_count = next_tile_count(next_gih_tile_count, upcoming)
+		if upcoming < destination:
+			skipped_progression_notices.append_array(PROGRESSION.notices_at(upcoming))
+	level_number = destination
 	return_to_intermission()
 
 
@@ -2980,6 +3051,12 @@ func reset_after_death() -> void :
 	wishes_activated = false
 	wishes_blocked_through = 0
 	free_reroll_shops = 0
+	perfection_uses = 0
+	perfection_skip_pending = false
+	perfection_curses_pending = false
+	perfection_extra_enemies = 0
+	perfection_discount_level = 0
+	skipped_progression_notices.clear()
 	spirit_form_active = false
 	chaos_pending = &""
 	forced_altar = ""

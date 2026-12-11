@@ -70,6 +70,7 @@ var scattered := false
 const DUALITY := preload("res://duality_altar.gd")
 const PROTECTION := preload("res://protection_altar.gd")
 const REROLL_ALTAR := preload("res://reroll_altar.gd")
+const PERFECTION := preload("res://perfection_altar.gd")
 const WISHES := preload("res://wishes_altar.gd")
 const CHAOS := preload("res://chaos_altar.gd")
 const ECHO := preload("res://echo_altar.gd")
@@ -83,6 +84,7 @@ var delusions_available := false
 var wishes_altar_present := false
 var wishes_spawn_weight := 0.0
 var reroll_allowed := false
+var perfection_allowed := false
 var protection_allowed := false
 var protection: PROTECTION
 var purgatory_allowed := false
@@ -163,6 +165,11 @@ func _ready() -> void:
 	$Spawn.position = Vector3(0, (3.0 - WALK_Y) * TILE_FOOT.y, 0)
 	generate()
 	configure_altars()
+	if perfection_allowed:
+		var platform := get_node_or_null("Chunks/SpawnPlatform") as Node3D
+		if platform:
+			var altar := make_altar(platform, Vector3(1.85, 3.0 - WALK_Y, 1.85) * TILE_FOOT)
+			configure_altar(altar, "Perfection")
 	if scattered:
 		scatter_pickups()
 	var candidates := pickups.duplicate()
@@ -271,6 +278,7 @@ func configure_altar(altar: CHANCE_ALTAR, kind: String) -> void:
 		"Curses": altar.set_script(CURSES)
 		"Purification": altar.set_script(PURIFICATION)
 		"Reroll": altar.set_script(REROLL_ALTAR)
+		"Perfection": altar.set_script(PERFECTION)
 		"Wishes":
 			altar.set_script(WISHES)
 			wishes_altar_present = true
@@ -354,14 +362,19 @@ func place_altars(count: int) -> void:
 		var tile := gem.get_parent() as Node3D
 		pickups.erase(gem)
 		gem.free()
-		var altar := CHANCE_ALTAR.new()
-		altar.name = "Altar"
-		altar.position.x = 2.5 * TILE_FOOT.x
-		tile.add_child(altar)
-		slab(altar, 0.0, 0.0, WALK_Y + 3.7, 0.45, 0.45, 3.7)
-		altar.get_child(0).get_child(1).material_override = placeholder_material(null, Color.WHITE)
-		altars.append(altar)
+		make_altar(tile, Vector3.RIGHT * 2.5 * TILE_FOOT.x)
 	junction_centers.clear()
+
+
+func make_altar(tile: Node3D, at: Vector3) -> CHANCE_ALTAR:
+	var altar := CHANCE_ALTAR.new()
+	altar.name = "Altar"
+	altar.position = at
+	tile.add_child(altar)
+	slab(altar, 0.0, 0.0, WALK_Y + 3.7, 0.45, 0.45, 3.7)
+	altar.get_child(0).get_child(1).material_override = placeholder_material(null, Color.WHITE)
+	altars.append(altar)
+	return altar
 
 
 func distribute_budget(total: int, junctions: Array[int]) -> Array[int]:

@@ -146,6 +146,7 @@ func open_stage() -> void :
 			if upgrade_queue.is_empty():
 				advance_stage()
 				return
+			selections[&"upgrade_shop_opened"] = true
 			upgrade_queue.shuffle()
 			options.assign([draw_upgrade(), {"id": &"continue", "title": "Continue"}, draw_upgrade()])
 		_:
