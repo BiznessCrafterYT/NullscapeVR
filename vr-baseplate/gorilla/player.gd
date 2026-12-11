@@ -126,11 +126,13 @@ func step_charged_boost(delta: float, pressed: bool, aimed: bool, b_held: bool, 
 	return true
 
 
-const ICE_DECELERATION := 1.0
+const ICE_DECELERATION := 8.0
+const SKATES_DECELERATION := 40.0
 const ICE_JUMP_HEIGHT := 0.5
 const SKATES_JUMP_HEIGHT := 0.9
 var ice_skates_equipped := false
 var ice_push_speed_scale := 1.0
+var previous_hand_heights := Vector2.ZERO
 var hand_on_ice := false
 var floor_on_ice := false
 
@@ -153,12 +155,15 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 	var was_grounded := player.is_on_floor()
 	if not was_grounded:
 		player.velocity += Vector3.DOWN * delta * 9.8 * gravity_scale
+	var heights := local_hand_heights()
+	var downward_stroke := previous_hand_heights - heights
+	previous_hand_heights = heights
 	var had_patch_contact:= patch_contact
 	var had_ground_hand_contact:= ground_hand_contact
 	move_followers(true, delta)
 	var on_ice := hand_on_ice or (was_grounded and floor_on_ice)
 	if on_ice:
-		apply_ice_traction(delta, player.get_floor_angle() if was_grounded else 0.0)
+		apply_ice_traction(delta)
 	elif was_grounded:
 		player.velocity *= 1 - (drag * delta * (1 - player.get_floor_angle()))
 	if ground_hand_contact and not had_ground_hand_contact:
@@ -186,7 +191,14 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 	elif is_left_hand_colliding or is_right_hand_colliding:
 		ice_push_speed_scale = ice_jump_speed_scale() if on_ice else 1.0
 		if on_ice:
-			var push_up: float = maxf(0.0, movement.y / delta) * ice_push_speed_scale
+			var push_distance := maxf(0.0, movement.y)
+			if ice_skates_equipped:
+				# A planted hand can remain below the ice during a slide. Only a downward stroke can launch.
+				var stroke := (downward_stroke.x if is_left_hand_colliding else 0.0) + (downward_stroke.y if is_right_hand_colliding else 0.0)
+				if is_left_hand_colliding and is_right_hand_colliding:
+					stroke *= 0.5
+				push_distance = minf(push_distance, maxf(0.0, stroke))
+			var push_up := push_distance / delta * ice_push_speed_scale
 			if push_up > player.velocity.y:
 				player.velocity.y = push_up
 				sampled_push_scale = ice_push_speed_scale
@@ -197,8 +209,9 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 		if had_patch_contact:
 			player.velocity = air_jump_velocity(patch_push)
 		elif ice_push_speed_scale < 1.0 or on_ice:
-			var launch_scale := ice_jump_speed_scale() if on_ice else ice_push_speed_scale
-			player.velocity.y = maxf(player.velocity.y, release_velocity(launch_scale).y)
+			if not ice_skates_equipped:
+				var launch_scale := ice_jump_speed_scale() if on_ice else ice_push_speed_scale
+				player.velocity.y = maxf(player.velocity.y, release_velocity(launch_scale).y)
 		else:
 			player.velocity = release_velocity()
 		if had_ground_hand_contact and player.velocity.y > 0.0:
@@ -265,15 +278,14 @@ func ice_jump_speed_scale() -> float:
 	return sqrt(SKATES_JUMP_HEIGHT if ice_skates_equipped else ICE_JUMP_HEIGHT)
 
 
-func apply_ice_traction(delta: float, floor_angle: float) -> void:
+func local_hand_heights() -> Vector2:
+	return Vector2(player.to_local(left_hand.global_position).y, player.to_local(right_hand.global_position).y)
+
+
+func apply_ice_traction(delta: float) -> void:
 	var horizontal := Vector2(player.velocity.x, player.velocity.z)
-	if ice_skates_equipped:
-		var traction := drag * (1.0 - floor_angle)
-		if hand_on_ice:
-			traction *= 0.5
-		horizontal *= maxf(0.0, 1.0 - traction * delta)
-	else:
-		horizontal = horizontal.move_toward(Vector2.ZERO, ICE_DECELERATION * delta)
+	var deceleration := SKATES_DECELERATION if ice_skates_equipped else ICE_DECELERATION
+	horizontal = horizontal.move_toward(Vector2.ZERO, deceleration * delta)
 	player.velocity.x = horizontal.x
 	player.velocity.z = horizontal.y
 
@@ -388,6 +400,7 @@ func air_jump_velocity(push: Vector3) -> Vector3:
 	return result
 
 func init() -> void :
+	previous_hand_heights = local_hand_heights()
 	for i in range(velocity_history_size):
 		velocity_history.append(Vector3.ZERO)
 	previous_position = player.global_position

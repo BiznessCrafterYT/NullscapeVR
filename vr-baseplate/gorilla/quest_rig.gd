@@ -24,6 +24,7 @@ func reset_motion() -> void :
 	floor_on_ice = false
 	hand_on_ice = false
 	ice_push_speed_scale = 1.0
+	previous_hand_heights = local_hand_heights()
 	pad_quick_drop = false
 	hand_release_time = 0.0
 	charge_button = 0
@@ -70,6 +71,7 @@ func step(delta: float, quick_drop: bool = false, forward_boost: bool = false, f
 		var active: bool = not lost_hands[i] and controller.get_is_active() and pose != null and pose.tracking_confidence != XRPose.XR_TRACKING_CONFIDENCE_NONE
 		if active and not tracked[i]:
 			follower.global_position = target.global_position
+			previous_hand_heights[i] = player.to_local(target.global_position).y
 		follower.collision_mask = 1 if active else 0
 		tracked[i] = active
 		var gripping := controller.get_is_active() and controller.get_float(&"grip") >= 0.65

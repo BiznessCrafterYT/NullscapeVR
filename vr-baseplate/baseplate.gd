@@ -83,7 +83,7 @@ const TRAVERSAL_UPGRADES := {
 	&"radar_tripmines": {"title": "Radar Module: Tripmines", "detail": "Marks Trihs through walls", "cost": 300},
 	&"radar_instruments": {"title": "Radar Module: Instruments", "detail": "Marks Cadence’s instruments every 12 s", "minimum": 15, "cost": 750},
 	&"helmet": {"title": "Helmet", "detail": "Redirects Bonk upward · Quick Drop clears Bonk", "minimum": 8, "cost": 325, "icon": preload("res://icons/Helmet.png")},
-	&"ice_skates": {"title": "Ice Skates", "detail": "90% jump height on ice · normal body friction · half friction for hands", "minimum": 8, "cost": 325},
+	&"ice_skates": {"title": "Ice Skates", "detail": "90% jump height on ice · 40 m/s² ice deceleration", "minimum": 8, "cost": 325},
 	&"larger_grapple_points": {"title": "Larger Grapple Points", "detail": "Grapple Points are 25% bigger", "minimum": 13, "cost": 300, "icon": preload("res://icons/LargerGrapplePoints.png")},
 	&"grapple_point": {"title": "Grapple Points", "detail": "Touch to launch 12 m up · steer up to 30°", "icon": preload("res://icons/GrapplePoints.png")},
 	&"tria_orb": {"title": "Tria Orbs", "detail": "Grip inside an orb to make temporary solid ground", "icon": preload("res://icons/TriaOrbs.png")},
@@ -221,9 +221,8 @@ var infinite_gihconomy := false
 const DEBUG_ALTARS := ["None", "Chance", "Purgatory", "Echo", "Chaos", "Protection", "Duality", "Passage", "Curses", "Purification"]
 var debug_altar := 0
 var debug_level := 1
-const AIR_STRAFE_ACCELERATION_STEP := 5
-const AIR_STRAFE_ACCELERATION_MAX := 50
-var air_strafe_acceleration := AIR_STRAFE_ACCELERATION_STEP
+const GRACE_WINGS_ACCELERATION := 15.0
+const AIR_STRAFE_ACCELERATION := 1.5
 var forced_altar := ""
 var jackpot_curse:= false
 var more_trihs:= 0
@@ -545,7 +544,7 @@ func update_player_menu(stick: Vector2, confirm: bool) -> void :
 			if classes_open:
 				class_cursor = clampi(class_cursor + (-1 if axis > 0 else 1), 0, MENU_CLASSES.size() - 1)
 			else:
-				menu_row = clampi(menu_row + (-1 if axis > 0 else 1), 0, 6)
+				menu_row = clampi(menu_row + (-1 if axis > 0 else 1), 0, 5)
 		elif absi(axis) == 1 and not classes_open:
 			if menu_row == 0:
 				set_alternate_colors(axis > 0)
@@ -558,9 +557,6 @@ func update_player_menu(stick: Vector2, confirm: bool) -> void :
 				debug_altar = posmod(debug_altar + axis, DEBUG_ALTARS.size())
 			elif menu_row == 5:
 				debug_level = clampi(debug_level + axis, 1, maxi(level_number, 60))
-			elif menu_row == 6:
-				air_strafe_acceleration = clampi(air_strafe_acceleration + axis * AIR_STRAFE_ACCELERATION_STEP,
-					AIR_STRAFE_ACCELERATION_STEP, AIR_STRAFE_ACCELERATION_MAX)
 		menu_axis_held = axis
 	if confirm and menu_row == 2:
 		if classes_open:
@@ -589,7 +585,6 @@ func refresh_menu() -> void :
 		"Infinite Gihconomy   " + ("On" if infinite_gihconomy else "Off"),
 		"Force an Altar   ‹ %s ›" % DEBUG_ALTARS[debug_altar],
 		"Skip to Level   ‹ %d ›" % debug_level,
-		"Grace Wings Acceleration   ‹ %d m/s² ›" % air_strafe_acceleration,
 	]
 	for index in debug_options.size():
 		menu_panel.text += "\n%s%s" % ["› " if menu_row == index + 3 else "", debug_options[index]]
@@ -3056,7 +3051,7 @@ func update_wing_momentum(delta: float, medal_blocks_abilities: bool) -> void:
 	var horizontal := Vector2(rig.velocity.x, rig.velocity.z)
 	var look := -head.global_basis.z
 	var facing := Vector2(look.x, look.z)
-	var rate := float(air_strafe_acceleration) if wings_active else air_strafe_acceleration * 0.1
+	var rate := GRACE_WINGS_ACCELERATION if wings_active else AIR_STRAFE_ACCELERATION
 	horizontal = steer_horizontal_velocity(horizontal, facing, rate * delta, air_brake == AirBrake.BRAKING)
 	if air_brake == AirBrake.RECOVERING and (is_zero_approx(air_strafe_speed_limit) or (
 			not facing.is_zero_approx() and horizontal.is_equal_approx(facing.normalized() * air_strafe_speed_limit))):
