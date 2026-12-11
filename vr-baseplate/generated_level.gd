@@ -69,6 +69,8 @@ var gih_tile_count := 6
 var scattered := false
 const DUALITY := preload("res://duality_altar.gd")
 const PROTECTION := preload("res://protection_altar.gd")
+const REROLL_ALTAR := preload("res://reroll_altar.gd")
+const WISHES := preload("res://wishes_altar.gd")
 const CHAOS := preload("res://chaos_altar.gd")
 const ECHO := preload("res://echo_altar.gd")
 const PURGATORY := preload("res://purgatory_altar.gd")
@@ -79,6 +81,8 @@ var echo_allowed := false
 var duality_eligible := false
 var delusions_available := false
 var wishes_altar_present := false
+var wishes_spawn_weight := 0.0
+var reroll_allowed := false
 var protection_allowed := false
 var protection: PROTECTION
 var purgatory_allowed := false
@@ -215,6 +219,10 @@ func eligible_altar_types() -> Array[String]:
 		kinds.append("Duality")
 	if level_number >= CURSES.FIRST_LEVEL:
 		kinds.append("Curses")
+	if reroll_allowed and level_number >= REROLL_ALTAR.FIRST_LEVEL:
+		kinds.append("Reroll")
+	if wishes_spawn_weight > 0.0 and level_number >= WISHES.FIRST_LEVEL:
+		kinds.append("Wishes")
 	return kinds
 
 
@@ -226,14 +234,22 @@ func configure_altars() -> void:
 		configure_altar(slots.pop_back(), "Purgatory")
 	if purification_allowed and not slots.is_empty():
 		configure_altar(slots.pop_back(), "Purification")
-	if forced_altar not in ["", "None", "Purgatory", "Purification"] and not slots.is_empty():
+	if wishes_altar_present:
+		configure_altar(slots.pop_back(), "Wishes")
+		kinds.erase("Wishes")
+	if has_forced_altar_slot() and not slots.is_empty():
 		configure_altar(slots.pop_back(), forced_altar)
-		if forced_altar in ["Protection", "Chaos", "Duality", "Curses"]:
+		if forced_altar in ["Protection", "Chaos", "Duality", "Curses", "Reroll", "Wishes"]:
 			kinds.erase(forced_altar)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = randi()
 	for altar in slots:
-		var kind: String = kinds.pick_random()
+		var weights := PackedFloat32Array()
+		for kind in kinds:
+			weights.append(0.2 if kind == "Chaos" else (wishes_spawn_weight if kind == "Wishes" else 1.0))
+		var kind: String = kinds[rng.rand_weighted(weights)]
 		configure_altar(altar, kind)
-		if kind in ["Protection", "Chaos", "Duality", "Curses"]:
+		if kind in ["Protection", "Chaos", "Duality", "Curses", "Reroll", "Wishes"]:
 			kinds.erase(kind)
 
 
@@ -254,6 +270,10 @@ func configure_altar(altar: CHANCE_ALTAR, kind: String) -> void:
 		"Duality": altar.set_script(DUALITY)
 		"Curses": altar.set_script(CURSES)
 		"Purification": altar.set_script(PURIFICATION)
+		"Reroll": altar.set_script(REROLL_ALTAR)
+		"Wishes":
+			altar.set_script(WISHES)
+			wishes_altar_present = true
 	altar.setup()
 
 
@@ -315,9 +335,17 @@ func install_spawn_emblem() -> void:
 	$Chunks/SpawnPlatform.add_child(emblem)
 
 
+func has_forced_altar_slot() -> bool:
+	if forced_altar == "Wishes":
+		return not wishes_altar_present and "Wishes" in eligible_altar_types()
+	if forced_altar == "Reroll":
+		return "Reroll" in eligible_altar_types()
+	return forced_altar not in ["", "None", "Purgatory", "Purification"]
+
+
 func altar_slot_count() -> int:
-	var forced_slot := forced_altar not in ["", "None", "Purgatory", "Purification"]
-	return maxi(altar_count, int(purgatory_allowed) + int(purification_allowed) + int(forced_slot))
+	return maxi(altar_count, int(purgatory_allowed) + int(purification_allowed)
+		+ int(wishes_altar_present) + int(has_forced_altar_slot()))
 
 
 func place_altars(count: int) -> void:

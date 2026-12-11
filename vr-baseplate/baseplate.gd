@@ -24,6 +24,8 @@ var duality_pending: StringName = &""
 var duality_next_level := DUALITY.FIRST_LEVEL
 var duality_activated_level := 0
 const PROTECTION := preload("res://protection_altar.gd")
+const REROLL_ALTAR := preload("res://reroll_altar.gd")
+const WISHES := preload("res://wishes_altar.gd")
 const CHAOS := preload("res://chaos_altar.gd")
 const PASSAGE := preload("res://passage_altar.gd")
 const ECHO := preload("res://echo_altar.gd")
@@ -110,8 +112,11 @@ var shields:= 0
 var hand_shields := [0, 0]
 var hand_shield_invincibility := [0.0, 0.0]
 var level_start_golden_gihs := 0
-# Class and Wish systems can update these when implemented.
 var wish_charges := 0
+var wishes_available_next_level := false
+var wishes_activated := false
+var wishes_blocked_through := 0
+var free_reroll_shops := 0
 var spirit_form_active := false
 var shield_invincibility:= 0.0
 var shield_shells: Array[MeshInstance3D] = []
@@ -218,7 +223,7 @@ var concussion_material: ShaderMaterial
 var odds_curse: Dictionary = {}
 var chaos_pending: StringName = &""
 var infinite_gihconomy := false
-const DEBUG_ALTARS := ["None", "Chance", "Purgatory", "Echo", "Chaos", "Protection", "Duality", "Passage", "Curses", "Purification"]
+const DEBUG_ALTARS := ["None", "Chance", "Purgatory", "Echo", "Chaos", "Protection", "Duality", "Passage", "Curses", "Purification", "Reroll", "Wishes"]
 var debug_altar := 0
 var debug_level := 1
 const GRACE_WINGS_ACCELERATION := 15.0
@@ -464,8 +469,7 @@ func _physics_process(delta: float) -> void :
 	var left:= hands[0]
 	var x_pressed: bool = left.is_button_pressed(&"ax_button")
 	var medal_blocks_abilities := update_medal_grab(delta)
-	var wish_pressed := not medal_blocks_abilities and x_pressed and not x_held and altar_accepts_wish(nearby_altar) and not menu_panel.visible
-	var aimed_boost := x_pressed and not x_held and not wish_pressed and booster_upgrades.has(&"shark_tail")
+	var aimed_boost := x_pressed and not x_held and booster_upgrades.has(&"shark_tail")
 	x_held = x_pressed
 	var menu_pressed:= left.is_button_pressed(&"menu_button")
 	var menu_edge:= menu_pressed and not menu_held
@@ -522,7 +526,7 @@ func _physics_process(delta: float) -> void :
 			if death_black_remaining > 0.0:
 				return
 		var y_pressed: bool = left.is_button_pressed(&"by_button")
-		update_altar(delta, not medal_blocks_abilities and y_pressed and not altar_button_held and not menu_panel.visible, wish_pressed)
+		update_altar(delta, not medal_blocks_abilities and y_pressed and not altar_button_held and not menu_panel.visible)
 		altar_button_held = y_pressed
 		update_level(delta)
 		if port.has_ground_contact() or rig.velocity.y >= 0.0:
@@ -787,8 +791,11 @@ func intermission_stages() -> Array[Dictionary]:
 	if level_number >= PROGRESSION.CURSE_SHOPS:
 		stages.append({"kind": &"empty_intermission", "title": "Intermission",
 			"pool": [{"id": &"continue", "title": "Continue"}]})
+	var has_chaos_shop := stages.any(func(stage): return stage.kind == &"chaos")
 	for stage in stages:
 		stage.enemy_counts = enemy_counts.duplicate()
+		stage.free_rerolls = free_reroll_shops > 0 and (stage.kind == &"chaos" if has_chaos_shop
+			else stage.kind in [&"curse", &"greater", &"medal_curse"])
 	return stages
 
 
@@ -1199,6 +1206,10 @@ func enter_level() -> void :
 	geometry.protection_allowed = level_number >= PROTECTION.FIRST_LEVEL
 	geometry.purgatory_allowed = level_number >= PURGATORY.FIRST_LEVEL and level_number > purgatory_blocked_through
 	geometry.purification_allowed = level_number >= PURIFICATION.FIRST_LEVEL and level_number > purification_blocked_through
+	geometry.reroll_allowed = rerolls[&"curse"] >= REROLL_ALTAR.COST
+	geometry.wishes_altar_present = wishes_available_next_level
+	if level_number > wishes_blocked_through:
+		geometry.wishes_spawn_weight = 0.04 if wishes_activated else 0.2
 	geometry.altar_count = CHANCE_ALTAR.slots_for_level(level_number)
 	geometry.forced_altar = forced_altar
 	forced_altar = ""
@@ -1244,6 +1255,7 @@ func enter_level() -> void :
 	geometry.trih_multiplier = (1 << more_trihs) if level_number >= PROGRESSION.TRIPMINES else 0
 	geometry.trih_scale = 1.3 if bigger_trihs else 1.0
 	add_child(geometry)
+	wishes_available_next_level = geometry.wishes_altar_present
 	if traversal_upgrades.has(&"radar"):
 		radar = RADAR.new()
 		geometry.add_child(radar)
@@ -1391,6 +1403,8 @@ func activate_purgatory(altar: PURGATORY, echoed := false, wished := false) -> v
 		nearby_altar = null
 	$SoundEffects.play_cue(&"altar_activate")
 	if greed:
+		if wished:
+			wish_charges -= 1
 		altar_popup.text = apply_greed(wished)
 	else:
 		purgatory_blocked_through = level_number + 3
@@ -1429,7 +1443,44 @@ func altar_curse_pool() -> Array[Dictionary]:
 
 
 func altar_accepts_wish(altar: CHANCE_ALTAR) -> bool:
-	return altar is CHAOS or altar is PURIFICATION or altar is CURSES or (altar is ECHO and previous_altar == &"Curses")
+	if altar is ECHO:
+		return previous_altar in [&"Chance", &"Greed", &"Curses", &"Passage"]
+	if altar is PURGATORY:
+		return altar.phase == PURGATORY.Phase.GREED
+	return altar is CHAOS or altar is PURIFICATION or altar is CURSES or altar is REROLL_ALTAR or altar is PASSAGE
+
+
+func activate_reroll_altar(altar: REROLL_ALTAR, wished: bool) -> void:
+	if wished or rerolls[&"curse"] >= REROLL_ALTAR.COST:
+		if wished:
+			wish_charges -= 1
+		else:
+			rerolls[&"curse"] -= REROLL_ALTAR.COST
+		free_reroll_shops += 1
+		altar.consume()
+		nearby_altar = null
+		$SoundEffects.play_cue(&"altar_activate")
+		altar_popup.text = "Unlimited rerolls at your next Curse or Chaos shop"
+	else:
+		altar_popup.text = "Requires %d Curse rerolls" % REROLL_ALTAR.COST
+	altar_result_time = ALTAR_POPUP_SECONDS
+	altar_popup.show()
+	refresh_wrists()
+
+
+func activate_wishes_altar(altar: WISHES) -> void:
+	var granted := 1 if wishes_activated else 3
+	wish_charges += granted
+	wishes_activated = true
+	wishes_available_next_level = false
+	wishes_blocked_through = level_number + WISHES.COOLDOWN
+	altar.consume()
+	nearby_altar = null
+	$SoundEffects.play_cue(&"altar_activate")
+	altar_popup.text = "Granted %d %s" % [granted, "Wish" if granted == 1 else "Wishes"]
+	altar_result_time = ALTAR_POPUP_SECONDS
+	altar_popup.show()
+	refresh_wrists()
 
 
 func activate_curse_altar(altar: CHANCE_ALTAR, wished: bool) -> void:
@@ -1438,6 +1489,8 @@ func activate_curse_altar(altar: CHANCE_ALTAR, wished: bool) -> void:
 		altar_popup.text = "No eligible curses available"
 	else:
 		var offer: Dictionary = pool.pick_random()
+		if wished:
+			wish_charges -= 1
 		save_permanent_curse_state()
 		var reward := {"id": &"" if wished else offer.id, "title": "" if wished else offer.title,
 			"start_level": level_number, "end_level": level_number + CURSES.REWARD_LEVELS}
@@ -1688,6 +1741,8 @@ func activate_purification(altar: PURIFICATION, wished: bool) -> void:
 	var enemy_pool := available_enemies(true).filter(func(option):
 		return enemy_counts[option.id] < PURIFICATION_HARD_CAPS.get(option.id, INF) \
 			and encounter_can_spawn(option.id))
+	if wished:
+		wish_charges -= 1
 	purification_pending = true
 	purification_wished = wished
 	purification_blocked_through = level_number + PURIFICATION.COOLDOWN_LEVELS
@@ -1720,8 +1775,11 @@ func activate_echo(altar: ECHO, wished := false) -> void:
 		return
 	$SoundEffects.play_cue(&"altar_activate")
 	match target:
-		&"Greed": altar_popup.text = apply_greed(wished)
-		&"Passage": show_passage_result(altar.global_position)
+		&"Greed":
+			if wished:
+				wish_charges -= 1
+			altar_popup.text = apply_greed(wished)
+		&"Passage": show_passage_result(altar.global_position, wished)
 		&"Echo": altar_popup.text = "Infinite Feedback Loop"
 		&"Protection":
 			grant_shield()
@@ -2190,7 +2248,7 @@ func chance_effects() -> Array[StringName]:
 	return effects
 
 
-func update_altar(delta: float, pressed: bool, wished := false) -> void :
+func update_altar(delta: float, pressed: bool) -> void :
 	shield_invincibility = maxf(0.0, shield_invincibility - delta)
 	for i in 2:
 		hand_shield_invincibility[i] = maxf(0.0, hand_shield_invincibility[i] - delta)
@@ -2202,25 +2260,23 @@ func update_altar(delta: float, pressed: bool, wished := false) -> void :
 		if altar.can_activate() and distance <= best:
 			best = distance
 			nearby_altar = altar
-	if wished and altar_accepts_wish(nearby_altar):
-		if nearby_altar is CHAOS:
-			activate_chaos(nearby_altar, true)
-		elif nearby_altar is ECHO:
-			activate_echo(nearby_altar, true)
-		elif nearby_altar is PURIFICATION:
-			activate_purification(nearby_altar, true)
-		else:
-			activate_curse_altar(nearby_altar, true)
-	elif pressed and nearby_altar:
-		var altar:= nearby_altar
+	if pressed and nearby_altar:
+		var altar := nearby_altar
+		var wished := wish_charges > 0 and altar_accepts_wish(altar)
+		if altar is WISHES:
+			activate_wishes_altar(altar)
+			return
+		if altar is REROLL_ALTAR:
+			activate_reroll_altar(altar, wished)
+			return
 		if altar is CHAOS:
-			activate_chaos(altar)
+			activate_chaos(altar, wished)
 			return
 		if altar is PURIFICATION:
-			activate_purification(altar, false)
+			activate_purification(altar, wished)
 			return
 		if altar is CURSES:
-			activate_curse_altar(altar, false)
+			activate_curse_altar(altar, wished)
 			return
 		if altar is DUALITY:
 			activate_duality(altar)
@@ -2229,33 +2285,36 @@ func update_altar(delta: float, pressed: bool, wished := false) -> void :
 			activate_protection(altar)
 			return
 		if altar is ECHO:
-			activate_echo(altar)
+			activate_echo(altar, wished)
 			return
 		if altar is PASSAGE:
 			altar.consume()
 			nearby_altar = null
 			previous_altar = &"Passage"
 			$SoundEffects.play_cue(&"altar_activate")
-			show_passage_result(altar.global_position)
+			show_passage_result(altar.global_position, wished)
 			altar_result_time = ALTAR_POPUP_SECONDS
 			altar_popup.show()
 			refresh_wrists()
 			return
 		if altar is PURGATORY:
-			activate_purgatory(altar)
+			activate_purgatory(altar, false, wished)
 			return
 		altar.consume()
 		nearby_altar = null
 		previous_altar = &"Chance"
-		roll_chance("Altar of Chance", altar.global_position, altar.get_parent())
+		roll_chance("Altar of Chance", altar.global_position, altar.get_parent(), wish_charges > 0)
 	elif nearby_altar != previous:
 		refresh_wrists()
 
 
-func show_passage_result(altar_position: Vector3) -> void:
-	guardian_enraged = true
-	for guardian in guardians:
-		guardian.enrage()
+func show_passage_result(altar_position: Vector3, wished := false) -> void:
+	if wished:
+		wish_charges -= 1
+	else:
+		guardian_enraged = true
+		for guardian in guardians:
+			guardian.enrage()
 	var count: int = geometry.generate_passage(altar_position)
 	altar_popup.text = "Altar of Passage · %d extra tiles" % count
 
@@ -2309,6 +2368,8 @@ func activate_protection(altar: PROTECTION) -> void:
 func activate_chaos(altar: CHAOS, wished := false) -> void:
 	altar.consume()
 	nearby_altar = null
+	if wished:
+		wish_charges -= 1
 	chaos_pending = &"wish" if wished else &"chaos"
 	# Keep the previous echoable altar as Echo's target.
 	$SoundEffects.play_cue(&"chaos_altar_activate")
@@ -2321,7 +2382,10 @@ func activate_chaos(altar: CHAOS, wished := false) -> void:
 func roll_chance(title: String, origin: Vector3, source_tile: Node3D = null, wished := false) -> void :
 	$SoundEffects.play_cue(&"altar_activate")
 	var results := PackedStringArray()
-	for effect in pick_chance_effects():
+	var effects := pick_chance_effects()
+	if wished and effects.any(func(effect): return effect in NEGATIVE_CHANCE_EFFECTS):
+		wish_charges -= 1
+	for effect in effects:
 		var negative := effect in NEGATIVE_CHANCE_EFFECTS
 		results.append("Wish negated the negative effect" if wished and negative else apply_chance_effect(effect, origin, source_tile))
 	altar_popup.text = title + "\n" + "\n".join(results)
@@ -2547,6 +2611,7 @@ func make_intermission(lobby:= false, game_over:= false) -> void :
 		geometry.add_child(intermission_shop)
 		intermission_shop.upgrade_requested.connect(buy_upgrade)
 		intermission_shop.rerolled.connect(spend_reroll)
+		intermission_shop.free_reroll_shop_completed.connect(func(): free_reroll_shops -= 1)
 		intermission_shop.option_picked.connect(play_shop_pick)
 		intermission_shop.medal_curse_picked.connect(accept_medal_curse)
 		intermission_shop.purification_picked.connect(accept_purification)
@@ -2911,6 +2976,10 @@ func reset_after_death() -> void :
 	duality_next_level = DUALITY.FIRST_LEVEL
 	duality_activated_level = 0
 	wish_charges = 0
+	wishes_available_next_level = false
+	wishes_activated = false
+	wishes_blocked_through = 0
+	free_reroll_shops = 0
 	spirit_form_active = false
 	chaos_pending = &""
 	forced_altar = ""
@@ -3690,7 +3759,13 @@ func refresh_wrists() -> void :
 			title += " · 1 Wish for Clarity"
 		if nearby_altar is PROTECTION:
 			title += " · " + ("1 Wish" if wish_charges > 0 else "%d Golden Gihs" % PROTECTION.price(level_start_golden_gihs, level_number))
-		readout += "\n" + title + (" · Y to activate · X to Wish" if altar_accepts_wish(nearby_altar) else " · Y to activate")
+		if nearby_altar is REROLL_ALTAR:
+			title += " · " + ("1 Wish" if wish_charges > 0 else "%d Curse rerolls" % REROLL_ALTAR.COST)
+		elif wish_charges > 0 and altar_accepts_wish(nearby_altar):
+			title += " · Uses 1 Wish"
+		readout += "\n" + title + " · Y to activate"
+	if wish_charges > 0:
+		readout += "\nWishes  %d" % wish_charges
 	gih_wrist.text = readout
 
 

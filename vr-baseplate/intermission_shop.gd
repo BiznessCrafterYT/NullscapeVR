@@ -5,6 +5,7 @@ signal option_picked(kind: StringName)
 signal medal_curse_picked(id: StringName)
 signal purification_picked(id: StringName)
 signal rerolled(kind: StringName)
+signal free_reroll_shop_completed
 signal finished(selections: Dictionary)
 
 const BUTTON_SIZE:= Vector3(0.54, 0.045, 0.46)
@@ -245,7 +246,7 @@ func draw_upgrade() -> Dictionary:
 
 
 func can_reroll(kind: StringName) -> bool:
-	if kind == &"purification":
+	if stages[stage_index].get("free_rerolls", false) or kind == &"purification":
 		return true
 	return not upgrade_queue.is_empty() if kind == &"shop" else rerolls.get(kind, 0) > 0
 
@@ -258,7 +259,17 @@ func reroll() -> void :
 	var stage: Dictionary = stages[stage_index]
 	if not can_reroll(stage.kind):
 		return
-	if stage.kind == &"shop":
+	if stage.get("free_rerolls", false):
+		var pool := eligible_choices(stage)
+		var previous := options.map(func(option): return option.get("id"))
+		if stage.kind in [&"chaos", &"medal_curse"]:
+			pool.shuffle()
+			var fresh := pool.filter(func(option): return option.id not in previous)
+			var repeats := pool.filter(func(option): return option.id in previous)
+			options.assign((fresh + repeats).slice(0, 3))
+		else:
+			roll_choices(pool, previous)
+	elif stage.kind == &"shop":
 		options[0] = draw_upgrade()
 		options[2] = draw_upgrade()
 	elif stage.kind == &"purification":
@@ -311,6 +322,10 @@ func select(index: int) -> void :
 			medal_curse_picked.emit(option.id)
 		else:
 			option_picked.emit(option.get("category", kind))
+	if stages[stage_index].get("free_rerolls", false):
+		for stage in stages:
+			stage.free_rerolls = false
+		free_reroll_shop_completed.emit()
 	confirming = true
 	for slot in options.size():
 		if slot != index:
@@ -333,10 +348,11 @@ func advance_stage() -> void :
 
 func refresh() -> void :
 	var stage: Dictionary = stages[stage_index]
-	var show_reroll: bool = not confirming and stage.kind in [&"shop", &"enemy", &"curse", &"delusion", &"purification"]
+	var unlimited: bool = stage.get("free_rerolls", false) or stage.kind == &"purification"
+	var show_reroll: bool = not confirming and (unlimited or stage.kind in [&"shop", &"enemy", &"curse", &"delusion"])
 	var enabled_reroll:= show_reroll and can_reroll(stage.kind)
 	var reroll_text:= "Reroll"
-	if stage.kind == &"purification":
+	if unlimited:
 		reroll_text += " · ∞"
 	elif stage.kind != &"shop":
 		reroll_text += " · %d" % rerolls.get(stage.kind, 0)
