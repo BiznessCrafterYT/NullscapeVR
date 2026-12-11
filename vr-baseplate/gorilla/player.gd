@@ -130,9 +130,12 @@ const ICE_DECELERATION := 8.0
 const SKATES_DECELERATION := 40.0
 const ICE_JUMP_HEIGHT := 0.5
 const SKATES_JUMP_HEIGHT := 0.9
+const ICE_PUSH_TRANSFER := 0.2
+const SKATES_PUSH_TRANSFER := 0.8
 var ice_skates_equipped := false
 var ice_push_speed_scale := 1.0
-var previous_hand_heights := Vector2.ZERO
+var previous_hand_positions := PackedVector3Array()
+var ice_push_transferred := false
 var hand_on_ice := false
 var floor_on_ice := false
 
@@ -155,16 +158,15 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 	var was_grounded := player.is_on_floor()
 	if not was_grounded:
 		player.velocity += Vector3.DOWN * delta * 9.8 * gravity_scale
-	var heights := local_hand_heights()
-	var downward_stroke := previous_hand_heights - heights
-	previous_hand_heights = heights
+	var hand_positions := local_hand_positions()
+	var left_stroke := previous_hand_positions[0] - hand_positions[0]
+	var right_stroke := previous_hand_positions[1] - hand_positions[1]
+	previous_hand_positions = hand_positions
 	var had_patch_contact:= patch_contact
 	var had_ground_hand_contact:= ground_hand_contact
 	move_followers(true, delta)
 	var on_ice := hand_on_ice or (was_grounded and floor_on_ice)
-	if on_ice:
-		apply_ice_traction(delta)
-	elif was_grounded:
+	if not on_ice and was_grounded:
 		player.velocity *= 1 - (drag * delta * (1 - player.get_floor_angle()))
 	if ground_hand_contact and not had_ground_hand_contact:
 		recharge_air_abilities()
@@ -178,6 +180,9 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 	else:
 		movement = (left_hand_velocity if is_left_hand_colliding else Vector3.ZERO) + (right_hand_velocity if is_right_hand_colliding else Vector3.ZERO)
 
+	if not on_ice or not ground_hand_contact:
+		ice_push_transferred = false
+	var ice_takeoff := false
 	var sampled_push_scale := 1.0
 	if bonked:
 		is_moving = false
@@ -191,17 +196,23 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 	elif is_left_hand_colliding or is_right_hand_colliding:
 		ice_push_speed_scale = ice_jump_speed_scale() if on_ice else 1.0
 		if on_ice:
+			var stroke := (left_stroke if is_left_hand_colliding else Vector3.ZERO) + (right_stroke if is_right_hand_colliding else Vector3.ZERO)
+			if is_left_hand_colliding and is_right_hand_colliding:
+				stroke *= 0.5
 			var push_distance := maxf(0.0, movement.y)
 			if ice_skates_equipped:
-				# A planted hand can remain below the ice during a slide. Only a downward stroke can launch.
-				var stroke := (downward_stroke.x if is_left_hand_colliding else 0.0) + (downward_stroke.y if is_right_hand_colliding else 0.0)
-				if is_left_hand_colliding and is_right_hand_colliding:
-					stroke *= 0.5
-				push_distance = minf(push_distance, maxf(0.0, stroke))
+				# Only a downward stroke can launch from a planted skate.
+				push_distance = minf(push_distance, maxf(0.0, stroke.y))
 			var push_up := push_distance / delta * ice_push_speed_scale
 			if push_up > player.velocity.y:
 				player.velocity.y = push_up
 				sampled_push_scale = ice_push_speed_scale
+				if ground_hand_contact and not ice_push_transferred and push_up > 0.0 and stroke.y > 0.0:
+					var transfer := SKATES_PUSH_TRANSFER if ice_skates_equipped else ICE_PUSH_TRANSFER
+					var impulse := player.global_basis * Vector3(stroke.x, 0.0, stroke.z) * (transfer / delta)
+					player.velocity += Vector3(impulse.x, 0.0, impulse.z)
+					ice_push_transferred = true
+					ice_takeoff = true
 		else:
 			player.velocity = movement / delta
 		is_moving = true
@@ -218,6 +229,9 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 			record_ground_jump(player.velocity)
 		ice_push_speed_scale = 1.0
 		is_moving = false
+
+	if on_ice and not ice_takeoff and not patch_contact:
+		apply_ice_traction(delta)
 
 	var takeoff_velocity:= player.velocity
 	quick_dropped = quick_drop and not bonked and not was_grounded and player.velocity.y > -10.0
@@ -278,8 +292,8 @@ func ice_jump_speed_scale() -> float:
 	return sqrt(SKATES_JUMP_HEIGHT if ice_skates_equipped else ICE_JUMP_HEIGHT)
 
 
-func local_hand_heights() -> Vector2:
-	return Vector2(player.to_local(left_hand.global_position).y, player.to_local(right_hand.global_position).y)
+func local_hand_positions() -> PackedVector3Array:
+	return PackedVector3Array([player.to_local(left_hand.global_position), player.to_local(right_hand.global_position)])
 
 
 func apply_ice_traction(delta: float) -> void:
@@ -400,7 +414,7 @@ func air_jump_velocity(push: Vector3) -> Vector3:
 	return result
 
 func init() -> void :
-	previous_hand_heights = local_hand_heights()
+	previous_hand_positions = local_hand_positions()
 	for i in range(velocity_history_size):
 		velocity_history.append(Vector3.ZERO)
 	previous_position = player.global_position
