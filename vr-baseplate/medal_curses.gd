@@ -31,10 +31,10 @@ func curse_payout(id: StringName) -> int:
 	return int(VALUES[id]) * (600 + total_curse_value) / 1500
 
 
-func choose(id: StringName, first_level: int) -> int:
+func choose(id: StringName, first_level: int, duration := DURATION) -> int:
 	var payout := curse_payout(id)
 	total_curse_value += VALUES[id]
-	active.append({"id": id, "end_level": first_level + DURATION})
+	active.append({"id": id, "end_level": first_level + duration})
 	return payout
 
 

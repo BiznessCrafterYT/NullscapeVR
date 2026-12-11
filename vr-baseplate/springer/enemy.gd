@@ -24,7 +24,7 @@ const MODEL_SCALE := BASE_WIDTH / MODEL_BASE_WIDTH
 
 var body_scale := 1.0
 var springloaded := false
-var horse_skipping := false
+var horse_skipping := 0
 var jump_speed := 1.0
 var idle_multiplier := 1.0
 var spots: Dictionary
@@ -156,7 +156,7 @@ func flight_speed() -> float:
 func idle_after(jump_count: int) -> float:
 	if not carried_instruments.is_empty():
 		return INSTRUMENT_IDLE
-	return (1.0 if horse_skipping and (jump_count + 1) % 3 == 0 else 3.0) * idle_multiplier
+	return (1.0 if (jump_count + 1) % 3 < horse_skipping else 3.0) * idle_multiplier
 
 
 func instrument_position(instrument: Node3D) -> Vector3:

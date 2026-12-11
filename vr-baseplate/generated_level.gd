@@ -84,6 +84,8 @@ var delusions_available := false
 var wishes_altar_present := false
 var wishes_spawn_weight := 0.0
 var reroll_allowed := false
+var curses_forced := false
+var vandalism := false
 var perfection_allowed := false
 var protection_allowed := false
 var protection: PROTECTION
@@ -219,12 +221,14 @@ func eligible_altar_types() -> Array[String]:
 	if level_number >= CHAOS.FIRST_LEVEL:
 		kinds.append("Chaos")
 	if echo_allowed:
-		kinds.append_array(["Echo", "Passage"])
+		kinds.append("Echo")
+		if not vandalism:
+			kinds.append("Passage")
 	if protection_allowed:
 		kinds.append("Protection")
 	if has_duality_slot():
 		kinds.append("Duality")
-	if level_number >= CURSES.FIRST_LEVEL:
+	if level_number >= CURSES.FIRST_LEVEL and not curses_forced:
 		kinds.append("Curses")
 	if reroll_allowed and level_number >= REROLL_ALTAR.FIRST_LEVEL:
 		kinds.append("Reroll")
@@ -241,6 +245,8 @@ func configure_altars() -> void:
 		configure_altar(slots.pop_back(), "Purgatory")
 	if purification_allowed and not slots.is_empty():
 		configure_altar(slots.pop_back(), "Purification")
+	if curses_forced and not slots.is_empty():
+		configure_altar(slots.pop_back(), "Curses")
 	if wishes_altar_present:
 		configure_altar(slots.pop_back(), "Wishes")
 		kinds.erase("Wishes")
@@ -344,6 +350,8 @@ func install_spawn_emblem() -> void:
 
 
 func has_forced_altar_slot() -> bool:
+	if (forced_altar == "Passage" and vandalism) or (forced_altar == "Curses" and curses_forced):
+		return false
 	if forced_altar == "Wishes":
 		return not wishes_altar_present and "Wishes" in eligible_altar_types()
 	if forced_altar == "Reroll":
@@ -353,7 +361,7 @@ func has_forced_altar_slot() -> bool:
 
 func altar_slot_count() -> int:
 	return maxi(altar_count, int(purgatory_allowed) + int(purification_allowed)
-		+ int(wishes_altar_present) + int(has_forced_altar_slot()))
+		+ int(wishes_altar_present) + int(curses_forced) + int(has_forced_altar_slot()))
 
 
 func place_altars(count: int) -> void:
@@ -1704,7 +1712,7 @@ func advance_collapse(delta: float) -> void:
 	while collapse_index < collapse_queue.size() and collapse_queue[collapse_index].at <= collapse_clock:
 		var entry := collapse_queue[collapse_index]
 		collapse_index += 1
-		if instrument_holds.has(entry.tile):
+		if instrument_holds.has(entry.tile) and not entry.get("vandalism", false):
 			held_collapses[entry.tile] = entry
 		else:
 			start_collapse_warning(entry)
@@ -1791,7 +1799,8 @@ func collapse_tile(tile: Node3D) -> void:
 	tween.tween_callback(tile.queue_free)
 
 
-func generate_passage(altar_position: Vector3) -> int:
+func generate_passage(altar_position: Vector3, oversized := false) -> int:
+	var width := PASSAGE_WIDTH * (3.0 if oversized else 1.0)
 	var wanted := maxi(1, roundi(route_tiles.size() / 3.0))
 	var surfaces: Array[AABB] = []
 	var edges := [[], [], [], []]
@@ -1826,19 +1835,19 @@ func generate_passage(altar_position: Vector3) -> int:
 				var edge: AABB = edges[side][cursor[side]]
 				cursor[side] += 1
 				var reach := absf(edge.size.dot(outward)) * 0.5
-				var anchor := edge.get_center() + outward * (reach + PASSAGE_GAP + PASSAGE_WIDTH * 0.5)
+				var anchor := edge.get_center() + outward * (reach + PASSAGE_GAP + width * 0.5)
 				anchor.y = edge.end.y
-				if not passage_clear(anchor, surfaces):
+				if not passage_clear(anchor, surfaces, width):
 					continue
 				var count := mini(wanted - built, randi_range(1, 4))
 				var cluster: Array[Node3D] = []
 				for j in count:
-					var position := anchor + tangent * (float(j) * PASSAGE_WIDTH)
-					if not passage_clear(position, surfaces):
+					var position := anchor + tangent * (float(j) * width)
+					if not passage_clear(position, surfaces, width):
 						break
-					cluster.append(add_passage_tile(position))
+					cluster.append(add_passage_tile(position, width))
 					built += 1
-				var center := anchor + tangent * ((cluster.size() - 1) * PASSAGE_WIDTH * 0.5)
+				var center := anchor + tangent * ((cluster.size() - 1) * width * 0.5)
 				clusters.append({"tiles": cluster, "distance": center.distance_squared_to(altar_position)})
 				added = true
 				break
@@ -1847,7 +1856,12 @@ func generate_passage(altar_position: Vector3) -> int:
 		if not added:
 			break
 		group += 1
-	schedule_passage_clusters(clusters)
+	if oversized:
+		for tile in passage_tiles:
+			collapse_queue.append({"tile": tile, "at": collapse_clock + 30.0, "seconds": BREAK_SECONDS, "passage": true, "vandalism": true})
+		sort_collapse_queue()
+	else:
+		schedule_passage_clusters(clusters)
 	return built
 
 
@@ -1862,8 +1876,9 @@ func schedule_passage_clusters(clusters: Array[Dictionary]) -> void:
 	sort_collapse_queue()
 
 
-func passage_clear(point: Vector3, surfaces: Array[AABB]) -> bool:
-	var space := AABB(point + Vector3(-1.49, -0.46, -1.49), Vector3(2.98, 2.5, 2.98))
+func passage_clear(point: Vector3, surfaces: Array[AABB], width: float) -> bool:
+	var half := width * 0.5 - 0.01
+	var space := AABB(point + Vector3(-half, -0.46, -half), Vector3(half * 2.0, 2.5, half * 2.0))
 	for bounds in surfaces:
 		if space.intersects(bounds.grow(0.05)):
 			return false
@@ -1873,14 +1888,14 @@ func passage_clear(point: Vector3, surfaces: Array[AABB]) -> bool:
 	return true
 
 
-func add_passage_tile(world_point: Vector3) -> Node3D:
+func add_passage_tile(world_point: Vector3, width: float) -> Node3D:
 	var tile := tile_at("Passage", to_local(world_point) / TILE_FOOT, Vector3.RIGHT)
-	slab(tile, 0, 0, WALK_Y, PASSAGE_WIDTH / TILE_FOOT.x, PASSAGE_WIDTH / TILE_FOOT.z)
+	slab(tile, 0, 0, WALK_Y, width / TILE_FOOT.x, width / TILE_FOOT.z)
 	passage_tiles.append(tile)
-	passage_bounds.append(AABB(world_point + Vector3(-1.5, -0.46, -1.5), Vector3(3.0, 2.5, 3.0)))
+	passage_bounds.append(AABB(world_point + Vector3(-width * 0.5, -0.46, -width * 0.5), Vector3(width, 2.5, width)))
 	tint_fanny_pack_tile(tile, PASSAGE.PILLAR_COLOR)
 	for offset in [Vector3.ZERO, Vector3(-0.85, 0, -0.85), Vector3(-0.85, 0, 0.85), Vector3(0.85, 0, -0.85), Vector3(0.85, 0, 0.85)]:
-		var gem := gih(tile, offset / TILE_FOOT)
+		var gem := gih(tile, offset * (width / PASSAGE_WIDTH) / TILE_FOOT)
 		pickups.pop_back()
 		gem.set_meta(&"passage_gold", true)
 		var visual := gem.get_child(0) as MeshInstance3D

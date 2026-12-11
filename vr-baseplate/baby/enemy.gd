@@ -36,9 +36,9 @@ const VOID_AUDIO := {
 var voidbound := false
 var art_frames := 1
 var transitioning := false
-var big := false
+var big := 0
 var problem_child := false
-var baby_steps := false
+var baby_steps := 0
 var phase := Phase.IDLE
 var remaining := BASE_IDLE
 var duration := BASE_IDLE
@@ -74,7 +74,7 @@ func _process(_delta: float) -> void:
 
 
 func size_factor() -> float:
-	return 1.2 * (1.25 if big else 1.0)
+	return 1.2 * (1.0 + 0.25 * big)
 
 
 func set_art(texture: Texture2D, frames: int) -> void:
@@ -180,7 +180,7 @@ func replace_trajectory(aim: Vector3, material: StandardMaterial3D) -> void:
 	var direction := start.direction_to(aim)
 	if direction.is_zero_approx():
 		direction = Vector3.FORWARD
-	var length := (VOID_DASH_LENGTH if voidbound else DASH_LENGTH) * (1.5 if big else 1.0)
+	var length := (VOID_DASH_LENGTH if voidbound else DASH_LENGTH) * (1.0 + 0.5 * big)
 	finish = start + direction * length
 	var marker := markers.back() as MeshInstance3D
 	var up := Vector3.UP if absf(direction.dot(Vector3.UP)) < 0.99 else Vector3.RIGHT
@@ -200,7 +200,7 @@ func replace_trajectory(aim: Vector3, material: StandardMaterial3D) -> void:
 
 func finish_plan(aim: Vector3) -> void:
 	plans.append({"start": start, "finish": finish, "feint": feinting})
-	if baby_steps and plans.size() == 1:
+	if plans.size() <= baby_steps:
 		start = finish
 		begin_lock(aim)
 	else:

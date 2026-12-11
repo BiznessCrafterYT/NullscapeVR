@@ -1,6 +1,6 @@
 extends Node3D
 const GRID := preload("res://chunk_grid.gd")
-var volatile := false
+var volatile := 0
 var age := 0.0
 var inside := false
 var spheres: Array[MeshInstance3D] = []
@@ -23,7 +23,7 @@ func _ready() -> void:
 	black.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	black.albedo_color = Color.BLACK
 	ring.material = black
-	for i in (6 if volatile else 4):
+	for i in (4 + 2 * volatile):
 		var sphere := MeshInstance3D.new()
 		sphere.mesh = shell
 		add_child(sphere)
@@ -53,7 +53,7 @@ func step(delta: float, player: Vector3, probes := PackedVector3Array(), contact
 			circles[i].basis = Basis(Quaternion(Vector3.UP,direction.normalized())).scaled(Vector3.ONE*(1.0+0.18*sin(age*6)))
 		if direction.length_squared() <= radius*radius: hits += 1
 	inside = hits > 0
-	if age >= (4.0 if volatile else 4.5):
+	if age >= (4.5 - 0.5 * volatile):
 		for sphere in spheres:
 			var affected := {}
 			for i in probes.size():

@@ -109,6 +109,8 @@ func open_stage() -> void :
 	var stage: Dictionary = stages[stage_index]
 	options.clear()
 	match stage.kind:
+		&"hope":
+			options.assign([stage.pool[0], {}, stage.pool[1]])
 		&"empty_intermission":
 			if showed_stage:
 				advance_stage()
@@ -129,6 +131,11 @@ func open_stage() -> void :
 		&"purification":
 			draw_purification_options()
 		&"delusion":
+			if stage.has("pool_provider"):
+				stage.pool = stage.pool_provider.call()
+			if stage.pool.is_empty():
+				advance_stage()
+				return
 			rerolls[&"delusion"] = stage.rerolls
 			draw_delusion_options()
 		&"chaos", &"clarity":
@@ -216,7 +223,7 @@ func eligible_choices(stage: Dictionary) -> Array:
 		return option.id != chaos_pick.get("id") \
 			and (not option.has("excludes_curse") or option.excludes_curse != chaos_pick.get("id")) \
 			and (stage.kind != &"curse" or option.id != selections.get(&"medal_curse")) \
-			and enemy_requirements_met(option, counts))
+			and ((stage.get("skip_enemy_requirements", false) and stage.kind in [&"curse", &"greater", &"medal_curse", &"chaos"] and option.get("category", &"") != &"upgrade") or enemy_requirements_met(option, counts)))
 
 func roll_choices(pool: Array, previous_ids: Array = []) -> void :
 	var shuffled:= pool.duplicate()
