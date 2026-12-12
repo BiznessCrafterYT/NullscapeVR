@@ -91,6 +91,7 @@ var curses_forced := false
 var vandalism := false
 var gambling := false
 var burnout := false
+var more_altars := false
 var greed_delusion := false
 var perfection_allowed := false
 var protection_allowed := false
@@ -383,7 +384,7 @@ func has_forced_altar_slot() -> bool:
 
 func altar_slot_count() -> int:
 	return maxi(altar_count + (2 if burnout else 0), int(purgatory_allowed) + int(purification_allowed)
-		+ int(wishes_altar_present) + int(curses_forced) + int(has_forced_altar_slot()))
+		+ int(wishes_altar_present) + int(curses_forced) + int(has_forced_altar_slot())) + int(more_altars)
 
 
 func place_altars(count: int) -> void:
@@ -1154,6 +1155,16 @@ func collect_in_bounds(bounds: AABB) -> void:
 	query_pickup_cells(bounds.grow(GIH_SIZE), candidates)
 	collect_matching(candidates, func(gem: Node3D) -> bool:
 		return bounds.intersects(gem.global_transform * AABB(-Vector3.ONE * GIH_SIZE * 0.5, Vector3.ONE * GIH_SIZE)))
+
+
+func collect_on_tile(tile: Node3D, touches: Callable) -> void:
+	if not is_instance_valid(tile) or tile.has_meta(&"collapsed"):
+		return
+	var candidates := {}
+	for child in tile.get_children():
+		if child.has_meta(&"rest_position"):
+			candidates[child] = true
+	collect_matching(candidates, func(gem: Node3D) -> bool: return touches.call(gem.global_position))
 
 
 func collect_matching(candidates: Dictionary, matches: Callable) -> void:

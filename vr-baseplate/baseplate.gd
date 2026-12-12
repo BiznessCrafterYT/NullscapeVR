@@ -127,9 +127,11 @@ const RADAR := preload("res://radar.gd")
 var radar: RADAR
 const HAND_LOSS_FX := preload("res://hand_loss_fx.gd")
 const TRAVERSAL_UPGRADES := {
+	&"birthday_pony": {"title": "Birthday Pony", "detail": "Springers collect Gihs they land on", "minimum": 10, "cost": 300, "icon": preload("res://icons/BirthdayPony.png")},
+	&"more_altars": {"title": "More Altars", "detail": "+1 Altar slot per level", "minimum": 10, "cost": 450, "icon": preload("res://icons/MoreAltars.png")},
 	&"altar_boons": {"title": "Altar Boons", "detail": "Paycheck pays +20% per Altar used this level", "minimum": 8, "cost": 525, "icon": preload("res://icons/AltarBoons.png")},
 	&"advanced_gravity_coil": {"title": "Advanced Gravity Coil", "detail": "Hold a trigger with its hand above your head for 25% less gravity", "minimum": 8, "cost": 600, "icon": preload("res://icons/AdvancedGravityCoil.png")},
-	&"star_marts": {"title": "Star Marts", "detail": "Touch a Star Mart for +25% movement strength, +2 m Gih range and debuff immunity for 25 s", "minimum": 8, "cost": 750, "icon": preload("res://icons/StarMarts.png")},
+	&"star_marts": {"title": "Star Marts", "detail": "Touch a Star Mart for +25% movement strength, +2 m Gih range and debuff immunity for 25 s", "minimum": 8, "cost": 300, "icon": preload("res://icons/StarMarts.png")},
 	&"high_pain_tolerance": {"title": "High Pain Tolerance", "detail": "Survive certain hand hits by losing the hand for the level", "minimum": 8, "cost": 225},
 	&"nano_fiber": {"title": "Nano-Fiber", "detail": "Each shield protects your body and each hand separately", "minimum": 28, "cost": 11000},
 	&"radar": {"title": "Radar", "detail": "Highlights Gihs within 8 m", "cost": 125},
@@ -1523,6 +1525,7 @@ func enter_level() -> void :
 	geometry.duality_eligible = level_number >= duality_next_level
 	geometry.delusions_available = not delusion_offers(false).is_empty() or (wish_charges > 0 and not delusion_offers(true).is_empty())
 	geometry.burnout = &"burnout" in owned_delusions
+	geometry.more_altars = traversal_upgrades.has(&"more_altars")
 	geometry.gambling = &"gambling" in owned_delusions
 	geometry.greed_delusion = &"greed" in owned_delusions
 	geometry.vandalism = &"vandalism" in owned_delusions
@@ -4052,6 +4055,8 @@ func update_springers(delta: float, probes: PackedVector3Array, waist: Vector3, 
 	for springer in springers:
 		var landed := springer.advance(delta)
 		if landed:
+			if traversal_upgrades.has(&"birthday_pony"):
+				geometry.collect_on_tile(springer.landing_tile, springer.impact_contains)
 			var mine: Node3D = springer.mine_target
 			if is_instance_valid(mine) and traversal and traversal.entries.has(mine):
 				var center := mine.global_position
