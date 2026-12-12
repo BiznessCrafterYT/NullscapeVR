@@ -252,7 +252,7 @@ var double_jump_purchase_level:= -1
 const FLIGHT_UPGRADES := [&"quixotic_wing", &"transient_pennon"]
 const BOOSTER_UPGRADES:= {
 	&"quixotic_wing": {"title": "Quixotic Wing", "level": 30, "cost": 25000, "detail": "+1.5 s Flight · Hold both triggers to fly", "icon": preload("res://icons/FlightWing.png")},
-	&"transient_pennon": {"title": "Transient Pennon", "level": 30, "cost": 25000, "detail": "+1.5 s Flight · Hold both triggers to fly", "icon": preload("res://icons/FlightWing.png")},
+	&"transient_pennon": {"title": "Transient Pennon", "level": 30, "cost": 25000, "detail": "+1.5 s Flight · Hold both triggers to fly", "icon": preload("res://icons/TransientPennon.png")},
 	&"matrix_tetrahedron": {"title": "Matrix Tetrahedron", "level": 15, "cost": 2000, "detail": "No effect yet"}, 
 	&"enhancing_thew": {"title": "Enhancing Thew", "level": 23, "cost": 2250, "detail": "Hold boost to charge for up to 1.20 s"}, 
 	&"grace_wings": {"title": "Grace Wings", "level": 8, "cost": 200, "detail": "Hold both sticks tilted to steer with your headset"}, 
