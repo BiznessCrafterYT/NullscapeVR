@@ -3,6 +3,7 @@ extends CompositorEffect
 
 var yellowwash := 0.0
 var grayscale := false
+var contrast := 0.0
 var speed_lines := 0.0
 var xr_fov_delta := 0.0
 var intensity:= Vector3.ZERO
@@ -45,6 +46,7 @@ func prepare(rd: RenderingDevice) -> void :
 		float aperture = 1.0 - smoothstep(0.44, 0.50, length((uv - p.lens.xy) * 2.0));
 		color.rgb = mix(color.rgb, vec3(1,1,0), p.effects.w);
 		color.rgb *= mix(1.0, 0.8 * aperture, p.effects.z);
+		if (p.status.w > 0.0) color.rgb = max(vec3(0.0), (color.rgb - 0.5) * (1.0 + p.status.w) + 0.5);
 		if (p.status.x > 0.0) color.rgb = vec3(dot(color.rgb, vec3(0.2126, 0.7152, 0.0722)));
 		if (p.status.y > 0.0) {
 			float sector = (atan(ray.y, ray.x) + 3.14159265) * (32.0 / 6.2831853);
@@ -99,7 +101,7 @@ func _render_callback(_type: int, data: RenderData) -> void :
 		if not is_zero_approx(xr_fov_delta):
 			var vertical_half_angle := atan(1.0 / absf(proj.y.y))
 			widening = tan(vertical_half_angle + deg_to_rad(xr_fov_delta * 0.5)) / tan(vertical_half_angle) - 1.0
-		var values:= PackedFloat32Array([intensity.x, intensity.y, intensity.z, yellowwash, 0.5 - proj.z.x * 0.5, 0.5 + proj.z.y * 0.5, absf(proj.x.x) * 0.5, absf(proj.y.y) * 0.5, float(grayscale), speed_lines, widening, 0])
+		var values:= PackedFloat32Array([intensity.x, intensity.y, intensity.z, yellowwash, 0.5 - proj.z.x * 0.5, 0.5 + proj.z.y * 0.5, absf(proj.x.x) * 0.5, absf(proj.y.y) * 0.5, float(grayscale), speed_lines, widening, contrast])
 		draw(rd, scene, temp, values)
 		draw(rd, temp, scene, PackedFloat32Array([0, 0, 0, 0, 0.5, 0.5, 1, 1, 0, 0, 0, 0]))
 

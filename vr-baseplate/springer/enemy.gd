@@ -251,8 +251,7 @@ func advance_waves(delta: float, probes: PackedVector3Array) -> Array[Dictionary
 		wave_mesh.material_override.albedo_color.a = 1.0 - progress
 		if not wave.hit:
 			for point in probes:
-				var offset: Vector3 = point - wave.point
-				if offset.y >= -0.06 and offset.y <= WAVE_HEIGHT and Vector2(offset.x, offset.z).length() <= wave.radius * progress:
+				if wave_contains(point, wave):
 					wave.hit = true
 					hits.append(wave)
 					break
@@ -260,6 +259,12 @@ func advance_waves(delta: float, probes: PackedVector3Array) -> Array[Dictionary
 			waves.erase(wave)
 			wave_mesh.queue_free()
 	return hits
+
+
+static func wave_contains(point: Vector3, wave: Dictionary) -> bool:
+	var offset: Vector3 = point - wave.point
+	var radius: float = wave.radius * clampf(wave.age / WAVE_SECONDS, 0.0, 1.0)
+	return offset.y >= -0.06 and offset.y <= WAVE_HEIGHT and Vector2(offset.x, offset.z).length_squared() <= radius ** 2
 
 
 func impact_contains(point: Vector3) -> bool:

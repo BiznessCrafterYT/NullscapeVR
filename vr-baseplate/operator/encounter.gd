@@ -46,7 +46,7 @@ func _ready() -> void :
 	add_child(sprite)
 
 
-func advance(delta: float, poses: PackedVector3Array, buttons_held: bool, tracking_ok: bool, can_appear := true) -> void :
+func advance(delta: float, poses: PackedVector3Array, buttons_held: bool, tracking_ok: bool, can_appear := true, invulnerable := false) -> void :
 	var still:= tracking_ok and not buttons_held and previous_positions.size() == poses.size()
 	if still:
 		for index in poses.size():
@@ -82,10 +82,10 @@ func advance(delta: float, poses: PackedVector3Array, buttons_held: bool, tracki
 		return
 
 	if voidbound:
-		advance_voidbound(still)
+		advance_voidbound(still or invulnerable)
 		return
 
-	if still:
+	if still or invulnerable:
 		retreat_start_zoom = smoothstep(0.0, ZOOM_SECONDS, elapsed)
 		retreating = true
 		elapsed = 0.0

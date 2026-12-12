@@ -127,9 +127,13 @@ const RADAR := preload("res://radar.gd")
 var radar: RADAR
 const HAND_LOSS_FX := preload("res://hand_loss_fx.gd")
 const SPECIALTY_MAGNETS := [&"aggro_magnet", &"debuff_magnet"]
+const SHIELD_BUFF_UPGRADES := {&"panic_necklace": &"fleeting_fate", &"fleeting_fate": &"panic_necklace"}
+const SHIELD_BUFF_SECONDS := 40.0
 const TRAVERSAL_UPGRADES := {
+	&"panic_necklace": {"title": "Panic Necklace", "detail": "Last shield break grants Panic for 40 s and 4 s of invincibility", "minimum": 15, "cost": 2250, "icon": preload("res://icons/PanicNecklace.png")},
+	&"fleeting_fate": {"title": "Fleeting Fate", "detail": "Collapse grants Confidence for 40 s", "minimum": 18, "cost": 2250, "icon": preload("res://icons/FleetingFate.png")},
 	&"aggro_magnet": {"title": "Aggro Magnet", "detail": "+0.1 m Gih range per enemy targeting you · up to +1 m", "minimum": 15, "cost": 2500, "icon": preload("res://icons/AggroMagnet.png")},
-	&"debuff_magnet": {"title": "Debuff Magnet", "detail": "+0.25 m Gih range with a debuff · doubles per extra debuff", "minimum": 15, "cost": 2500},
+	&"debuff_magnet": {"title": "Debuff Magnet", "detail": "+0.25 m Gih range with a debuff · doubles per extra debuff", "minimum": 15, "cost": 2500, "icon": preload("res://icons/DebuffMagnet.png")},
 	&"birthday_pony": {"title": "Birthday Pony", "detail": "Springers collect Gihs they land on", "minimum": 10, "cost": 300, "icon": preload("res://icons/BirthdayPony.png")},
 	&"more_altars": {"title": "More Altars", "detail": "+1 Altar slot per level", "minimum": 10, "cost": 450, "icon": preload("res://icons/MoreAltars.png")},
 	&"altar_boons": {"title": "Altar Boons", "detail": "Paycheck pays +20% per Altar used this level", "minimum": 8, "cost": 525, "icon": preload("res://icons/AltarBoons.png")},
@@ -210,6 +214,10 @@ const STAR_MART := preload("res://mart/star_mart.gd")
 var star_mart: STAR_MART
 var star_mart_respawn := 0.0
 var star_mart_buff := 0.0
+var panic_remaining := 0.0
+var body_panic_remaining := 0.0
+var hand_panic_remaining := [0.0, 0.0]
+var confidence_remaining := 0.0
 var altars_used_this_level := 0
 const BEACON_MART := preload("res://mart/beacon/enemy.gd")
 const RED_MART := preload("res://mart/red/enemy.gd")
@@ -1302,6 +1310,8 @@ func upgrade_offer(id: StringName) -> Dictionary:
 	return offer
 
 func base_offer(id: StringName, ignore_requirements := false) -> Dictionary:
+	if traversal_upgrades.has(SHIELD_BUFF_UPGRADES.get(id, &"")):
+		return {}
 	if id in SPECIALTY_MAGNETS and (level_number < 15 or gift_magnet_stacks == 0
 			or traversal_upgrades.has(&"aggro_magnet") or traversal_upgrades.has(&"debuff_magnet")):
 		return {}
@@ -1373,7 +1383,7 @@ func buy_upgrade(id: StringName) -> void :
 			break
 	if offer.get("requires_bell", false) and enemy_counts[&"bell"] == 0 and intermission_shop.selections.get(&"enemy") != &"bell" and intermission_shop.selections.get(&"chaos", {}).get("id") != &"bell":
 		return
-	if offer.is_empty() or (id in SPECIALTY_MAGNETS and base_offer(id).is_empty()) or not spend_golden_gihs(offer.cost):
+	if offer.is_empty() or ((id in SPECIALTY_MAGNETS or id in SHIELD_BUFF_UPGRADES) and base_offer(id).is_empty()) or not spend_golden_gihs(offer.cost):
 		return
 	var first_gih_magnet := id == &"gift_magnet" and gift_magnet_stacks == 0
 	grant_upgrade(id)
@@ -1384,7 +1394,7 @@ func buy_upgrade(id: StringName) -> void :
 			if not unlocked.is_empty():
 				revealed.append(unlocked)
 	$SoundEffects.play_cue(&"pick_upgrade")
-	var excluded: StringName = &""
+	var excluded: StringName = SHIELD_BUFF_UPGRADES.get(id, &"")
 	if id in SPECIALTY_MAGNETS:
 		excluded = &"debuff_magnet" if id == &"aggro_magnet" else &"aggro_magnet"
 	intermission_shop.replace_upgrade(id, shop_balance(), revealed, excluded)
@@ -1474,6 +1484,7 @@ func apply_jump_upgrades() -> void :
 	if &"perseverance" in owned_delusions and is_instance_valid(medal) and medal.holder >= 0:
 		strength *= 0.75
 	strength *= burnout_movement * (1.25 if star_mart_buff > 0.0 else 1.0)
+	strength *= 1.4 if confidence_remaining > 0.0 else (1.1 if panic_remaining > 0.0 else 1.0)
 	port.jump_multiplier = base_jump_multiplier * strength
 	port.max_jump_speed = base_max_jump_speed * strength
 
@@ -1635,6 +1646,7 @@ func enter_level() -> void :
 	geometry.beacon_opening.connect(convert_beacon_marts, CONNECT_ONE_SHOT)
 	geometry.beacon_opened.connect(on_beacons_opened)
 	geometry.collapse_started.connect(begin_cadence_encore, CONNECT_ONE_SHOT)
+	geometry.collapse_started.connect(activate_confidence, CONNECT_ONE_SHOT)
 	if medal_equipped:
 		geometry.beacon_opened.connect(spawn_medal, CONNECT_ONE_SHOT)
 	port.gravity_scale = burnout_gravity()
@@ -2549,7 +2561,7 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scal
 			kolona.counting_started.connect(on_kolona_counting)
 			kolona.attack_started.connect(on_kolona_attack)
 			kolona.cleared.connect(on_kolona_cleared)
-			kolona.failed.connect(end_run.bind(&"kolona_kill"))
+			kolona.failed.connect(on_kolona_failed)
 		&"operator":
 			operator_encounter = OPERATOR.new()
 			operator_encounter.voidbound = malfunction
@@ -2618,7 +2630,7 @@ func update_operator(delta: float) -> void :
 		if not hand_visuals[i].visible:
 			var previous := operator_encounter.previous_positions
 			positions[i + 1] = previous[i + 1] if previous.size() == positions.size() else Vector3.ZERO
-	operator_encounter.advance(delta, positions, pressed, true, not is_instance_valid(kolona) or not kolona.is_active())
+	operator_encounter.advance(delta, positions, pressed, true, not is_instance_valid(kolona) or not kolona.is_active(), panic_invulnerable())
 
 
 func update_kolona(delta: float, ability_active: bool) -> void:
@@ -2644,6 +2656,11 @@ func on_kolona_counting() -> void:
 func on_kolona_cleared() -> void:
 	$SoundEffects.players[&"kolona_counting"].stop()
 	$SoundEffects.play_cue(&"kolona_clear")
+
+
+func on_kolona_failed() -> void:
+	if not panic_invulnerable():
+		end_run(&"kolona_kill")
 
 
 func on_kolona_attack() -> void:
@@ -2682,7 +2699,7 @@ func on_operator_failed() -> void :
 func ensure_infection() -> void :
 	if infection == null:
 		infection = INFECTION.new()
-		infection.debuff_immune = star_mart_buff > 0.0
+		infection.debuff_immune = pickup_debuff_immunity()
 		infection.debuff_duration_multiplier = debuff_duration_multiplier()
 		infection.tile_spread_multiplier = 1.0 + 2.0 * normal_stacks.get(&"bloodier_meat", 0)
 		infection.airborne_flesh = normal_stacks.has(&"airborne_flesh")
@@ -3099,6 +3116,9 @@ func shield_blocks_hit(hand := -1) -> bool:
 			return false
 		hand_shields[hand] -= 1
 		hand_shield_invincibility[hand] = 0.5
+		if hand_shields[hand] == 0 and traversal_upgrades.has(&"panic_necklace"):
+			hand_shield_invincibility[hand] = 4.0
+			activate_panic(hand)
 	else:
 		if shield_invincibility > 0.0:
 			return true
@@ -3106,6 +3126,9 @@ func shield_blocks_hit(hand := -1) -> bool:
 			return false
 		shields -= 1
 		shield_invincibility = 0.5
+		if shields == 0 and traversal_upgrades.has(&"panic_necklace"):
+			shield_invincibility = 4.0
+			activate_panic(-1)
 	update_shield_visuals()
 	return true
 
@@ -3126,7 +3149,7 @@ func damage_is_lethal(contacts: Dictionary, parts: PackedInt32Array, cause: Stri
 	for part in [-1, 0, 1]:
 		if not by_part.has(part) or (part >= 0 and port.lost_hands[part]):
 			continue
-		if use_shield and shield_blocks_hit(part):
+		if panic_invulnerable(part) or (use_shield and shield_blocks_hit(part)):
 			continue
 		if part < 0 or cause == &"" or not traversal_upgrades.has(&"high_pain_tolerance"):
 			return true
@@ -3321,12 +3344,15 @@ func discard_geometry() -> void :
 	star_mart = null
 	star_mart_respawn = 0.0
 	star_mart_buff = 0.0
-	port.debuff_immune = false
+	panic_remaining = 0.0
+	body_panic_remaining = 0.0
+	hand_panic_remaining.fill(0.0)
+	confidence_remaining = 0.0
 	red_marts.clear()
 	marts.clear()
 	flesh_enemies.clear()
 	infection = null
-	apply_jump_upgrades()
+	sync_pickup_buffs()
 	telefraggers.clear()
 	bells.clear()
 	overtuned_bells = 0
@@ -3810,7 +3836,7 @@ func steer_horizontal_velocity(velocity: Vector2, look: Vector2, max_change: flo
 
 
 func set_on_fire(enabled: bool) -> void:
-	fire_status.set_active(enabled and star_mart_buff <= 0.0)
+	fire_status.set_active(enabled and not pickup_debuff_immunity())
 
 
 func ensure_fire_hazards() -> FIRE_HAZARDS:
@@ -3826,7 +3852,7 @@ func launch_sigil_heat_wave(origin: Vector3, target: Vector3) -> void:
 
 
 func apply_fire_pool_effect(effect: StringName, seconds: float) -> void:
-	if star_mart_buff > 0.0:
+	if pickup_debuff_immunity():
 		return
 	match effect:
 		&"fire":
@@ -3842,7 +3868,7 @@ func apply_fire_pool_effect(effect: StringName, seconds: float) -> void:
 
 
 func apply_insanity(seconds: float) -> void:
-	if star_mart_buff > 0.0:
+	if pickup_debuff_immunity():
 		return
 	if not insanity:
 		insanity = INSANITY.new()
@@ -3924,11 +3950,15 @@ func step_grindrails(delta: float) -> bool:
 	return true
 
 
-func update_traversal(delta: float, probes: PackedVector3Array, waist: Vector3) -> bool:
+func update_traversal(delta: float, probes: PackedVector3Array, waist: Vector3, parts: PackedInt32Array) -> bool:
 	var boosted: bool = seamine_bonk_pending or port.boost_bonk_window > 0.0
-	var events := traversal.contact_step(delta, probes, boosted, port.player_collision)
+	var guarded_probes := PackedByteArray()
+	if boosted and has_local_panic():
+		for part in parts:
+			guarded_probes.append(int((body_panic_remaining if part < 0 else hand_panic_remaining[part]) > 0.0))
+	var events := traversal.contact_step(delta, probes, boosted, port.player_collision, guarded_probes)
 	if events.bonk:
-		port.start_bonk(rig.velocity)
+		port.start_bonk(rig.velocity, parts[events.bonk_probe] if events.bonk_probe >= 0 else -1)
 	for center: Vector3 in events.explosions:
 		if resolve_seamine_explosion(center, waist):
 			return true
@@ -3951,14 +3981,14 @@ func resolve_seamine_explosion(center: Vector3, waist: Vector3) -> bool:
 	var concussive := normal_stacks.has(&"concussive_blast")
 	var outer: float = traversal.mine_knockback_radius()
 	var lethal: float = outer if concussive and overtuned_bells > 0 else traversal.mine_death_radius()
-	if distance <= lethal:
+	if distance <= lethal and not panic_invulnerable():
 		end_run(&"seamine_explosion")
 		return true
 	$SoundEffects.play_seamine_explosion(center, geometry)
 	if distance <= outer:
 		rig.velocity = offset.normalized() * traversal.mine_knockback_speed(distance)
 		port.hand_release_time = 0.10
-		if concussive:
+		if concussive and body_panic_remaining <= 0.0:
 			apply_concussion()
 			apply_hazard_overtuning(BELL.OVERTUNED_SECONDS)
 	return false
@@ -4095,11 +4125,12 @@ func update_springers(delta: float, probes: PackedVector3Array, waist: Vector3, 
 				end_run(&"springer_kill")
 				return true
 		for wave in springer.advance_waves(delta, probes):
-			if springer.resonating:
+			var takes_debuff := not has_local_panic() or debuff_contact_matches(probes, parts, SPRINGER.wave_contains.bind(wave))
+			if springer.resonating and takes_debuff:
 				apply_hazard_overtuning(15.0)
 				if concussion_curse:
 					apply_concussion(4.0)
-			if wave.infected and infection and infection.infect_player(1, duration):
+			if takes_debuff and wave.infected and infection and infection.infect_player(1, duration):
 				apply_jump_upgrades()
 			var direction: Vector3 = waist - wave.point
 			direction.y = 0.0
@@ -4112,6 +4143,7 @@ func update_springers(delta: float, probes: PackedVector3Array, waist: Vector3, 
 
 
 func update_level(delta: float) -> void :
+	advance_shield_buffs(delta)
 	var fire_speed: float = 0.3 * burnout_effects[0] if fire_status.active else 0.0
 	var flesh_slow: float = 0.1 * burnout_effects[1] if infection and infection.severity > 0 else 0.0
 	var movement_scale := maxf(0.0, 1.0 + fire_speed - flesh_slow)
@@ -4165,7 +4197,7 @@ func update_level(delta: float) -> void :
 		if enemy.shrapnel:
 			ensure_fire_hazards().launch_shrapnel(impact + Vector3.UP * 0.5, enemy.shrapnel_directions)
 		for point in body_probes:
-			if point.distance_squared_to(enemy.target.global_position) <= enemy.blast_radius ** 2:
+			if not panic_invulnerable() and point.distance_squared_to(enemy.target.global_position) <= enemy.blast_radius ** 2:
 				var voice := enemy.strike_audio
 				var playback := voice.get_playback_position() if is_instance_valid(voice) else 0.0
 				end_run(&"")
@@ -4175,7 +4207,7 @@ func update_level(delta: float) -> void :
 					pool_hit.play()
 				return
 	if is_instance_valid(void_icbm) and void_icbm.advance_pattern(delta, feet + Vector3.UP * 0.04,
-			rig.velocity.length(), -head.global_basis.z, body_probes):
+			rig.velocity.length(), -head.global_basis.z, body_probes) and not panic_invulnerable():
 		var voice := void_icbm.strike_audio
 		end_run(&"")
 		if is_instance_valid(voice):
@@ -4191,7 +4223,7 @@ func update_level(delta: float) -> void :
 			return
 	if geometry.encore_remaining != remaining_instruments:
 		refresh_wrists()
-	if traversal and update_traversal(delta, probes, waist):
+	if traversal and update_traversal(delta, probes, waist, parts):
 		return
 	for altar in geometry.altars:
 		if altar is PROTECTION and altar.step_bubble(delta, probes):
@@ -4233,7 +4265,7 @@ func update_level(delta: float) -> void :
 		for enemy in flesh_enemies:
 			enemy.global_position = enemy.global_position.move_toward(waist, 2.0 * delta)
 		var old_rank:= infection.severity
-		infection.advance(delta, level_number, flesh_enemies, probes, traversal)
+		infection.advance(delta, level_number, flesh_enemies, vulnerable_debuff_probes(probes, parts), traversal, has_local_panic())
 		if infection.severity != old_rank:
 			apply_jump_upgrades()
 	for enemy in telefraggers:
@@ -4265,7 +4297,10 @@ func update_level(delta: float) -> void :
 		bell.advance(delta, feet, rig.velocity, - head.global_basis.z)
 		if bell_death_elapsed >= 0.0:
 			return
-		var contact:= bell.player_contact(probes, overtuned_bells > 0, star_mart_buff > 0.0)
+		var protects_contact := pickup_debuff_immunity()
+		if has_local_panic():
+			protects_contact = protects_contact or not debuff_contact_matches(probes, parts, bell.gift_bounds().grow(0.055).has_point)
+		var contact := bell.player_contact(probes, overtuned_bells > 0, protects_contact)
 		if infection and contact != BELL.Contact.NONE:
 			infection.cleanse(bell.global_position + Vector3.UP * bell.sprite_height(), BELL.GONG_RADIUS)
 		match contact:
@@ -4279,7 +4314,8 @@ func update_level(delta: float) -> void :
 					start_bell_death()
 					return
 			BELL.Contact.RING:
-				apply_concussion_from_bell()
+				if not protects_contact:
+					apply_concussion_from_bell()
 				if infection and infection.clear_player():
 					apply_jump_upgrades()
 				flash_bell_ring()
@@ -4296,7 +4332,13 @@ func update_level(delta: float) -> void :
 				flash_bell_ring()
 				geometry.collect_in_bounds(bell.gift_bounds())
 	var bonus_range := specialty_magnet_range() + (2.0 if star_mart_buff > 0.0 else 0.0)
-	geometry.collect_near(body_probes, hand_probes, collection_radius, delta, 0.5 * gift_magnet_stacks, bonus_range)
+	if panic_remaining > 0.0 or confidence_remaining > 0.0:
+		bonus_range += 2.0
+	var hand_pickup_bonus := PackedFloat32Array()
+	for part in parts.slice(body_probes.size()):
+		hand_pickup_bonus.append(2.0 if hand_panic_remaining[part] > 0.0 else 0.0)
+	geometry.collect_near(body_probes, hand_probes, collection_radius, delta, 0.5 * gift_magnet_stacks,
+		bonus_range, hand_pickup_bonus, 2.0 if body_panic_remaining > 0.0 else 0.0)
 	apply_bell_visuals()
 	if not geometry.beacon_marts.is_empty():
 		var edges: Dictionary = geometry.beacon_mart_edges()
@@ -4304,14 +4346,15 @@ func update_level(delta: float) -> void :
 		for moving_beacon in geometry.beacon_marts:
 			moving_beacon.advance(delta, waist, edges, home)
 	if geometry.beacon_mirage:
-		var touched: int = geometry.mirage_touched(probes)
+		var touched: int = geometry.mirage_touched(vulnerable_debuff_probes(probes, parts))
 		if touched >= 0 and touched != last_mirage:
 			apply_insanity(INSANITY.DURATION)
 		last_mirage = touched
 	if insanity:
 		insanity.advance(delta, feet, -head.global_basis.z)
 	if fire_hazards:
-		fire_hazards.advance(delta, waist, probes, photosensitivity_mode)
+		fire_hazards.advance(delta, waist if body_panic_remaining <= 0.0 else Vector3.INF,
+			vulnerable_debuff_probes(probes, parts), photosensitivity_mode)
 	try_beacon(waist)
 
 
@@ -4322,12 +4365,13 @@ func apply_gong_shockwave(origin: Vector3, bell: Node3D) -> void :
 	var offset:= head.global_position - Vector3.UP * (body_depth * 0.5) - origin
 	if offset.length_squared() > BELL.GONG_RADIUS * BELL.GONG_RADIUS:
 		return
-	match bell.apply_ring_status(false, overtuned_bells > 0, star_mart_buff > 0.0):
+	match bell.apply_ring_status(false, overtuned_bells > 0, pickup_debuff_immunity() or body_panic_remaining > 0.0):
 		BELL.Contact.FATAL:
 			if not shield_blocks_hit():
 				start_bell_death()
 		BELL.Contact.RING:
-			apply_concussion_from_bell()
+			if body_panic_remaining <= 0.0:
+				apply_concussion_from_bell()
 			flash_bell_ring()
 			var grounded: bool = port.has_ground_contact()
 			var direction:= (offset + Vector3.UP if grounded else offset).normalized()
@@ -4407,10 +4451,7 @@ func update_star_mart(delta: float, probes: PackedVector3Array) -> void:
 	if star_mart_buff > 0.0:
 		star_mart_buff = maxf(0.0, star_mart_buff - delta)
 		if star_mart_buff == 0.0:
-			port.debuff_immune = false
-			if infection:
-				infection.debuff_immune = false
-			apply_jump_upgrades()
+			sync_pickup_buffs()
 	if not is_instance_valid(star_mart):
 		if star_mart_respawn > 0.0:
 			star_mart_respawn = maxf(0.0, star_mart_respawn - delta)
@@ -4424,11 +4465,89 @@ func update_star_mart(delta: float, probes: PackedVector3Array) -> void:
 	star_mart = null
 	star_mart_respawn = STAR_MART.RESPAWN_SECONDS
 	star_mart_buff = STAR_MART.BUFF_SECONDS
-	port.debuff_immune = true
+	clear_pickup_debuffs()
+	sync_pickup_buffs()
+
+
+func pickup_debuff_immunity() -> bool:
+	return star_mart_buff > 0.0 or panic_remaining > 0.0 or confidence_remaining > 0.0
+
+
+func has_local_panic() -> bool:
+	return body_panic_remaining > 0.0 or hand_panic_remaining[0] > 0.0 or hand_panic_remaining[1] > 0.0
+
+
+func vulnerable_debuff_probes(probes: PackedVector3Array, parts: PackedInt32Array) -> PackedVector3Array:
+	if not has_local_panic():
+		return probes
+	var vulnerable := PackedVector3Array()
+	for i in probes.size():
+		var part := parts[i]
+		if (body_panic_remaining if part < 0 else hand_panic_remaining[part]) <= 0.0:
+			vulnerable.append(probes[i])
+	return vulnerable
+
+
+func debuff_contact_matches(probes: PackedVector3Array, parts: PackedInt32Array, touches: Callable) -> bool:
+	for point in vulnerable_debuff_probes(probes, parts):
+		if touches.call(point):
+			return true
+	return false
+
+
+func panic_invulnerable(part := -1) -> bool:
+	var local: float = body_panic_remaining if part < 0 else hand_panic_remaining[part]
+	return maxf(panic_remaining, local) > SHIELD_BUFF_SECONDS - 4.0
+
+
+func activate_panic(part: int) -> void:
+	if not traversal_upgrades.has(&"nano_fiber"):
+		panic_remaining = SHIELD_BUFF_SECONDS
+		clear_pickup_debuffs()
+	elif part < 0:
+		body_panic_remaining = SHIELD_BUFF_SECONDS
+	else:
+		hand_panic_remaining[part] = SHIELD_BUFF_SECONDS
+	sync_pickup_buffs()
+
+
+func activate_confidence() -> void:
+	if traversal_upgrades.has(&"fleeting_fate"):
+		confidence_remaining = SHIELD_BUFF_SECONDS
+		clear_pickup_debuffs()
+		sync_pickup_buffs()
+
+
+func advance_shield_buffs(delta: float) -> void:
+	if not has_local_panic() and panic_remaining <= 0.0 and confidence_remaining <= 0.0:
+		return
+	var previous := [panic_remaining, body_panic_remaining, confidence_remaining] + hand_panic_remaining
+	panic_remaining = maxf(0.0, panic_remaining - delta)
+	body_panic_remaining = maxf(0.0, body_panic_remaining - delta)
+	confidence_remaining = maxf(0.0, confidence_remaining - delta)
+	for i in hand_panic_remaining.size():
+		hand_panic_remaining[i] = maxf(0.0, hand_panic_remaining[i] - delta)
+	var current := [panic_remaining, body_panic_remaining, confidence_remaining] + hand_panic_remaining
+	for i in current.size():
+		if current[i] == 0.0 and previous[i] > 0.0:
+			sync_pickup_buffs()
+			break
+
+
+func sync_pickup_buffs() -> void:
+	port.debuff_immune = pickup_debuff_immunity()
+	port.body_bonk_immune = body_panic_remaining > 0.0
+	for i in hand_panic_remaining.size():
+		port.hand_panic[i] = hand_panic_remaining[i] > 0.0
+	if infection:
+		infection.debuff_immune = pickup_debuff_immunity()
+	apply_jump_upgrades()
+
+
+func clear_pickup_debuffs() -> void:
 	port.bonked = false
 	fire_status.reset()
 	if infection:
-		infection.debuff_immune = true
 		infection.clear_player()
 	if is_instance_valid(insanity):
 		insanity.clear_appearance()
@@ -4440,7 +4559,6 @@ func update_star_mart(delta: float, probes: PackedVector3Array) -> void:
 		update_overtuned(false)
 	for bell in bells:
 		bell.clear_overtuned()
-	apply_jump_upgrades()
 
 
 func update_marts(delta: float, target: Vector3) -> void:
@@ -4590,7 +4708,7 @@ func apply_concussion_from_bell() -> void :
 
 
 func apply_concussion(duration := CONCUSSION_SECONDS) -> void:
-	if concussion_remaining > 0.0 or star_mart_buff > 0.0:
+	if concussion_remaining > 0.0 or pickup_debuff_immunity():
 		return
 	concussion_material.set_shader_parameter("left_count", randi_range(2, 5))
 	concussion_duration = duration * debuff_duration_multiplier()
@@ -4599,7 +4717,7 @@ func apply_concussion(duration := CONCUSSION_SECONDS) -> void:
 
 
 func apply_hazard_overtuning(duration: float) -> void:
-	if overtuned_bells > 0 or star_mart_buff > 0.0:
+	if overtuned_bells > 0 or pickup_debuff_immunity():
 		return
 	hazard_overtuned_remaining = duration * debuff_duration_multiplier()
 	update_overtuned(true)
@@ -4645,8 +4763,9 @@ func _process(delta: float) -> void :
 	view_effect.intensity = Vector3(0.0 if photosensitivity_mode else bell_ring_strength, redwash, bell_ring_strength if photosensitivity_mode else 0.0)
 	view_effect.yellowwash = 0.15 if fields and fields.inside else 0.0
 	view_effect.grayscale = is_instance_valid(insanity) and insanity.remaining > 0.0
+	view_effect.contrast = 0.25 if panic_remaining > 0.0 or confidence_remaining > 0.0 or has_local_panic() else 0.0
 	update_boost_view(delta)
-	view_effect.enabled = death_black_remaining <= 0.0 and (not is_zero_approx(view_effect.xr_fov_delta) or view_effect.speed_lines > 0.0 or bell_ring_strength > 0.0 or redwash > 0.0 or view_effect.yellowwash > 0.0 or view_effect.grayscale)
+	view_effect.enabled = death_black_remaining <= 0.0 and (not is_zero_approx(view_effect.xr_fov_delta) or view_effect.speed_lines > 0.0 or bell_ring_strength > 0.0 or redwash > 0.0 or view_effect.yellowwash > 0.0 or view_effect.grayscale or view_effect.contrast > 0.0)
 
 
 func start_boost_view() -> void:

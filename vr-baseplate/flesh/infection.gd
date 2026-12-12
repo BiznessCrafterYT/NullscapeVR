@@ -133,7 +133,7 @@ func clear_player() -> bool:
 	sound(END)
 	return true
 
-func advance(delta: float, level: int, enemies: Array, probes: PackedVector3Array, traversal: Node3D = null) -> void:
+func advance(delta: float, level: int, enemies: Array, probes: PackedVector3Array, traversal: Node3D = null, local_immunity := false) -> void:
 	clock += delta
 	var duration := 1.5 if level >= PROGRESSION.STRONGER_FLESH else 1.0
 	if severity > 0:
@@ -191,7 +191,13 @@ func advance(delta: float, level: int, enemies: Array, probes: PackedVector3Arra
 		if tiles.has(tile):
 			contact = maxi(contact, tiles[tile].rank)
 	if airborne_flesh and traversal:
-		for pad in traversal.touching:
+		var pads: Dictionary = traversal.touching
+		if local_immunity:
+			pads = {}
+			for point in probes:
+				for pad in traversal.pads_touching(point, 0.0):
+					pads[pad] = true
+		for pad in pads:
 			if tiles.has(pad):
 				contact = maxi(contact, tiles[pad].rank)
 	infect_player(contact, duration)

@@ -27,6 +27,8 @@ var boost_active_this_step := false
 var boost_bonk_window := 0.0
 var bonked := false
 var debuff_immune := false
+var body_bonk_immune := false
+var hand_panic := [false, false]
 var helmet_equipped := false
 const BOOST_BONK_SECONDS := 1.5
 var hourglass_equipped:= false
@@ -183,6 +185,12 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 
 	var left_hand_velocity = left_hand_follower.global_position - left_hand.global_position
 	var right_hand_velocity = right_hand_follower.global_position - right_hand.global_position
+	if hand_panic[0]:
+		left_hand_velocity *= 1.1
+		left_stroke *= 1.1
+	if hand_panic[1]:
+		right_hand_velocity *= 1.1
+		right_stroke *= 1.1
 	var movement = Vector3.ZERO
 
 	if is_left_hand_colliding and is_right_hand_colliding:
@@ -375,8 +383,8 @@ func is_bonk_contact(normal: Vector3, incoming: Vector3) -> bool:
 	return normal.dot(Vector3.UP) < cos(player.floor_max_angle) and incoming.dot(normal) < -0.5
 
 
-func start_bonk(incoming: Vector3) -> void:
-	if debuff_immune:
+func start_bonk(incoming: Vector3, part := -1) -> void:
+	if debuff_immune or (body_bonk_immune if part < 0 else hand_panic[part]):
 		return
 	if bonked:
 		return
@@ -419,9 +427,11 @@ func move_followers(include_velocity: bool, delta: float) -> void :
 		right_hand_collision = resting_ice_contact(right_hand_follower)
 
 	if include_velocity and boost_bonk_window > 0.0:
-		for contact in [left_hand_collision, right_hand_collision]:
-			if contact and is_bonk_contact(contact.get_normal(), player.velocity):
-				start_bonk(player.velocity)
+		var hand_contacts := [left_hand_collision, right_hand_collision]
+		for i in hand_contacts.size():
+			var contact: KinematicCollision3D = hand_contacts[i]
+			if contact and not hand_panic[i] and is_bonk_contact(contact.get_normal(), player.velocity):
+				start_bonk(player.velocity, i)
 				break
 
 	is_left_hand_colliding = left_hand_collision != null

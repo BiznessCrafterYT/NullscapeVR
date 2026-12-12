@@ -1106,36 +1106,43 @@ func trigger_trihs(body_probes: PackedVector3Array, hands: PackedVector3Array) -
 	return hits
 
 func collect_near(body_probes: PackedVector3Array, hands: PackedVector3Array,
-		radius_multiplier: float, delta: float, magnet_bonus := 0.0, extra_range := 0.0) -> void:
+		radius_multiplier: float, delta: float, magnet_bonus := 0.0, extra_range := 0.0,
+		hand_bonus := PackedFloat32Array(), body_bonus := 0.0) -> void:
 	var base_radius := GIH_SIZE * 1.1
 	var multiplier := maxf(0.0, radius_multiplier)
 	var radius := base_radius * (multiplier + magnet_bonus) + extra_range
 	var trigger_radius := base_radius * (1.5 * multiplier + magnet_bonus) + extra_range
 	var candidates := drifting_pickups.duplicate()
-	for hand in hands:
-		query_pickup_cells(AABB(hand, Vector3.ZERO).grow(maxf(trigger_radius, HAND_CONTACT_RADIUS)), candidates)
+	for i in hands.size():
+		var bonus := hand_bonus[i] if i < hand_bonus.size() else 0.0
+		query_pickup_cells(AABB(hands[i], Vector3.ZERO).grow(maxf(trigger_radius + bonus, HAND_CONTACT_RADIUS)), candidates)
 	for probe in body_probes:
-		query_pickup_cells(AABB(probe, Vector3.ZERO).grow(BODY_PICKUP_RADIUS), candidates)
+		query_pickup_cells(AABB(probe, Vector3.ZERO).grow(BODY_PICKUP_RADIUS + body_bonus), candidates)
 	collect_matching(candidates, func(gem: Node3D) -> bool:
 		var rest: Vector3 = gem.get_meta(&"rest_position")
 		var anchor := gem.get_parent() as Node3D
 		var center := anchor.to_global(rest)
 		var nearest := Vector3.ZERO
-		var nearest_squared := trigger_radius * trigger_radius
-		for hand in hands:
-			var offset := hand - center
+		var nearest_squared := INF
+		var pull_bonus := 0.0
+		for i in hands.size():
+			var offset := hands[i] - center
 			var distance_squared := offset.length_squared()
-			if distance_squared < nearest_squared:
+			var bonus := hand_bonus[i] if i < hand_bonus.size() else 0.0
+			if distance_squared < nearest_squared and distance_squared < (trigger_radius + bonus) ** 2:
 				nearest = offset
 				nearest_squared = distance_squared
+				pull_bonus = bonus
+		var pull_radius := radius + pull_bonus
+		var pull_trigger := trigger_radius + pull_bonus
 		var target := center
-		if radius > 0.0 and not nearest.is_zero_approx():
+		if pull_radius > 0.0 and not nearest.is_zero_approx():
 			var strength := 1.0
-			if nearest_squared > radius * radius:
-				strength -= smoothstep(radius, trigger_radius, nearest.length())
-			target += nearest.limit_length(radius) * (0.8 * strength)
+			if nearest_squared > pull_radius * pull_radius:
+				strength -= smoothstep(pull_radius, pull_trigger, nearest.length())
+			target += nearest.limit_length(pull_radius) * (0.8 * strength)
 		var eased := gem.global_position.lerp(target, 1.0 - exp(-18.0 * delta))
-		gem.global_position = center + (eased - center).limit_length(radius)
+		gem.global_position = center + (eased - center).limit_length(pull_radius)
 		if target == center and gem.global_position.distance_squared_to(center) < 0.000001:
 			gem.position = rest
 			drifting_pickups.erase(gem)
@@ -1145,7 +1152,7 @@ func collect_near(body_probes: PackedVector3Array, hands: PackedVector3Array,
 			if gem.global_position.distance_squared_to(hand) <= HAND_CONTACT_RADIUS * HAND_CONTACT_RADIUS:
 				return true
 		for probe in body_probes:
-			if gem.global_position.distance_squared_to(probe) <= BODY_PICKUP_RADIUS * BODY_PICKUP_RADIUS:
+			if gem.global_position.distance_squared_to(probe) <= (BODY_PICKUP_RADIUS + body_bonus) ** 2:
 				return true
 		return false)
 

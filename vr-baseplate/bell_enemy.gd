@@ -242,7 +242,7 @@ func player_contact(probes: PackedVector3Array, player_overtuned := false, debuf
 
 
 func apply_ring_status(direct: bool, player_overtuned := false, debuff_immune := false) -> Contact:
-	if not debuff_immune and (player_overtuned or overtuned_remaining > 0.0):
+	if player_overtuned or overtuned_remaining > 0.0:
 		return Contact.FATAL
 
 	if debuff_immune:

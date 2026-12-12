@@ -341,7 +341,7 @@ func add_seamines(fraction: float) -> int:
 	return count
 
 
-func collect_mine_contacts(probes: PackedVector3Array, player_collider: CollisionShape3D) -> Dictionary:
+func collect_mine_contacts(probes: PackedVector3Array, player_collider: CollisionShape3D, guarded: PackedByteArray) -> Dictionary:
 	var contacts := {}
 	if not entries.values().has(&"seamine"):
 		return contacts
@@ -353,7 +353,7 @@ func collect_mine_contacts(probes: PackedVector3Array, player_collider: Collisio
 		query.shape = player_collider.shape
 		query.transform = player_collider.global_transform
 		for hit in space.intersect_shape(query):
-			contacts[hit.collider] = true
+			contacts[hit.collider] = -1 if guarded.is_empty() or not guarded[0] else -2
 	var swept := CapsuleShape3D.new()
 	swept.radius = 0.10
 	query.shape = swept
@@ -365,16 +365,20 @@ func collect_mine_contacts(probes: PackedVector3Array, player_collider: Collisio
 		swept.height = motion.length() + 2.0 * swept.radius
 		query.transform = Transform3D(Basis(side, axis, side.cross(axis)), from.lerp(probes[i], 0.5))
 		for hit in space.intersect_shape(query):
-			contacts[hit.collider] = true
+			if guarded.is_empty() or not guarded[i]:
+				contacts[hit.collider] = i
+			elif not contacts.has(hit.collider):
+				contacts[hit.collider] = -2
 	return contacts
 
 
-func contact_step(delta: float, probes: PackedVector3Array, boosting: bool, player_collider: CollisionShape3D = null) -> Dictionary:
+func contact_step(delta: float, probes: PackedVector3Array, boosting: bool, player_collider: CollisionShape3D = null,
+		guarded := PackedByteArray()) -> Dictionary:
 	var next_touching := {}
 	var contacts: Array[StringName] = []
 	var explosions := PackedVector3Array()
-	var mine_bonk := false
-	var mine_contacts := collect_mine_contacts(probes, player_collider)
+	var bonk_probe := -2
+	var mine_contacts := collect_mine_contacts(probes, player_collider, guarded)
 	for object in nearby(probes[0], 9.0):
 		var kind: StringName = entries[object]
 		var radius: float = object_size(kind) * 0.5 + 0.10
@@ -391,7 +395,9 @@ func contact_step(delta: float, probes: PackedVector3Array, boosting: bool, play
 			if kind == &"seamine":
 				if boosting:
 					armed[object] = 0.0
-					mine_bonk = true
+					var contact_probe: int = mine_contacts[object.get_meta(&"mine_body")]
+					if contact_probe >= -1:
+						bonk_probe = contact_probe
 				elif not armed.has(object):
 					armed[object] = MINE_FUSE
 					show_mine_ranges(object)
@@ -421,7 +427,7 @@ func contact_step(delta: float, probes: PackedVector3Array, boosting: bool, play
 			mine.get_node("OpaqueCore").material_override = mine.material_override
 	touching = next_touching
 	previous_probes = probes
-	return {"contacts": contacts, "explosions": explosions, "bonk": mine_bonk}
+	return {"contacts": contacts, "explosions": explosions, "bonk": bonk_probe >= -1, "bonk_probe": bonk_probe}
 
 
 func tria_at(point: Vector3) -> Node3D:
