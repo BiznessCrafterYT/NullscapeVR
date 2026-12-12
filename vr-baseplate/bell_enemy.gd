@@ -43,6 +43,7 @@ var enemy_touching := false
 var teleport_cooldown := ACTIVE_SECONDS
 var tuning := 0
 var decay_remaining := 0.0
+var debuff_duration_multiplier := 1.0
 var overtuned_remaining := 0.0
 
 
@@ -252,7 +253,7 @@ func apply_ring_status(direct: bool, player_overtuned := false) -> Contact:
 		sprite.set_frame_and_progress(0, 0.0)
 		play_world_sound(CONTACT_SOUNDS[tuning - 1], global_position)
 	if tuning == 3:
-		overtuned_remaining = OVERTUNED_SECONDS
+		overtuned_remaining = OVERTUNED_SECONDS * debuff_duration_multiplier
 		overtuned_changed.emit(true)
 	return Contact.RING
 

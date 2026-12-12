@@ -357,7 +357,7 @@ func advance_stage() -> void :
 func refresh() -> void :
 	var stage: Dictionary = stages[stage_index]
 	var unlimited: bool = stage.get("free_rerolls", false) or stage.kind == &"purification"
-	var show_reroll: bool = not confirming and (unlimited or stage.kind in [&"shop", &"enemy", &"curse", &"delusion"])
+	var show_reroll: bool = not confirming and (unlimited or stage.kind in [&"shop", &"enemy", &"curse", &"greater", &"delusion"])
 	var enabled_reroll:= show_reroll and can_reroll(stage.kind)
 	var reroll_text:= "Reroll"
 	if unlimited:

@@ -216,11 +216,13 @@ func infect_airborne_contacts(point: Vector3, radius: float, traversal: Node3D, 
 			hit.collider.apply_flesh()
 
 
+var debuff_duration_multiplier := 1.0
+
 func infect_player(rank: int, duration: float) -> bool:
 	if immunity > 0.0 or rank <= severity:
 		return false
 	severity = rank
-	remaining = 6.0 * duration
+	remaining = 6.0 * duration * debuff_duration_multiplier
 	sound(HEAVY if rank == 2 else APPLY)
 	return true
 

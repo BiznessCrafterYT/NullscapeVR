@@ -87,6 +87,7 @@ var reroll_allowed := false
 var curses_forced := false
 var vandalism := false
 var gambling := false
+var burnout := false
 var greed_delusion := false
 var perfection_allowed := false
 var protection_allowed := false
@@ -194,8 +195,9 @@ func _ready() -> void:
 			pickup_cells[cell] = []
 		pickup_cells[cell].append(gem)
 	required_gihs = pickups.size()
-	if purgatory:
-		gihs_changed.connect(purgatory.update_progress.bind(required_gihs))
+	for altar in altars:
+		if altar is PURGATORY:
+			gihs_changed.connect(altar.update_progress.bind(required_gihs))
 
 
 func apply_pickup_surface(material: StandardMaterial3D, normal: Texture2D) -> void:
@@ -245,8 +247,15 @@ func configure_altars() -> void:
 	var slots := altars.duplicate()
 	slots.shuffle()
 	var kinds := eligible_altar_types()
+	var limited := ["Protection", "Chaos", "Duality", "Curses", "Reroll", "Wishes"]
+	if burnout:
+		limited.append_array(["Echo", "Purgatory"])
+		if purgatory_allowed:
+			kinds.append("Purgatory")
+	var placed := {}
 	if purgatory_allowed and not slots.is_empty():
 		configure_altar(slots.pop_back(), "Purgatory")
+		placed["Purgatory"] = 1
 	if purification_allowed and not slots.is_empty():
 		configure_altar(slots.pop_back(), "Purification")
 	if curses_forced and not slots.is_empty():
@@ -256,7 +265,8 @@ func configure_altars() -> void:
 		kinds.erase("Wishes")
 	if has_forced_altar_slot() and not slots.is_empty():
 		configure_altar(slots.pop_back(), forced_altar)
-		if forced_altar in ["Protection", "Chaos", "Duality", "Curses", "Reroll", "Wishes"]:
+		placed[forced_altar] = int(placed.get(forced_altar, 0)) + 1
+		if forced_altar in limited and (not burnout or forced_altar not in ["Protection", "Echo", "Purgatory"]):
 			kinds.erase(forced_altar)
 	var rng := RandomNumberGenerator.new()
 	rng.seed = randi()
@@ -266,7 +276,9 @@ func configure_altars() -> void:
 			weights.append(0.2 if kind == "Chaos" else (wishes_spawn_weight if kind == "Wishes" else 1.0))
 		var kind: String = kinds[rng.rand_weighted(weights)]
 		configure_altar(altar, kind)
-		if kind in ["Protection", "Chaos", "Duality", "Curses", "Reroll", "Wishes"]:
+		placed[kind] = int(placed.get(kind, 0)) + 1
+		var limit := 2 if burnout and kind in ["Protection", "Echo", "Purgatory"] else 1
+		if kind in limited and placed[kind] >= limit:
 			kinds.erase(kind)
 
 
@@ -365,7 +377,7 @@ func has_forced_altar_slot() -> bool:
 
 
 func altar_slot_count() -> int:
-	return maxi(altar_count, int(purgatory_allowed) + int(purification_allowed)
+	return maxi(altar_count + (2 if burnout else 0), int(purgatory_allowed) + int(purification_allowed)
 		+ int(wishes_altar_present) + int(curses_forced) + int(has_forced_altar_slot()))
 
 

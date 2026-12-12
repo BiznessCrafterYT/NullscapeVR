@@ -134,6 +134,7 @@ const ICE_PUSH_TRANSFER := 0.2
 const SKATES_PUSH_TRANSFER := 0.8
 var ice_skates_equipped := false
 var ice_push_speed_scale := 1.0
+var ground_movement_multiplier := 1.0
 var previous_hand_positions := PackedVector3Array()
 var ice_push_transferred := false
 var hand_on_ice := false
@@ -214,7 +215,7 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 					ice_push_transferred = true
 					ice_takeoff = true
 		else:
-			player.velocity = movement / delta
+			player.velocity = movement * (ground_movement_multiplier / delta)
 		is_moving = true
 	elif is_moving:
 		if had_patch_contact:
