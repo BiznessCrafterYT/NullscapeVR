@@ -126,7 +126,10 @@ var grindrails: GRINDRAILS
 const RADAR := preload("res://radar.gd")
 var radar: RADAR
 const HAND_LOSS_FX := preload("res://hand_loss_fx.gd")
+const SPECIALTY_MAGNETS := [&"aggro_magnet", &"debuff_magnet"]
 const TRAVERSAL_UPGRADES := {
+	&"aggro_magnet": {"title": "Aggro Magnet", "detail": "+0.1 m Gih range per enemy targeting you · up to +1 m", "minimum": 15, "cost": 2500, "icon": preload("res://icons/AggroMagnet.png")},
+	&"debuff_magnet": {"title": "Debuff Magnet", "detail": "+0.25 m Gih range with a debuff · doubles per extra debuff", "minimum": 15, "cost": 2500},
 	&"birthday_pony": {"title": "Birthday Pony", "detail": "Springers collect Gihs they land on", "minimum": 10, "cost": 300, "icon": preload("res://icons/BirthdayPony.png")},
 	&"more_altars": {"title": "More Altars", "detail": "+1 Altar slot per level", "minimum": 10, "cost": 450, "icon": preload("res://icons/MoreAltars.png")},
 	&"altar_boons": {"title": "Altar Boons", "detail": "Paycheck pays +20% per Altar used this level", "minimum": 8, "cost": 525, "icon": preload("res://icons/AltarBoons.png")},
@@ -851,7 +854,10 @@ func intermission_stages() -> Array[Dictionary]:
 				upgrades.append(offer)
 		if not upgrades.is_empty():
 			var title := "Upgrade Shop · 10% off" if level_number == perfection_discount_level else "Upgrade Shop"
-			stages.append({"kind": &"shop", "title": title, "pool": upgrades})
+			var stage := {"kind": &"shop", "title": title, "pool": upgrades}
+			if level_number == 15 and gift_magnet_stacks == 0:
+				stage.pinned_upgrade = &"gift_magnet"
+			stages.append(stage)
 	if greater:
 		var offers := greater_pool(false, true)
 		if not offers.is_empty():
@@ -1296,6 +1302,9 @@ func upgrade_offer(id: StringName) -> Dictionary:
 	return offer
 
 func base_offer(id: StringName, ignore_requirements := false) -> Dictionary:
+	if id in SPECIALTY_MAGNETS and (level_number < 15 or gift_magnet_stacks == 0
+			or traversal_upgrades.has(&"aggro_magnet") or traversal_upgrades.has(&"debuff_magnet")):
+		return {}
 	if String(id).begins_with("radar_") and not traversal_upgrades.has(&"radar"):
 		return {}
 	if id == &"radar_instruments" and enemy_counts[&"cadence"] <= 0 and (not is_instance_valid(intermission_shop) or intermission_shop.selections.get(&"enemy") != &"cadence"):
@@ -1351,7 +1360,7 @@ func base_offer(id: StringName, ignore_requirements := false) -> Dictionary:
 					"cost": 75 * (business_stacks + 1)}
 		&"gift_magnet":
 			if (ignore_requirements or level_number >= 15) and gift_magnet_stacks < 3:
-				return {"id": id, "title": "Gift Magnet", "detail": "+0.5× base pull range", 
+				return {"id": id, "title": "Gih Magnet", "detail": "+0.5× base pull range",
 					"cost": 1250 + 500 * gift_magnet_stacks}
 	return {}
 
@@ -1364,11 +1373,21 @@ func buy_upgrade(id: StringName) -> void :
 			break
 	if offer.get("requires_bell", false) and enemy_counts[&"bell"] == 0 and intermission_shop.selections.get(&"enemy") != &"bell" and intermission_shop.selections.get(&"chaos", {}).get("id") != &"bell":
 		return
-	if offer.is_empty() or not spend_golden_gihs(offer.cost):
+	if offer.is_empty() or (id in SPECIALTY_MAGNETS and base_offer(id).is_empty()) or not spend_golden_gihs(offer.cost):
 		return
+	var first_gih_magnet := id == &"gift_magnet" and gift_magnet_stacks == 0
 	grant_upgrade(id)
+	var revealed: Array[Dictionary] = []
+	if first_gih_magnet:
+		for magnet in SPECIALTY_MAGNETS:
+			var unlocked := upgrade_offer(magnet)
+			if not unlocked.is_empty():
+				revealed.append(unlocked)
 	$SoundEffects.play_cue(&"pick_upgrade")
-	intermission_shop.replace_upgrade(id, shop_balance())
+	var excluded: StringName = &""
+	if id in SPECIALTY_MAGNETS:
+		excluded = &"debuff_magnet" if id == &"aggro_magnet" else &"aggro_magnet"
+	intermission_shop.replace_upgrade(id, shop_balance(), revealed, excluded)
 	refresh_wrists()
 
 
@@ -4276,7 +4295,8 @@ func update_level(delta: float) -> void :
 					infection.cleanse(bell.global_position + Vector3.UP * bell.sprite_height(), BELL.GONG_RADIUS)
 				flash_bell_ring()
 				geometry.collect_in_bounds(bell.gift_bounds())
-	geometry.collect_near(body_probes, hand_probes, collection_radius, delta, 0.5 * gift_magnet_stacks, 2.0 if star_mart_buff > 0.0 else 0.0)
+	var bonus_range := specialty_magnet_range() + (2.0 if star_mart_buff > 0.0 else 0.0)
+	geometry.collect_near(body_probes, hand_probes, collection_radius, delta, 0.5 * gift_magnet_stacks, bonus_range)
 	apply_bell_visuals()
 	if not geometry.beacon_marts.is_empty():
 		var edges: Dictionary = geometry.beacon_mart_edges()
@@ -4338,6 +4358,41 @@ func enemy_touches_bell(bell: Node3D) -> bool:
 		if other != bell and other.active and bounds.intersects(other.gift_bounds()):
 			return true
 	return false
+
+
+func specialty_magnet_range() -> float:
+	if traversal_upgrades.has(&"aggro_magnet"):
+		return minf(1.0, 0.1 * targeting_enemy_count())
+	if traversal_upgrades.has(&"debuff_magnet"):
+		var count := int(fire_status.active) + int(concussion_remaining > 0.0) + int(overtuned_bells > 0)
+		count += int(port.bonked) + int(infection != null and infection.severity > 0)
+		count += int(insanity != null and insanity.remaining > 0.0)
+		return 0.25 * pow(2.0, count - 1) if count > 0 else 0.0
+	return 0.0
+
+
+func targeting_enemy_count() -> int:
+	var count := marts.size() + flesh_enemies.size() + telefraggers.size()
+	for mart in red_marts:
+		count += int(mart.phase != RED_MART.Phase.RESPAWN)
+	for guardian in guardians:
+		count += int(guardian.dash_left > 0.0 or guardian.shots_pending > 0)
+	for sigil in sigils:
+		count += int(sigil.phase != SIGIL.Phase.IDLE)
+	for baby in babies:
+		count += int(baby.phase != BABY.Phase.IDLE)
+	for missile in icbms:
+		count += int(missile.phase != ICBM.Phase.WAIT)
+	if is_instance_valid(void_icbm):
+		count += int(void_icbm.phase != ICBM.Phase.WAIT)
+	for cadence in cadences:
+		count += int(cadence.enraged)
+	for bell in bells:
+		count += int(bell.teleport_pending)
+	if is_instance_valid(husk):
+		for body in husk.bodies:
+			count += int(body.visible)
+	return count
 
 
 func spawn_star_mart() -> void:

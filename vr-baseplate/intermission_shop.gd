@@ -155,7 +155,11 @@ func open_stage() -> void :
 				return
 			selections[&"upgrade_shop_opened"] = true
 			upgrade_queue.shuffle()
-			options.assign([draw_upgrade(), {"id": &"continue", "title": "Continue"}, draw_upgrade()])
+			var pinned := {}
+			var pinned_index := upgrade_queue.find_custom(func(offer): return offer.id == stage.get("pinned_upgrade"))
+			if pinned_index >= 0:
+				pinned = upgrade_queue.pop_at(pinned_index)
+			options.assign([draw_upgrade() if pinned.is_empty() else pinned, {"id": &"continue", "title": "Continue"}, draw_upgrade()])
 		_:
 			var pool:= eligible_choices(stage)
 			if pool.is_empty():
@@ -278,8 +282,9 @@ func reroll() -> void :
 		else:
 			roll_choices(pool, previous)
 	elif stage.kind == &"shop":
-		options[0] = draw_upgrade()
-		options[2] = draw_upgrade()
+		for index in [0, 2]:
+			if options[index].is_empty() or options[index].id != stage.get("pinned_upgrade"):
+				options[index] = draw_upgrade()
 	elif stage.kind == &"purification":
 		draw_purification_options(options.map(func(option): return option.get("id")))
 	elif stage.kind == &"delusion":
@@ -298,10 +303,21 @@ func set_balance(amount: int) -> void :
 	refresh()
 
 
-func replace_upgrade(id: StringName, new_balance: int) -> void :
-	var index:= 0 if options[0].get("id") == id else 2
+func replace_upgrade(id: StringName, new_balance: int, revealed: Array[Dictionary] = [], excluded: StringName = &"") -> void:
+	var index := 0 if options[0].get("id") == id else 2
+	var other_index := 2 - index
 	balance = new_balance
-	options[index] = draw_upgrade()
+	if excluded != &"":
+		upgrade_queue = upgrade_queue.filter(func(offer): return offer.id != excluded)
+	if revealed.size() == 2:
+		if not options[other_index].is_empty():
+			upgrade_queue.push_front(options[other_index])
+		options[0] = revealed[0]
+		options[2] = revealed[1]
+	else:
+		options[index] = draw_upgrade()
+		if options[other_index].get("id", &"") == excluded and excluded != &"":
+			options[other_index] = draw_upgrade()
 	if options[0].is_empty() and options[2].is_empty():
 		advance_stage()
 	else:
