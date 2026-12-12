@@ -8,6 +8,7 @@ var tracked:= [false, false]
 var grip_held:= [false, false]
 var patch_grip_index := -1
 var jet_boosters_equipped := false
+var spring_step_equipped := false
 const SPRINGER_BODY := preload("res://springer/enemy.gd")
 var tria_anchors: Array[Node3D] = [null, null]
 var tria_center_pending := [false, false]
@@ -21,6 +22,8 @@ func _ready() -> void :
 	set_process(false)
 
 func reset_motion() -> void :
+	spring_step_hands.fill(false)
+	spring_step_floor_y = -INF
 	springer_anchors.fill(null)
 	springer_regrab_blocked.fill(false)
 	floor_on_ice = false
@@ -81,6 +84,7 @@ func step(delta: float, quick_drop: bool = false, forward_boost: bool = false, f
 		var gripping := controller.get_is_active() and controller.get_float(&"grip") >= 0.65
 		grip_pressed[i] = gripping and not grip_held[i]
 		grip_held[i] = gripping
+		spring_step_hands[i] = spring_step_equipped and abilities_enabled and active and gripping and controller.get_float(&"trigger") >= 0.65
 		if not gripping or not active:
 			springer_anchors[i] = null
 			springer_regrab_blocked[i] = false
@@ -107,6 +111,7 @@ func step(delta: float, quick_drop: bool = false, forward_boost: bool = false, f
 
 
 func start_double_jump_patch(hand_index: int, target: Vector3) -> void:
+	spring_step_floor_y = -INF
 	patch_grip_index = hand_index
 	patch_hand = hand_index
 	patch_position = target
