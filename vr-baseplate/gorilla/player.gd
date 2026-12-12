@@ -127,7 +127,8 @@ func step_charged_boost(delta: float, pressed: bool, aimed: bool, b_held: bool, 
 
 
 const ICE_DECELERATION := 8.0
-const SKATES_DECELERATION := 40.0
+const SKATES_STEERING_ACCELERATION := 40.0
+const MIN_SKATING_STROKE_SPEED := 0.15
 const ICE_JUMP_HEIGHT := 0.5
 const SKATES_JUMP_HEIGHT := 0.9
 const ICE_PUSH_TRANSFER := 0.2
@@ -184,6 +185,7 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 	if not on_ice or not ground_hand_contact:
 		ice_push_transferred = false
 	var ice_takeoff := false
+	var skating_stroke := Vector2.ZERO
 	var sampled_push_scale := 1.0
 	if bonked:
 		is_moving = false
@@ -200,6 +202,10 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 			var stroke := (left_stroke if is_left_hand_colliding else Vector3.ZERO) + (right_stroke if is_right_hand_colliding else Vector3.ZERO)
 			if is_left_hand_colliding and is_right_hand_colliding:
 				stroke *= 0.5
+			var world_stroke := player.global_basis * Vector3(stroke.x, 0.0, stroke.z)
+			var horizontal_stroke := Vector2(world_stroke.x, world_stroke.z) / delta
+			if ice_skates_equipped and ground_hand_contact:
+				skating_stroke = horizontal_stroke
 			var push_distance := maxf(0.0, movement.y)
 			if ice_skates_equipped:
 				# Only a downward stroke can launch from a planted skate.
@@ -209,9 +215,7 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 				player.velocity.y = push_up
 				sampled_push_scale = ice_push_speed_scale
 				if ground_hand_contact and not ice_push_transferred and push_up > 0.0 and stroke.y > 0.0:
-					var transfer := SKATES_PUSH_TRANSFER if ice_skates_equipped else ICE_PUSH_TRANSFER
-					var impulse := player.global_basis * Vector3(stroke.x, 0.0, stroke.z) * (transfer / delta)
-					player.velocity += Vector3(impulse.x, 0.0, impulse.z)
+					apply_ice_push(horizontal_stroke)
 					ice_push_transferred = true
 					ice_takeoff = true
 		else:
@@ -232,7 +236,7 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 		is_moving = false
 
 	if on_ice and not ice_takeoff and not patch_contact:
-		apply_ice_traction(delta)
+		apply_ice_traction(delta, skating_stroke)
 
 	var takeoff_velocity:= player.velocity
 	quick_dropped = quick_drop and not bonked and not was_grounded and player.velocity.y > -10.0
@@ -297,10 +301,27 @@ func local_hand_positions() -> PackedVector3Array:
 	return PackedVector3Array([player.to_local(left_hand.global_position), player.to_local(right_hand.global_position)])
 
 
-func apply_ice_traction(delta: float) -> void:
+func apply_ice_push(stroke: Vector2) -> void:
 	var horizontal := Vector2(player.velocity.x, player.velocity.z)
-	var deceleration := SKATES_DECELERATION if ice_skates_equipped else ICE_DECELERATION
-	horizontal = horizontal.move_toward(Vector2.ZERO, deceleration * delta)
+	var impulse := stroke * (SKATES_PUSH_TRANSFER if ice_skates_equipped else ICE_PUSH_TRANSFER)
+	if not ice_skates_equipped and impulse.dot(horizontal) < 0.0:
+		# Plain ice cannot transmit the part of the push that brakes the current slide.
+		var direction := horizontal.normalized()
+		impulse -= direction * impulse.dot(direction)
+	horizontal += impulse
+	player.velocity.x = horizontal.x
+	player.velocity.z = horizontal.y
+
+
+func apply_ice_traction(delta: float, stroke := Vector2.ZERO) -> void:
+	var horizontal := Vector2(player.velocity.x, player.velocity.z)
+	if ice_skates_equipped and stroke.length_squared() >= MIN_SKATING_STROKE_SPEED ** 2:
+		var direction := stroke.normalized()
+		var speed := horizontal.dot(direction)
+		var target := maxf(speed, stroke.length() * SKATES_PUSH_TRANSFER)
+		horizontal += direction * (move_toward(speed, target, SKATES_STEERING_ACCELERATION * delta) - speed)
+	else:
+		horizontal = horizontal.move_toward(Vector2.ZERO, ICE_DECELERATION * delta)
 	player.velocity.x = horizontal.x
 	player.velocity.z = horizontal.y
 
