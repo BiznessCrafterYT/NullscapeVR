@@ -86,6 +86,8 @@ var wishes_spawn_weight := 0.0
 var reroll_allowed := false
 var curses_forced := false
 var vandalism := false
+var gambling := false
+var greed_delusion := false
 var perfection_allowed := false
 var protection_allowed := false
 var protection: PROTECTION
@@ -218,6 +220,8 @@ func has_duality_slot() -> bool:
 
 func eligible_altar_types() -> Array[String]:
 	var kinds: Array[String] = ["Chance"]
+	if gambling:
+		return kinds
 	if level_number >= CHAOS.FIRST_LEVEL:
 		kinds.append("Chaos")
 	if echo_allowed:
@@ -279,6 +283,7 @@ func configure_altar(altar: CHANCE_ALTAR, kind: String) -> void:
 		"Purgatory":
 			altar.set_script(PURGATORY)
 			purgatory = altar
+			purgatory.delay_disabled = greed_delusion
 		"Chaos": altar.set_script(CHAOS)
 		"Duality": altar.set_script(DUALITY)
 		"Curses": altar.set_script(CURSES)

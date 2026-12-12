@@ -8,6 +8,8 @@ const PILLAR_COLOR := Color("#49f3ff")
 var bubble: MeshInstance3D
 var bubble_remaining := 0.0
 var claimed := false
+var bubble_radius := BUBBLE_RADIUS
+var shield_count := 1
 
 
 static func price(starting_gifts: int, level: int) -> int:
@@ -22,12 +24,17 @@ func wrist_name() -> String:
 	return "Altar of Protection"
 
 
-func open_bubble() -> void:
-	consume()
+func open_bubble(size_multiplier := 1.0, shields := 1) -> void:
+	bubble_radius = BUBBLE_RADIUS * size_multiplier
+	shield_count = shields
+	if get_child_count() > 0:
+		consume()
+	else:
+		used = true
 	bubble_remaining = BUBBLE_SECONDS
 	var sphere := SphereMesh.new()
-	sphere.radius = BUBBLE_RADIUS
-	sphere.height = BUBBLE_RADIUS * 2.0
+	sphere.radius = bubble_radius
+	sphere.height = bubble_radius * 2.0
 	var material := StandardMaterial3D.new()
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
@@ -50,7 +57,7 @@ func step_bubble(delta: float, probes: PackedVector3Array) -> bool:
 		return false
 	if not claimed:
 		for probe in probes:
-			if bubble.global_position.distance_squared_to(probe) <= BUBBLE_RADIUS ** 2:
+			if bubble.global_position.distance_squared_to(probe) <= bubble_radius ** 2:
 				claimed = true
 				return true
 	return false
