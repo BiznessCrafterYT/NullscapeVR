@@ -137,7 +137,7 @@ var stacked_upgrades := {}
 var gih_idol_pity := {"remaining": 100}
 var void_shields := 0
 const TRAVERSAL_UPGRADES := {
-	&"spring_step": {"title": "Spring Step", "detail": "Grip + trigger to redirect a ground jump at 1 m · +1 m downward Gih reach for that hand", "minimum": 8, "cost": 499, "icon": preload("res://icons/SpringStep.png")},
+	&"spring_step": {"title": "Spring Step", "detail": "Grip + trigger redirects jumps at 1 m · Ground pushes give that hand +1 m downward Gih reach until landing", "minimum": 8, "cost": 799, "icon": preload("res://icons/SpringStep.png")},
 	&"drowned_aegis": {"title": "Drowned Ægis", "detail": "Guarantees Protection · Its bubble also grants a Void Shield", "minimum": 20, "cost": 5499, "icon": preload("res://icons/DrownedAegis.png")},
 	&"jet_boosters": {"title": "Jet Boosters", "detail": "Stops horizontal momentum before a double jump", "minimum": 25, "cost": 6000, "icon": preload("res://icons/JetBoosters.png")},
 	&"panic_necklace": {"title": "Panic Necklace", "detail": "Last shield break grants Panic for 40 s and 4 s of invincibility", "minimum": 15, "cost": 2250, "icon": preload("res://icons/PanicNecklace.png")},
@@ -3322,6 +3322,7 @@ func update_progression_notice(delta: float) -> void:
 
 
 func discard_geometry() -> void :
+	port.clear_spring_step_pickup()
 	temporary_enemy_counts.clear()
 	burnout_effects.fill(0)
 	burnout_movement = 1.0
@@ -4427,7 +4428,7 @@ func update_level(delta: float) -> void :
 	var downward_reach := PackedFloat32Array()
 	for part in parts.slice(body_probes.size()):
 		hand_pickup_bonus.append(2.0 if hand_panic_remaining[part] > 0.0 else 0.0)
-		downward_reach.append(1.0 if port.spring_step_hands[part] else 0.0)
+		downward_reach.append(1.0 if port.spring_step_pickup_hands[part] else 0.0)
 	geometry.collect_near(body_probes, hand_probes, collection_radius, delta, 0.5 * gift_magnet_stacks,
 		bonus_range, hand_pickup_bonus, 2.0 if body_panic_remaining > 0.0 else 0.0, downward_reach)
 	apply_bell_visuals()

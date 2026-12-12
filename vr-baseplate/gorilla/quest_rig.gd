@@ -23,7 +23,7 @@ func _ready() -> void :
 
 func reset_motion() -> void :
 	spring_step_hands.fill(false)
-	spring_step_floor_y = -INF
+	clear_spring_step_ceiling()
 	springer_anchors.fill(null)
 	springer_regrab_blocked.fill(false)
 	floor_on_ice = false
@@ -111,7 +111,7 @@ func step(delta: float, quick_drop: bool = false, forward_boost: bool = false, f
 
 
 func start_double_jump_patch(hand_index: int, target: Vector3) -> void:
-	spring_step_floor_y = -INF
+	clear_spring_step_ceiling()
 	patch_grip_index = hand_index
 	patch_hand = hand_index
 	patch_position = target

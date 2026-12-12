@@ -150,6 +150,10 @@ var floor_on_ice := false
 var spring_step_hands := [false, false]
 var spring_step_contact_y := [-INF, -INF]
 var spring_step_floor_y := -INF
+var spring_step_pickup_hands := [false, false]
+var spring_step_left_ground := false
+var spring_step_air_jump := false
+var spring_step_air_direction := Vector3.ZERO
 
 
 func is_ice_contact(contact: KinematicCollision3D) -> bool:
@@ -176,6 +180,8 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 	var had_patch_contact:= patch_contact
 	var had_ground_hand_contact:= ground_hand_contact
 	move_followers(true, delta)
+	if was_grounded or ground_hand_contact:
+		update_spring_step_landing(true)
 	var on_ice := hand_on_ice or (was_grounded and floor_on_ice)
 	if not on_ice and was_grounded:
 		var traction := 1.0 - drag * delta * (1.0 - player.get_floor_angle())
@@ -214,6 +220,11 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 	elif patch_contact:
 		patch_push = movement / delta
 		player.velocity = air_jump_velocity(patch_push)
+		if (spring_step_air_jump or spring_step_hands[patch_hand]) and patch_push.y > 0.0 and player.velocity.y > 0.0:
+			if not spring_step_air_jump:
+				spring_step_floor_y = patch_position.y
+				spring_step_air_jump = true
+			spring_step_air_direction = Vector3(patch_push.x, 0.0, patch_push.z).normalized()
 		is_moving = true
 	elif is_left_hand_colliding or is_right_hand_colliding:
 		ice_push_speed_scale = ice_jump_speed_scale() if on_ice else 1.0
@@ -258,10 +269,8 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 		apply_ice_traction(delta, skating_stroke)
 
 	if is_moving and not patch_contact and player.velocity.y > 0.0 and not is_finite(spring_step_floor_y):
-		if spring_step_hands[0] and left_stroke.y > 0.0:
-			spring_step_floor_y = spring_step_contact_y[0]
-		if spring_step_hands[1] and right_stroke.y > 0.0:
-			spring_step_floor_y = maxf(spring_step_floor_y, spring_step_contact_y[1])
+		arm_ground_spring_step(0, left_stroke.y)
+		arm_ground_spring_step(1, right_stroke.y)
 
 	var takeoff_velocity:= player.velocity
 	quick_dropped = quick_drop and not bonked and not was_grounded and player.velocity.y > -10.0
@@ -314,17 +323,47 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 	var pushed_on_patch:= patch_contact
 	var pushed_on_ground:= ground_hand_contact
 	move_followers(false, delta)
+	update_spring_step_landing(player.is_on_floor() or ground_hand_contact)
 	patch_contact = pushed_on_patch
 	ground_hand_contact = pushed_on_ground
 
 	store_velocities(delta, sampled_push_scale)
 
 
+func arm_ground_spring_step(hand: int, stroke_y: float) -> void:
+	if not spring_step_hands[hand] or stroke_y <= 0.0 or not is_finite(spring_step_contact_y[hand]):
+		return
+	spring_step_floor_y = maxf(spring_step_floor_y, spring_step_contact_y[hand])
+	spring_step_air_jump = false
+	spring_step_pickup_hands[hand] = true
+	spring_step_left_ground = false
+
+
+func update_spring_step_landing(supported: bool) -> void:
+	if not spring_step_pickup_hands[0] and not spring_step_pickup_hands[1]:
+		return
+	if not supported:
+		spring_step_left_ground = true
+	elif spring_step_left_ground:
+		clear_spring_step_pickup()
+		clear_spring_step_ceiling()
+
+
+func clear_spring_step_pickup() -> void:
+	spring_step_pickup_hands.fill(false)
+	spring_step_left_ground = false
+
+
+func clear_spring_step_ceiling() -> void:
+	spring_step_floor_y = -INF
+	spring_step_air_jump = false
+
+
 func finish_spring_step(start_y: float) -> void:
 	if not is_finite(spring_step_floor_y):
 		return
 	if player.velocity.y <= 0.0 or bonked:
-		spring_step_floor_y = -INF
+		clear_spring_step_ceiling()
 		return
 	var lowest_hand_y := INF
 	if left_hand_follower.collision_mask != 0:
@@ -332,7 +371,7 @@ func finish_spring_step(start_y: float) -> void:
 	if right_hand_follower.collision_mask != 0:
 		lowest_hand_y = minf(lowest_hand_y, right_hand.global_position.y)
 	if not is_finite(lowest_hand_y):
-		spring_step_floor_y = -INF
+		clear_spring_step_ceiling()
 		return
 	var ceiling := spring_step_floor_y + 1.0
 	if lowest_hand_y < ceiling:
@@ -340,13 +379,19 @@ func finish_spring_step(start_y: float) -> void:
 	var overshoot := minf(lowest_hand_y - ceiling, player.global_position.y - start_y)
 	if overshoot > 0.0:
 		player.move_and_collide(Vector3.DOWN * overshoot)
-	player.velocity = spring_step_velocity(player.velocity)
-	spring_step_floor_y = -INF
+	var horizontal := Vector3(player.velocity.x, 0.0, player.velocity.z)
+	var direction := spring_step_air_direction if spring_step_air_jump else horizontal.normalized()
+	player.velocity = spring_step_velocity(player.velocity, direction)
+	if spring_step_air_jump and patch_hand >= 0:
+		# The patch would otherwise reapply its upward push on the next step.
+		patch_hand = -1
+		patch_contact = false
+		is_moving = false
+	clear_spring_step_ceiling()
 
 
-static func spring_step_velocity(velocity: Vector3) -> Vector3:
-	var horizontal := Vector3(velocity.x, 0.0, velocity.z)
-	return horizontal + horizontal.normalized() * maxf(0.0, velocity.y)
+static func spring_step_velocity(velocity: Vector3, direction: Vector3) -> Vector3:
+	return Vector3(velocity.x, 0.0, velocity.z) + direction * maxf(0.0, velocity.y)
 
 
 func add_flight_time(seconds: float) -> void:
