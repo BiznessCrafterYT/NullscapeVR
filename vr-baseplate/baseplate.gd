@@ -249,7 +249,10 @@ var cleanse_cooldown:= 0.0
 const CLEANSE_COOLDOWN:= 30.0
 const HOURGLASS_CLEANSE_COOLDOWN:= 15.0
 var double_jump_purchase_level:= -1
+const FLIGHT_UPGRADES := [&"quixotic_wing", &"transient_pennon"]
 const BOOSTER_UPGRADES:= {
+	&"quixotic_wing": {"title": "Quixotic Wing", "level": 30, "cost": 25000, "detail": "+1.5 s Flight · Hold both triggers to fly", "icon": preload("res://icons/FlightWing.png")},
+	&"transient_pennon": {"title": "Transient Pennon", "level": 30, "cost": 25000, "detail": "+1.5 s Flight · Hold both triggers to fly", "icon": preload("res://icons/FlightWing.png")},
 	&"matrix_tetrahedron": {"title": "Matrix Tetrahedron", "level": 15, "cost": 2000, "detail": "No effect yet"}, 
 	&"enhancing_thew": {"title": "Enhancing Thew", "level": 23, "cost": 2250, "detail": "Hold boost to charge for up to 1.20 s"}, 
 	&"grace_wings": {"title": "Grace Wings", "level": 8, "cost": 200, "detail": "Hold both sticks tilted to steer with your headset"}, 
@@ -563,20 +566,22 @@ func _physics_process(delta: float) -> void :
 	port.instrument_pull = Vector3.ZERO
 	for cadence in cadences:
 		port.instrument_pull += cadence.instrument_pull(head.global_position - Vector3.UP * body_depth * 0.5)
+	port.flight_active_this_step = false
+	var flight_requested := not menu_panel.visible and left.get_float(&"trigger") >= 0.65 and hands[1].get_float(&"trigger") >= 0.65
 	if not step_grindrails(delta):
 		port.step(delta, quick_drop, forward_boost or aimed_boost, aimed_boost, abilities_enabled,
-			booster_upgrades.has(&"enhancing_thew"), b_pressed, x_pressed, concussion_remaining <= 0.0)
+			booster_upgrades.has(&"enhancing_thew"), b_pressed, x_pressed, concussion_remaining <= 0.0, flight_requested)
 	seamine_bonk_pending = was_boosting or port.boost_bonk_window > 0.0
 	if is_instance_valid(medal):
 		medal.sync_carry_pose()
-	if port.quick_dropped or port.boost_active_this_step or wings_active:
+	if port.quick_dropped or port.boost_active_this_step or port.flight_active_this_step or wings_active:
 		airborne_ability_used = true
 	if port.quick_dropped:
 		boost_lines_hidden = true
 		cleanse_booster_debuffs()
 	if in_level:
 		if is_instance_valid(kolona):
-			var ability_active: bool = abilities_enabled and (port.quick_dropped or port.boost_active_this_step or port.patch_hand >= 0 or wings_active)
+			var ability_active: bool = abilities_enabled and (port.quick_dropped or port.boost_active_this_step or port.patch_hand >= 0 or port.flight_active_this_step or wings_active)
 			update_kolona(delta, ability_active)
 			if death_black_remaining > 0.0:
 				return
@@ -995,7 +1000,7 @@ func apply_conceit_reroll() -> void:
 
 
 func desire_curse_count(id: StringName) -> int:
-	return 4 if id in [&"quixotic_wing", &"transient_pennon"] else 2
+	return 4 if id in FLIGHT_UPGRADES else 2
 
 
 func desire_upgrades() -> Array[Dictionary]:
@@ -1306,13 +1311,17 @@ func base_offer(id: StringName, ignore_requirements := false) -> Dictionary:
 		return {"id":id,"title":"Subspacial Barrier","icon":preload("res://icons/Subspacial_Barrier.png"),"cost":500 if barrier_stacks == 0 else 1250}
 
 	if BOOSTER_UPGRADES.has(id):
+		if id in FLIGHT_UPGRADES and level_number < BOOSTER_UPGRADES[id].level:
+			return {}
 		if not ignore_requirements and id == &"enhancing_thew" and not (booster_upgrades.has(&"ninja_belt") and booster_upgrades.has(&"matrix_tetrahedron")):
 			return {}
 		if not ignore_requirements and id == &"pocket_bell" and (double_jump_purchase_level < 0 or double_jump_purchase_level >= level_number):
 			return {}
 		var upgrade: Dictionary = BOOSTER_UPGRADES[id]
 		if (ignore_requirements or level_number >= upgrade.level) and not booster_upgrades.has(id):
-			return {"id": id, "title": upgrade.title, "cost": upgrade.cost, "detail": upgrade.detail, "requires_bell": upgrade.get("requires_bell", false)}
+			var offer := upgrade.duplicate()
+			offer.id = id
+			return offer
 		return {}
 	if MOVEMENT_UPGRADES.has(id):
 		var upgrade: Dictionary = MOVEMENT_UPGRADES[id]
@@ -1364,6 +1373,10 @@ func grant_upgrade(id: StringName) -> void:
 		&"fanny_pack": fanny_pack_equipped = true
 		&"shield": shield_upgrade = true
 		&"barrier": barrier_stacks += 1
+		&"quixotic_wing", &"transient_pennon":
+			if not booster_upgrades.has(id):
+				booster_upgrades[id] = true
+				port.add_flight_time(1.5)
 		&"ninja_belt", &"shark_tail", &"miniature_hourglass", &"double_jump", &"pocket_bell", &"grace_wings", &"matrix_tetrahedron", &"enhancing_thew":
 			booster_upgrades[id] = true
 			if id == &"miniature_hourglass":
@@ -3618,6 +3631,8 @@ func reset_after_death() -> void :
 	booster_upgrades.clear()
 	port.hourglass_equipped = false
 	port.max_air_jumps = 0
+	port.flight_capacity = 0.0
+	port.flight_remaining = 0.0
 	double_jump_purchase_level = -1
 	cleanse_cooldown = 0.0
 	apply_jump_upgrades()

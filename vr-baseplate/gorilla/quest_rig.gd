@@ -49,7 +49,8 @@ func reset_motion() -> void :
 	left_hand_follower.reset_physics_interpolation()
 	right_hand_follower.reset_physics_interpolation()
 
-func step(delta: float, quick_drop: bool = false, forward_boost: bool = false, full_direction: bool = false, abilities_enabled: bool = true, charged_boost:= false, b_held:= false, x_held:= false, double_jump_enabled:= true) -> void :
+func step(delta: float, quick_drop: bool = false, forward_boost: bool = false, full_direction: bool = false, abilities_enabled: bool = true, charged_boost:= false, b_held:= false, x_held:= false, double_jump_enabled:= true, flight_requested := false) -> void :
+	flight_active_this_step = false
 	boost_bonk_window = maxf(0.0, boost_bonk_window - delta)
 	if bonked and quick_drop:
 		if helmet_equipped and abilities_enabled and not has_ground_contact():
@@ -101,7 +102,7 @@ func step(delta: float, quick_drop: bool = false, forward_boost: bool = false, f
 		if step_charged_boost(delta, forward_boost, full_direction, b_held, x_held, grounded, abilities_enabled and not bonked, double_jump_enabled):
 			boost_active_this_step = true
 			return
-	move_player(delta, quick_drop, - head.global_basis.z if forward_boost and not charged_boost else Vector3.ZERO, full_direction, double_jump_enabled)
+	move_player(delta, quick_drop, - head.global_basis.z if forward_boost and not charged_boost else Vector3.ZERO, full_direction, double_jump_enabled, flight_requested and abilities_enabled)
 
 
 func start_double_jump_patch(hand_index: int, target: Vector3) -> void:

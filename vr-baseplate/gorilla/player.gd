@@ -50,6 +50,10 @@ var charge_start_velocity:= Vector3.ZERO
 var charge_origin:= Vector3.ZERO
 var hand_release_time:= 0.0
 var gravity_scale:= 1.0
+const FLIGHT_UPWARD_LIMIT := 10.0
+var flight_capacity := 0.0
+var flight_remaining := 0.0
+var flight_active_this_step := false
 
 var velocity_history: Array[Vector3] = []
 var previous_position: Vector3
@@ -154,12 +158,11 @@ func resting_ice_contact(body: CharacterBody3D) -> KinematicCollision3D:
 	return null
 
 
-func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vector3.ZERO, full_direction:= false, double_jump_enabled:= true) -> void :
+func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vector3.ZERO, full_direction:= false, double_jump_enabled:= true, flight_requested := false) -> void :
 	player_collision.global_position = head.global_position - Vector3.UP * collider_center_depth
 
 	var was_grounded := player.is_on_floor()
-	if not was_grounded:
-		player.velocity += Vector3.DOWN * delta * 9.8 * gravity_scale
+	apply_flight_gravity(delta, was_grounded, flight_requested and not bonked and not quick_drop)
 	var hand_positions := local_hand_positions()
 	var left_stroke := previous_hand_positions[0] - hand_positions[0]
 	var right_stroke := previous_hand_positions[1] - hand_positions[1]
@@ -169,7 +172,11 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 	move_followers(true, delta)
 	var on_ice := hand_on_ice or (was_grounded and floor_on_ice)
 	if not on_ice and was_grounded:
-		player.velocity *= 1 - (drag * delta * (1 - player.get_floor_angle()))
+		var traction := 1.0 - drag * delta * (1.0 - player.get_floor_angle())
+		player.velocity.x *= traction
+		player.velocity.z *= traction
+		if not flight_active_this_step:
+			player.velocity.y *= traction
 	if ground_hand_contact and not had_ground_hand_contact:
 		recharge_air_abilities()
 
@@ -274,6 +281,7 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 		if pull_collision:
 			player.move_and_collide(pull_collision.get_remainder().slide(pull_collision.get_normal()))
 	if player.is_on_floor():
+		recharge_flight()
 		bonked = false
 		boost_bonk_window = 0.0
 	if player.is_on_floor() and not was_grounded:
@@ -290,6 +298,27 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 	ground_hand_contact = pushed_on_ground
 
 	store_velocities(delta, sampled_push_scale)
+
+
+func add_flight_time(seconds: float) -> void:
+	flight_capacity += seconds
+	flight_remaining += seconds
+
+
+func recharge_flight() -> void:
+	flight_remaining = flight_capacity
+
+
+func apply_flight_gravity(delta: float, grounded: bool, requested: bool) -> void:
+	var flight_time := minf(delta, flight_remaining) if requested else 0.0
+	flight_active_this_step = flight_time > 0.0
+	var gravity := 9.8 * gravity_scale
+	if flight_active_this_step:
+		var limit := maxf(FLIGHT_UPWARD_LIMIT, player.velocity.y)
+		player.velocity.y = minf(limit, player.velocity.y + gravity * flight_time)
+		flight_remaining = maxf(0.0, flight_remaining - flight_time)
+	if not grounded or flight_active_this_step:
+		player.velocity.y -= gravity * (delta - flight_time)
 
 
 func ice_jump_speed_scale() -> float:
