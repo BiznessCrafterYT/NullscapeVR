@@ -15,6 +15,7 @@ var dancing := false
 var beacon := false
 var beacon_intro_pending := false
 var sprite := AnimatedSprite3D.new()
+var glow := OmniLight3D.new()
 var bubble := MeshInstance3D.new()
 var merge_sound := AudioStreamPlayer3D.new()
 
@@ -25,11 +26,10 @@ func _ready() -> void:
 	add_child(sprite)
 	sprite.animation_finished.connect(refresh_expression)
 	sprite.play(&"idle")
-	var light := OmniLight3D.new()
-	light.light_color = Color("#4a96ff")
-	light.omni_range = 2
-	light.light_energy = 0.6
-	add_child(light)
+	glow.light_color = Color("#4a96ff")
+	glow.omni_range = 2
+	glow.light_energy = 0.6
+	add_child(glow)
 	var sphere := SphereMesh.new()
 	sphere.radius = BASE_RADIUS
 	sphere.height = BASE_RADIUS * 2.0

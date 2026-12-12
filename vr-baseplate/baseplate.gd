@@ -127,6 +127,9 @@ const RADAR := preload("res://radar.gd")
 var radar: RADAR
 const HAND_LOSS_FX := preload("res://hand_loss_fx.gd")
 const TRAVERSAL_UPGRADES := {
+	&"altar_boons": {"title": "Altar Boons", "detail": "Paycheck pays +20% per Altar used this level", "minimum": 8, "cost": 525, "icon": preload("res://icons/AltarBoons.png")},
+	&"advanced_gravity_coil": {"title": "Advanced Gravity Coil", "detail": "Hold a trigger with its hand above your head for 25% less gravity", "minimum": 8, "cost": 600, "icon": preload("res://icons/AdvancedGravityCoil.png")},
+	&"star_marts": {"title": "Star Marts", "detail": "Touch a Star Mart for +25% movement strength, +2 m Gih range and debuff immunity for 25 s", "minimum": 8, "cost": 750, "icon": preload("res://icons/StarMarts.png")},
 	&"high_pain_tolerance": {"title": "High Pain Tolerance", "detail": "Survive certain hand hits by losing the hand for the level", "minimum": 8, "cost": 225},
 	&"nano_fiber": {"title": "Nano-Fiber", "detail": "Each shield protects your body and each hand separately", "minimum": 28, "cost": 11000},
 	&"radar": {"title": "Radar", "detail": "Highlights Gihs within 8 m", "cost": 125},
@@ -198,6 +201,11 @@ var flesh_enemies: Array[FLESH] = []
 var infection: INFECTION
 const TELEFRAGGER:= preload("res://telefragger.gd")
 const MART:= preload("res://mart_enemy.gd")
+const STAR_MART := preload("res://mart/star_mart.gd")
+var star_mart: STAR_MART
+var star_mart_respawn := 0.0
+var star_mart_buff := 0.0
+var altars_used_this_level := 0
 const BEACON_MART := preload("res://mart/beacon/enemy.gd")
 const RED_MART := preload("res://mart/red/enemy.gd")
 var red_marts: Array[RED_MART] = []
@@ -567,6 +575,7 @@ func _physics_process(delta: float) -> void :
 	port.instrument_pull = Vector3.ZERO
 	for cadence in cadences:
 		port.instrument_pull += cadence.instrument_pull(head.global_position - Vector3.UP * body_depth * 0.5)
+	port.gravity_scale = burnout_gravity() * (0.75 if gravity_coil_active(abilities_enabled) else 1.0)
 	port.flight_active_this_step = false
 	var flight_requested := not menu_panel.visible and left.get_float(&"trigger") >= 0.65 and hands[1].get_float(&"trigger") >= 0.65
 	if not step_grindrails(delta):
@@ -1426,6 +1435,15 @@ func cleanse_booster_debuffs() -> void :
 		cleanse_cooldown = HOURGLASS_CLEANSE_COOLDOWN if port.hourglass_equipped else CLEANSE_COOLDOWN
 
 
+func gravity_coil_active(abilities_enabled: bool) -> bool:
+	if not abilities_enabled or menu_panel.visible or not traversal_upgrades.has(&"advanced_gravity_coil"):
+		return false
+	for i in hands.size():
+		if hand_visuals[i].visible and hands[i].global_position.y > head.global_position.y and hands[i].get_float(&"trigger") >= 0.65:
+			return true
+	return false
+
+
 func apply_jump_upgrades() -> void :
 	var strength:= 1.0
 	for id in movement_upgrade_stacks:
@@ -1434,7 +1452,7 @@ func apply_jump_upgrades() -> void :
 		strength *= 0.9
 	if &"perseverance" in owned_delusions and is_instance_valid(medal) and medal.holder >= 0:
 		strength *= 0.75
-	strength *= burnout_movement
+	strength *= burnout_movement * (1.25 if star_mart_buff > 0.0 else 1.0)
 	port.jump_multiplier = base_jump_multiplier * strength
 	port.max_jump_speed = base_max_jump_speed * strength
 
@@ -1616,6 +1634,8 @@ func enter_level() -> void :
 	await get_tree().create_timer(1.0, false).timeout
 	setup_traversal()
 	spawn_level_enemies()
+	if traversal_upgrades.has(&"star_marts"):
+		spawn_star_mart()
 	if &"hoarding" in owned_delusions:
 		for enemy: StringName in HOARDING_ENEMIES:
 			if enemy_counts.get(enemy, 0) == 0 and (enemy != &"operator" or not malfunction):
@@ -2640,6 +2660,7 @@ func on_operator_failed() -> void :
 func ensure_infection() -> void :
 	if infection == null:
 		infection = INFECTION.new()
+		infection.debuff_immune = star_mart_buff > 0.0
 		infection.debuff_duration_multiplier = debuff_duration_multiplier()
 		infection.tile_spread_multiplier = 1.0 + 2.0 * normal_stacks.get(&"bloodier_meat", 0)
 		infection.airborne_flesh = normal_stacks.has(&"airborne_flesh")
@@ -2695,8 +2716,10 @@ func update_altar(delta: float, pressed: bool) -> void :
 	if pressed and nearby_altar:
 		var altar := nearby_altar
 		use_altar(altar)
-		if altar.used and &"burnout" in owned_delusions:
-			roll_burnout_effect(randi_range(0, BURNOUT_LABELS.size() - 1))
+		if altar.used:
+			altars_used_this_level += 1
+			if &"burnout" in owned_delusions:
+				roll_burnout_effect(randi_range(0, BURNOUT_LABELS.size() - 1))
 	elif nearby_altar != previous:
 		refresh_wrists()
 
@@ -3272,6 +3295,11 @@ func discard_geometry() -> void :
 	update_shield_visuals()
 	shield_invincibility = 0.0
 	concussion_remaining = 0.0
+	altars_used_this_level = 0
+	star_mart = null
+	star_mart_respawn = 0.0
+	star_mart_buff = 0.0
+	port.debuff_immune = false
 	red_marts.clear()
 	marts.clear()
 	flesh_enemies.clear()
@@ -3426,8 +3454,13 @@ func try_beacon(player_position: Vector3) -> void :
 	if not player_entered:
 		return
 	$SoundEffects.play_cue(&"beacon_enter" if geometry.beacon_marts.is_empty() else &"beacon_mart_enter")
-	golden_gihs += 50 * paycheck_stacks
+	golden_gihs += paycheck_reward()
 	advance_level()
+
+
+func paycheck_reward() -> int:
+	var altar_bonus := 10 * altars_used_this_level if traversal_upgrades.has(&"altar_boons") else 0
+	return (50 + altar_bonus) * paycheck_stacks
 
 
 func advance_level() -> void :
@@ -3755,7 +3788,7 @@ func steer_horizontal_velocity(velocity: Vector2, look: Vector2, max_change: flo
 
 
 func set_on_fire(enabled: bool) -> void:
-	fire_status.set_active(enabled)
+	fire_status.set_active(enabled and star_mart_buff <= 0.0)
 
 
 func ensure_fire_hazards() -> FIRE_HAZARDS:
@@ -3771,6 +3804,8 @@ func launch_sigil_heat_wave(origin: Vector3, target: Vector3) -> void:
 
 
 func apply_fire_pool_effect(effect: StringName, seconds: float) -> void:
+	if star_mart_buff > 0.0:
+		return
 	match effect:
 		&"fire":
 			fire_status.ignite(seconds * debuff_duration_multiplier())
@@ -3785,6 +3820,8 @@ func apply_fire_pool_effect(effect: StringName, seconds: float) -> void:
 
 
 func apply_insanity(seconds: float) -> void:
+	if star_mart_buff > 0.0:
+		return
 	if not insanity:
 		insanity = INSANITY.new()
 		geometry.add_child(insanity)
@@ -4075,6 +4112,7 @@ func update_level(delta: float) -> void :
 			parts.append(i)
 	var body_probes := probes.duplicate()
 	probes.append_array(hand_probes)
+	update_star_mart(delta, probes)
 	for guardian in guardians:
 		var contacts := {}
 		guardian.advance(delta, waist, rig.velocity, probes, contacts)
@@ -4203,7 +4241,7 @@ func update_level(delta: float) -> void :
 		bell.advance(delta, feet, rig.velocity, - head.global_basis.z)
 		if bell_death_elapsed >= 0.0:
 			return
-		var contact:= bell.player_contact(probes, overtuned_bells > 0)
+		var contact:= bell.player_contact(probes, overtuned_bells > 0, star_mart_buff > 0.0)
 		if infection and contact != BELL.Contact.NONE:
 			infection.cleanse(bell.global_position + Vector3.UP * bell.sprite_height(), BELL.GONG_RADIUS)
 		match contact:
@@ -4233,7 +4271,7 @@ func update_level(delta: float) -> void :
 					infection.cleanse(bell.global_position + Vector3.UP * bell.sprite_height(), BELL.GONG_RADIUS)
 				flash_bell_ring()
 				geometry.collect_in_bounds(bell.gift_bounds())
-	geometry.collect_near(body_probes, hand_probes, collection_radius, delta, 0.5 * gift_magnet_stacks)
+	geometry.collect_near(body_probes, hand_probes, collection_radius, delta, 0.5 * gift_magnet_stacks, 2.0 if star_mart_buff > 0.0 else 0.0)
 	apply_bell_visuals()
 	if not geometry.beacon_marts.is_empty():
 		var edges: Dictionary = geometry.beacon_mart_edges()
@@ -4259,7 +4297,7 @@ func apply_gong_shockwave(origin: Vector3, bell: Node3D) -> void :
 	var offset:= head.global_position - Vector3.UP * (body_depth * 0.5) - origin
 	if offset.length_squared() > BELL.GONG_RADIUS * BELL.GONG_RADIUS:
 		return
-	match bell.apply_ring_status(false, overtuned_bells > 0):
+	match bell.apply_ring_status(false, overtuned_bells > 0, star_mart_buff > 0.0):
 		BELL.Contact.FATAL:
 			if not shield_blocks_hit():
 				start_bell_death()
@@ -4295,6 +4333,54 @@ func enemy_touches_bell(bell: Node3D) -> bool:
 		if other != bell and other.active and bounds.intersects(other.gift_bounds()):
 			return true
 	return false
+
+
+func spawn_star_mart() -> void:
+	star_mart = STAR_MART.new()
+	star_mart.choose_destination(geometry)
+	star_mart.position = geometry.to_local(star_mart.destination)
+	geometry.add_child(star_mart)
+	star_mart.choose_destination(geometry)
+
+
+func update_star_mart(delta: float, probes: PackedVector3Array) -> void:
+	if star_mart_buff > 0.0:
+		star_mart_buff = maxf(0.0, star_mart_buff - delta)
+		if star_mart_buff == 0.0:
+			port.debuff_immune = false
+			if infection:
+				infection.debuff_immune = false
+			apply_jump_upgrades()
+	if not is_instance_valid(star_mart):
+		if star_mart_respawn > 0.0:
+			star_mart_respawn = maxf(0.0, star_mart_respawn - delta)
+			if star_mart_respawn == 0.0:
+				spawn_star_mart()
+		return
+	star_mart.wander(delta, geometry)
+	if sphere_probe_hits(probes, star_mart.global_position, star_mart.radius()).is_empty():
+		return
+	star_mart.queue_free()
+	star_mart = null
+	star_mart_respawn = STAR_MART.RESPAWN_SECONDS
+	star_mart_buff = STAR_MART.BUFF_SECONDS
+	port.debuff_immune = true
+	port.bonked = false
+	fire_status.reset()
+	if infection:
+		infection.debuff_immune = true
+		infection.clear_player()
+	if is_instance_valid(insanity):
+		insanity.clear_appearance()
+		insanity.queue_free()
+		insanity = null
+	concussion_remaining = 0.0
+	if hazard_overtuned_remaining > 0.0:
+		hazard_overtuned_remaining = 0.0
+		update_overtuned(false)
+	for bell in bells:
+		bell.clear_overtuned()
+	apply_jump_upgrades()
 
 
 func update_marts(delta: float, target: Vector3) -> void:
@@ -4444,7 +4530,7 @@ func apply_concussion_from_bell() -> void :
 
 
 func apply_concussion(duration := CONCUSSION_SECONDS) -> void:
-	if concussion_remaining > 0.0:
+	if concussion_remaining > 0.0 or star_mart_buff > 0.0:
 		return
 	concussion_material.set_shader_parameter("left_count", randi_range(2, 5))
 	concussion_duration = duration * debuff_duration_multiplier()
@@ -4453,7 +4539,7 @@ func apply_concussion(duration := CONCUSSION_SECONDS) -> void:
 
 
 func apply_hazard_overtuning(duration: float) -> void:
-	if overtuned_bells > 0:
+	if overtuned_bells > 0 or star_mart_buff > 0.0:
 		return
 	hazard_overtuned_remaining = duration * debuff_duration_multiplier()
 	update_overtuned(true)

@@ -26,6 +26,7 @@ var pad_quick_drop := false
 var boost_active_this_step := false
 var boost_bonk_window := 0.0
 var bonked := false
+var debuff_immune := false
 var helmet_equipped := false
 const BOOST_BONK_SECONDS := 1.5
 var hourglass_equipped:= false
@@ -375,6 +376,8 @@ func is_bonk_contact(normal: Vector3, incoming: Vector3) -> bool:
 
 
 func start_bonk(incoming: Vector3) -> void:
+	if debuff_immune:
+		return
 	if bonked:
 		return
 	if helmet_equipped:

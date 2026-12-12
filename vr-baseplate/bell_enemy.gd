@@ -225,7 +225,7 @@ func finish_teleport() -> void:
 	play_world_sound(TELEPORT_END, global_position)
 
 
-func player_contact(probes: PackedVector3Array, player_overtuned := false) -> Contact:
+func player_contact(probes: PackedVector3Array, player_overtuned := false, debuff_immune := false) -> Contact:
 	if not active:
 		return Contact.NONE
 	var bounds := gift_bounds().grow(0.055)
@@ -238,12 +238,19 @@ func player_contact(probes: PackedVector3Array, player_overtuned := false) -> Co
 	touching = inside
 	if not entered:
 		return Contact.NONE
-	return apply_ring_status(true, player_overtuned)
+	return apply_ring_status(true, player_overtuned, debuff_immune)
 
 
-func apply_ring_status(direct: bool, player_overtuned := false) -> Contact:
-	if player_overtuned or overtuned_remaining > 0.0:
+func apply_ring_status(direct: bool, player_overtuned := false, debuff_immune := false) -> Contact:
+	if not debuff_immune and (player_overtuned or overtuned_remaining > 0.0):
 		return Contact.FATAL
+
+	if debuff_immune:
+		if direct:
+			sprite.play(&"ring")
+			sprite.set_frame_and_progress(0, 0.0)
+			play_world_sound(CONTACT_SOUNDS[0], global_position)
+		return Contact.RING
 
 	if tuning == 0:
 		decay_remaining = TUNING_DECAY_SECONDS

@@ -1105,11 +1105,11 @@ func trigger_trihs(body_probes: PackedVector3Array, hands: PackedVector3Array) -
 	return hits
 
 func collect_near(body_probes: PackedVector3Array, hands: PackedVector3Array,
-		radius_multiplier: float, delta: float, magnet_bonus := 0.0) -> void:
+		radius_multiplier: float, delta: float, magnet_bonus := 0.0, extra_range := 0.0) -> void:
 	var base_radius := GIH_SIZE * 1.1
 	var multiplier := maxf(0.0, radius_multiplier)
-	var radius := base_radius * (multiplier + magnet_bonus)
-	var trigger_radius := base_radius * (1.5 * multiplier + magnet_bonus)
+	var radius := base_radius * (multiplier + magnet_bonus) + extra_range
+	var trigger_radius := base_radius * (1.5 * multiplier + magnet_bonus) + extra_range
 	var candidates := drifting_pickups.duplicate()
 	for hand in hands:
 		query_pickup_cells(AABB(hand, Vector3.ZERO).grow(maxf(trigger_radius, HAND_CONTACT_RADIUS)), candidates)
