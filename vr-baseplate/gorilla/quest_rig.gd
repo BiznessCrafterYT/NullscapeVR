@@ -9,6 +9,7 @@ var grip_held:= [false, false]
 var patch_grip_index := -1
 const SPRINGER_BODY := preload("res://springer/enemy.gd")
 var tria_anchors: Array[Node3D] = [null, null]
+var tria_center_pending := [false, false]
 var springer_anchors: Array[Node3D] = [null, null]
 var springer_contact_points := [Vector3.ZERO, Vector3.ZERO]
 var springer_regrab_blocked := [false, false]
@@ -91,11 +92,7 @@ func step(delta: float, quick_drop: bool = false, forward_boost: bool = false, f
 			continue
 		air_jump_used.emit(air_jumps)
 		air_jumps -= 1
-		patch_grip_index = input_hand
-		patch_hand = input_hand
-		patch_position = target.global_position
-		patch_velocity = player.velocity
-		patch_time = 1.0
+		start_double_jump_patch(input_hand, target.global_position)
 	var grounded:= has_ground_contact()
 	if grounded:
 		recharge_air_abilities()
@@ -107,6 +104,21 @@ func step(delta: float, quick_drop: bool = false, forward_boost: bool = false, f
 	move_player(delta, quick_drop, - head.global_basis.z if forward_boost and not charged_boost else Vector3.ZERO, full_direction, double_jump_enabled)
 
 
+func start_double_jump_patch(hand_index: int, target: Vector3) -> void:
+	patch_grip_index = hand_index
+	patch_hand = hand_index
+	patch_position = target
+	# A downward fall should not carry into the moving platform or its push-off.
+	player.velocity.y = maxf(0.0, player.velocity.y)
+	patch_velocity = player.velocity
+	patch_time = 1.0
+
+
+func tria_supports_hand(index: int, target: Vector3) -> bool:
+	var orb := tria_anchors[index]
+	return is_instance_valid(orb) and (tria_center_pending[index] or target.y <= orb.global_position.y)
+
+
 func has_ground_contact() -> bool:
 	return player.is_on_floor() or hands_on_floor()
 
@@ -115,7 +127,8 @@ func hands_on_floor() -> bool:
 	for index in 2:
 		if not tracked[index]:
 			continue
-		if is_instance_valid(tria_anchors[index]) or is_instance_valid(springer_anchors[index]):
+		var target := left_hand if index == 0 else right_hand
+		if tria_supports_hand(index, target.global_position) or is_instance_valid(springer_anchors[index]):
 			return true
 		var hand:= left_hand_follower if index == 0 else right_hand_follower
 		if hand.test_move(hand.global_transform, Vector3.DOWN * 0.002, contact, 0.0001, true, 4):
@@ -138,7 +151,14 @@ func apply_hand_anchors(left_contact: KinematicCollision3D, right_contact: Kinem
 		var tria := tria_anchors[i]
 		if is_instance_valid(tria):
 			springer_anchors[i] = null
-			point = tria.global_position
+			if not tria_supports_hand(i, target.global_position):
+				continue
+			if tria_center_pending[i]:
+				point = tria.global_position
+				tria_center_pending[i] = false
+			else:
+				point = follower.global_position
+				point.y = maxf(point.y, tria.global_position.y)
 		elif grip_held[i]:
 			var contact: KinematicCollision3D = contacts[i]
 			var touched := contact.get_collider() as SPRINGER_BODY if contact else null

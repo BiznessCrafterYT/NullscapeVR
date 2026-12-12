@@ -304,10 +304,6 @@ func local_hand_positions() -> PackedVector3Array:
 func apply_ice_push(stroke: Vector2) -> void:
 	var horizontal := Vector2(player.velocity.x, player.velocity.z)
 	var impulse := stroke * (SKATES_PUSH_TRANSFER if ice_skates_equipped else ICE_PUSH_TRANSFER)
-	if not ice_skates_equipped and impulse.dot(horizontal) < 0.0:
-		# Plain ice cannot transmit the part of the push that brakes the current slide.
-		var direction := horizontal.normalized()
-		impulse -= direction * impulse.dot(direction)
 	horizontal += impulse
 	player.velocity.x = horizontal.x
 	player.velocity.z = horizontal.y

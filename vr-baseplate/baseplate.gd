@@ -3909,6 +3909,7 @@ func launch_from_pad(height: float, steering_degrees: float) -> void:
 
 func clear_tria(index: int) -> void:
 	port.tria_anchors[index] = null
+	port.tria_center_pending[index] = false
 	tria_regrab_blocked[index] = false
 
 
@@ -3921,7 +3922,8 @@ func update_tria_anchors(enabled: bool) -> void:
 			continue
 		var orb := traversal.tria_at(point)
 		if is_instance_valid(port.tria_anchors[i]):
-			if point.distance_to(port.tria_anchors[i].global_position) <= TRAVERSAL.TRIA_RADIUS:
+			var offset: Vector3 = point - port.tria_anchors[i].global_position
+			if offset.y <= TRAVERSAL.TRIA_RADIUS and Vector2(offset.x, offset.z).length_squared() <= TRAVERSAL.TRIA_RADIUS ** 2:
 				continue
 			clear_tria(i)
 			tria_regrab_blocked[i] = orb != null
@@ -3929,6 +3931,7 @@ func update_tria_anchors(enabled: bool) -> void:
 			tria_regrab_blocked[i] = false
 		elif not tria_regrab_blocked[i]:
 			port.tria_anchors[i] = orb
+			port.tria_center_pending[i] = true
 			port.recharge_air_abilities()
 
 
