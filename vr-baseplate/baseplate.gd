@@ -129,7 +129,16 @@ const HAND_LOSS_FX := preload("res://hand_loss_fx.gd")
 const SPECIALTY_MAGNETS := [&"aggro_magnet", &"debuff_magnet"]
 const SHIELD_BUFF_UPGRADES := {&"panic_necklace": &"fleeting_fate", &"fleeting_fate": &"panic_necklace"}
 const SHIELD_BUFF_SECONDS := 40.0
+const STACKED_UPGRADES := {
+	&"gih_idol": {"title": "Gih Idol", "detail": "1% per stack to collect 10 nearby Gihs · Guaranteed after 100 when possible", "minimum": 20, "prices": [3000, 6000, 9000, 12000, 15000], "icon": preload("res://icons/GihIdol.png")},
+	&"magnified_levels": {"title": "Magnified Levels", "detail": "Divides the generated route size by 1.1, 1.2, or 1.3", "minimum": 30, "prices": [2000, 5000, 12500], "icon": preload("res://icons/MagnifiedLevels.png")},
+}
+var stacked_upgrades := {}
+var gih_idol_pity := {"remaining": 100}
+var void_shields := 0
 const TRAVERSAL_UPGRADES := {
+	&"drowned_aegis": {"title": "Drowned Ægis", "detail": "Guarantees Protection · Its bubble also grants a Void Shield", "minimum": 20, "cost": 5499, "icon": preload("res://icons/DrownedAegis.png")},
+	&"jet_boosters": {"title": "Jet Boosters", "detail": "Stops horizontal momentum before a double jump", "minimum": 25, "cost": 6000, "icon": preload("res://icons/JetBoosters.png")},
 	&"panic_necklace": {"title": "Panic Necklace", "detail": "Last shield break grants Panic for 40 s and 4 s of invincibility", "minimum": 15, "cost": 2250, "icon": preload("res://icons/PanicNecklace.png")},
 	&"fleeting_fate": {"title": "Fleeting Fate", "detail": "Collapse grants Confidence for 40 s", "minimum": 18, "cost": 2250, "icon": preload("res://icons/FleetingFate.png")},
 	&"aggro_magnet": {"title": "Aggro Magnet", "detail": "+0.1 m Gih range per enemy targeting you · up to +1 m", "minimum": 15, "cost": 2500, "icon": preload("res://icons/AggroMagnet.png")},
@@ -861,7 +870,7 @@ func intermission_stages() -> Array[Dictionary]:
 			stages.append({"kind": &"curse", "title": "Choose Curse", "pool": curses})
 	if PERFECTION.has_regular_upgrade_shop(level_number) or level_number == perfection_discount_level:
 		var upgrades: Array[Dictionary] = []
-		for id: StringName in [&"paycheck", &"business", &"gift_magnet", &"medal", &"fanny_pack", &"shield", &"barrier"] + MOVEMENT_UPGRADES.keys() + BOOSTER_UPGRADES.keys() + TRAVERSAL_UPGRADES.keys():
+		for id: StringName in [&"paycheck", &"business", &"gift_magnet", &"medal", &"fanny_pack", &"shield", &"barrier"] + MOVEMENT_UPGRADES.keys() + BOOSTER_UPGRADES.keys() + TRAVERSAL_UPGRADES.keys() + STACKED_UPGRADES.keys():
 			var offer:= upgrade_offer(id)
 			if not offer.is_empty():
 				upgrades.append(offer)
@@ -980,6 +989,8 @@ func grant_stackable_upgrade_bonus() -> void:
 	for id in MOVEMENT_UPGRADES:
 		if MOVEMENT_UPGRADES[id].cap > 1:
 			grant_upgrade(id)
+	for id in STACKED_UPGRADES:
+		grant_upgrade(id)
 
 
 func reroll_gain() -> int:
@@ -1042,7 +1053,7 @@ func desire_upgrades() -> Array[Dictionary]:
 		for id in [intermission_shop.selections.get(&"enemy"), intermission_shop.selections.get(&"chaos", {}).get("id")]:
 			if counts.has(id):
 				counts[id] += 1
-	for id: StringName in [&"paycheck", &"business", &"gift_magnet", &"medal", &"fanny_pack", &"shield", &"barrier"] + MOVEMENT_UPGRADES.keys() + BOOSTER_UPGRADES.keys() + TRAVERSAL_UPGRADES.keys():
+	for id: StringName in [&"paycheck", &"business", &"gift_magnet", &"medal", &"fanny_pack", &"shield", &"barrier"] + MOVEMENT_UPGRADES.keys() + BOOSTER_UPGRADES.keys() + TRAVERSAL_UPGRADES.keys() + STACKED_UPGRADES.keys():
 		var offer := upgrade_offer(id)
 		if offer.is_empty() or not INTERMISSION_SHOP.enemy_requirements_met(offer, counts):
 			continue
@@ -1143,7 +1154,7 @@ func greater_pool(ignore_level := false, defer_enemy_requirement := false) -> Ar
 func chaos_pool(wished: bool) -> Array[Dictionary]:
 	var pool: Array[Dictionary] = []
 	if wished:
-		for id: StringName in [&"paycheck", &"business", &"gift_magnet", &"medal", &"fanny_pack", &"shield", &"barrier"] + MOVEMENT_UPGRADES.keys() + BOOSTER_UPGRADES.keys() + TRAVERSAL_UPGRADES.keys():
+		for id: StringName in [&"paycheck", &"business", &"gift_magnet", &"medal", &"fanny_pack", &"shield", &"barrier"] + MOVEMENT_UPGRADES.keys() + BOOSTER_UPGRADES.keys() + TRAVERSAL_UPGRADES.keys() + STACKED_UPGRADES.keys():
 			var offer := base_offer(id, true)
 			if not offer.is_empty():
 				offer.cost = 0
@@ -1315,6 +1326,16 @@ func upgrade_offer(id: StringName) -> Dictionary:
 	return offer
 
 func base_offer(id: StringName, ignore_requirements := false) -> Dictionary:
+	if id == &"drowned_aegis" and (level_number < 20 or not traversal_upgrades.has(&"more_altars")):
+		return {}
+	if id == &"jet_boosters" and level_number < 25:
+		return {}
+	if STACKED_UPGRADES.has(id):
+		var upgrade: Dictionary = STACKED_UPGRADES[id]
+		var stacks: int = stacked_upgrades.get(id, 0)
+		if level_number < upgrade.minimum or stacks >= upgrade.prices.size():
+			return {}
+		return {"id": id, "title": upgrade.title, "detail": upgrade.detail, "cost": upgrade.prices[stacks], "icon": upgrade.icon}
 	if traversal_upgrades.has(SHIELD_BUFF_UPGRADES.get(id, &"")):
 		return {}
 	if id in SPECIALTY_MAGNETS and (level_number < 15 or gift_magnet_stacks == 0
@@ -1407,12 +1428,17 @@ func buy_upgrade(id: StringName) -> void :
 
 
 func grant_upgrade(id: StringName) -> void:
+	if STACKED_UPGRADES.has(id):
+		stacked_upgrades[id] = mini(stacked_upgrades.get(id, 0) + 1, STACKED_UPGRADES[id].prices.size())
+		return
 	if TRAVERSAL_UPGRADES.has(id):
 		traversal_upgrades[id] = true
 		if id == &"helmet":
 			port.helmet_equipped = true
 		if id == &"ice_skates":
 			port.ice_skates_equipped = true
+		if id == &"jet_boosters":
+			port.jet_boosters_equipped = true
 		return
 	match id:
 		&"medal": medal_equipped = true
@@ -1557,7 +1583,7 @@ func enter_level() -> void :
 	if level_number < TILE_GROWTH_TRANSITION_LEVEL:
 		geometry.gih_tile_count = roundi(next_tile_budget)
 	else:
-		geometry.route_tile_target = roundi(next_tile_budget)
+		geometry.route_tile_target = roundi(scaled_route_budget())
 	level_start_golden_gihs = golden_gihs
 	geometry.echo_allowed = level_number >= ECHO.FIRST_LEVEL
 	geometry.duality_eligible = level_number >= duality_next_level
@@ -1570,6 +1596,7 @@ func enter_level() -> void :
 	guardian_enraged = geometry.vandalism
 	geometry.curses_forced = &"ignorance" in owned_delusions
 	geometry.protection_allowed = level_number >= PROTECTION.FIRST_LEVEL
+	geometry.protection_forced = traversal_upgrades.has(&"drowned_aegis")
 	geometry.purgatory_allowed = level_number >= PURGATORY.FIRST_LEVEL and level_number > purgatory_blocked_through
 	geometry.purification_allowed = level_number >= PURIFICATION.FIRST_LEVEL and level_number > purification_blocked_through and not geometry.curses_forced
 	geometry.perfection_allowed = level_number >= PERFECTION.FIRST_LEVEL and level_selections.get(&"upgrade_shop_opened", false)
@@ -1635,12 +1662,17 @@ func enter_level() -> void :
 	update_shield_visuals()
 	if savory_since >= 0:
 		golden_multiplier += 0.15 + 0.05 * floori((level_number - savory_since) / 5.0)
+	geometry.gih_idol_stacks = stacked_upgrades.get(&"gih_idol", 0)
+	geometry.gih_idol_pity = gih_idol_pity
 	geometry.fanny_pack_equipped = fanny_pack_equipped
 	geometry.corrosion = &"corrosion" in owned_delusions
 	geometry.trih_multiplier = (1 << more_trihs) if level_number >= PROGRESSION.TRIPMINES else 0
 	geometry.trih_scale = 1.0 + 0.3 * normal_stacks.get(&"bigger_trihs", 0)
 	add_child(geometry)
 	generated_route_tile_count = geometry.route_tiles.size()
+	if level_number >= TILE_GROWTH_TRANSITION_LEVEL:
+		# The growth curve carries the unscaled budget and any generation retry overage.
+		generated_route_tile_count += roundi(next_tile_budget) - geometry.route_tile_target
 	wishes_available_next_level = geometry.wishes_altar_present
 	if geometry.vandalism:
 		geometry.generate_passage(geometry.get_node("Spawn").global_position, true)
@@ -2900,6 +2932,7 @@ func activate_protection(altar: PROTECTION) -> void:
 		altar_popup.show()
 		refresh_wrists()
 		return
+	altar.void_shield = traversal_upgrades.has(&"drowned_aegis")
 	altar.open_bubble(2.0 if dependant else 1.0, 3 if dependant else 1)
 	previous_altar = &"Protection"
 	nearby_altar = null
@@ -3542,6 +3575,10 @@ func advance_level() -> void :
 	return_to_intermission()
 
 
+func scaled_route_budget() -> float:
+	return next_tile_budget / (1.0 + 0.1 * stacked_upgrades.get(&"magnified_levels", 0))
+
+
 func next_tile_count(previous: float, upcoming: int, actual_route_tiles := 0) -> float:
 	if upcoming < TILE_GROWTH_TRANSITION_LEVEL:
 		var extra := 3 if (first_level_tiles == 5 and upcoming <= 3) or (first_level_tiles == 6 and upcoming == 2) else 2
@@ -3562,7 +3599,25 @@ func next_tile_count(previous: float, upcoming: int, actual_route_tiles := 0) ->
 func check_void() -> bool:
 	if not in_level or not geometry.is_below_void(head.global_position - Vector3.UP * body_depth):
 		return false
-	end_run(&"player_death")
+	if void_shields > 0:
+		void_shields -= 1
+		var destination := head.global_position
+		destination.y = geometry.highest_tile_y() + 100.0
+		if grindrails:
+			grindrails.detach()
+		rig.global_position += destination - head.global_position
+		port.reset_motion()
+		air_brake = AirBrake.IDLE
+		previous_strafe_velocity = Vector2.INF
+		if is_instance_valid(kolona):
+			kolona.hide_encounter()
+			kolona.queue_free()
+			kolona = null
+			for cue in [&"kolona_warning", &"kolona_counting", &"kolona_attack", &"kolona_clear"]:
+				$SoundEffects.players[cue].stop()
+		refresh_wrists()
+	else:
+		end_run(&"player_death")
 	return true
 
 
@@ -3729,7 +3784,11 @@ func reset_after_death() -> void :
 	paycheck_stacks = 1
 	business_stacks = 0
 	gift_magnet_stacks = 0
+	stacked_upgrades.clear()
+	gih_idol_pity.remaining = 100
+	void_shields = 0
 	traversal_upgrades.clear()
+	port.jet_boosters_equipped = false
 	port.helmet_equipped = false
 	port.ice_skates_equipped = false
 	fanny_pack_equipped = false
@@ -4252,6 +4311,9 @@ func update_level(delta: float) -> void :
 		if altar is PROTECTION and altar.step_bubble(delta, probes):
 			for i in altar.shield_count:
 				grant_shield()
+			if altar.void_shield:
+				void_shields += 1
+				refresh_wrists()
 	if husk:
 		var contacts := {}
 		if husk.advance(delta, head.global_position, hand_visuals[0].global_position, hand_visuals[1].global_position, probes, contacts) and damage_is_lethal(contacts, parts):
@@ -4672,6 +4734,8 @@ func refresh_wrists() -> void :
 		readout += "\n" + title + " · Y to activate"
 	if wish_charges > 0:
 		readout += "\nWishes  %d" % wish_charges
+	if void_shields > 0:
+		readout += "\nVoid Shields  %d" % void_shields
 	gih_wrist.text = readout
 
 

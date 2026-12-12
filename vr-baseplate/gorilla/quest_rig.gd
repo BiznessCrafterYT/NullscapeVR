@@ -7,6 +7,7 @@ var lost_hands := [false, false]
 var tracked:= [false, false]
 var grip_held:= [false, false]
 var patch_grip_index := -1
+var jet_boosters_equipped := false
 const SPRINGER_BODY := preload("res://springer/enemy.gd")
 var tria_anchors: Array[Node3D] = [null, null]
 var tria_center_pending := [false, false]
@@ -111,6 +112,9 @@ func start_double_jump_patch(hand_index: int, target: Vector3) -> void:
 	patch_position = target
 	# A downward fall should not carry into the moving platform or its push-off.
 	player.velocity.y = maxf(0.0, player.velocity.y)
+	if jet_boosters_equipped:
+		player.velocity.x = 0.0
+		player.velocity.z = 0.0
 	patch_velocity = player.velocity
 	patch_time = 1.0
 

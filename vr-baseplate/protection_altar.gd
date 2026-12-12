@@ -10,6 +10,7 @@ var bubble_remaining := 0.0
 var claimed := false
 var bubble_radius := BUBBLE_RADIUS
 var shield_count := 1
+var void_shield := false
 
 
 static func price(starting_gifts: int, level: int) -> int:
@@ -38,7 +39,7 @@ func open_bubble(size_multiplier := 1.0, shields := 1) -> void:
 	var material := StandardMaterial3D.new()
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.albedo_color = Color(PILLAR_COLOR, 0.23)
+	material.albedo_color = Color(Color("#ab63ff") if void_shield else PILLAR_COLOR, 0.23)
 	bubble = MeshInstance3D.new()
 	bubble.mesh = sphere
 	bubble.material_override = material

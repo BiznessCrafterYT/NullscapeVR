@@ -96,6 +96,7 @@ var more_altars := false
 var greed_delusion := false
 var perfection_allowed := false
 var protection_allowed := false
+var protection_forced := false
 var protection: PROTECTION
 var purgatory_allowed := false
 var purgatory: PURGATORY
@@ -107,6 +108,10 @@ var intermission_choices: Dictionary = {}
 var total := 0
 var required_gihs := 0
 var golden_gihs_picked_up := 0
+const GIH_IDOL_RADIUS := 10.0
+const GIH_IDOL_BATCH := 10
+var gih_idol_stacks := 0
+var gih_idol_pity := {"remaining": 100}
 var fanny_pack_equipped := false
 var corrosion := false
 var golden_phase_start := 0.0
@@ -125,6 +130,7 @@ var beacon_bases := PackedVector3Array()
 var mirage_visuals: Array[MeshInstance3D] = []
 var real_beacon := 0
 var lowest_map_y := INF
+var tallest_tile_y := -INF
 const PICKUP_CELL_SIZE := 2.0
 var pickup_cells: Dictionary = {}
 var drifting_pickups: Dictionary = {}
@@ -177,6 +183,7 @@ func _ready() -> void:
 	$Spawn.position = Vector3(0, (3.0 - WALK_Y) * TILE_FOOT.y, 0)
 	generate()
 	configure_altars()
+	highest_tile_y()
 	if perfection_allowed:
 		var platform := get_node_or_null("Chunks/SpawnPlatform") as Node3D
 		if platform:
@@ -260,6 +267,11 @@ func configure_altars() -> void:
 		if purgatory_allowed:
 			kinds.append("Purgatory")
 	var placed := {}
+	if guarantees_protection() and not slots.is_empty():
+		configure_altar(slots.pop_back(), "Protection")
+		placed["Protection"] = 1
+		if not burnout:
+			kinds.erase("Protection")
 	if purgatory_allowed and not slots.is_empty():
 		configure_altar(slots.pop_back(), "Purgatory")
 		placed["Purgatory"] = 1
@@ -391,9 +403,13 @@ func has_forced_altar_slot() -> bool:
 	return forced_altar not in ["", "None", "Purgatory", "Purification"]
 
 
+func guarantees_protection() -> bool:
+	return protection_forced and forced_altar != "Protection"
+
+
 func altar_slot_count() -> int:
 	return maxi(altar_count + (2 if burnout else 0), int(purgatory_allowed) + int(purification_allowed)
-		+ int(wishes_altar_present) + int(curses_forced) + int(has_forced_altar_slot())) + int(more_altars)
+		+ int(wishes_altar_present) + int(curses_forced) + int(has_forced_altar_slot()) + int(guarantees_protection())) + int(more_altars)
 
 
 func place_altars(count: int) -> void:
@@ -1183,33 +1199,68 @@ func collect_on_tile(tile: Node3D, touches: Callable) -> void:
 	collect_matching(candidates, func(gem: Node3D) -> bool: return touches.call(gem.global_position))
 
 
+func gih_idol_targets(origin: Vector3, reserved: Dictionary) -> Array[Node3D]:
+	gih_idol_pity.remaining = maxi(0, gih_idol_pity.remaining - 1)
+	if gih_idol_pity.remaining > 0 and randf() >= 0.01 * gih_idol_stacks:
+		return []
+	var nearby := drifting_pickups.duplicate()
+	query_pickup_cells(AABB(origin, Vector3.ZERO).grow(GIH_IDOL_RADIUS), nearby)
+	var distances := {}
+	for gem: Node3D in nearby:
+		if not gem.visible or trihs.has(gem) or reserved.has(gem):
+			continue
+		var distance := origin.distance_squared_to(gem.global_position)
+		if distance <= GIH_IDOL_RADIUS ** 2:
+			distances[gem] = distance
+	if distances.size() < GIH_IDOL_BATCH:
+		return []
+	var ordered := distances.keys()
+	ordered.sort_custom(func(a, b): return distances[a] < distances[b])
+	var targets: Array[Node3D] = []
+	targets.assign(ordered.slice(0, GIH_IDOL_BATCH))
+	gih_idol_pity.remaining = 100
+	return targets
+
+
 func collect_matching(candidates: Dictionary, matches: Callable) -> void:
 	var collected := 0
 	var passage_gold := 0
 	var tile_bonuses: Array[float] = []
-	for gem in candidates:
+	var pending: Array[Node3D] = []
+	var reserved := {}
+	for gem: Node3D in candidates:
 		if gem.visible and not trihs.has(gem) and matches.call(gem):
-			gem.hide()
-			if gem == closest_gih:
-				closest_gih = null
-				highlight_refresh = 0.0
-				highlight.hide()
-			drifting_pickups.erase(gem)
-			if gem.has_meta(&"passage_gold"):
-				passage_gold += 1
-				continue
-			collected += 1
-			if golden_phase:
-				var tile := gem.get_parent() as Node3D
-				if fanny_pack_tiles.has(tile):
-					var counts: Vector2i = fanny_pack_tiles[tile]
-					counts.y -= 1
-					if counts.y == 0:
-						fanny_pack_tiles.erase(tile)
-						tint_fanny_pack_tile(tile, Color("#353535"))
-						tile_bonuses.append(fanny_pack_bonus(counts.x))
-					else:
-						fanny_pack_tiles[tile] = counts
+			pending.append(gem)
+			reserved[gem] = true
+	var next := 0
+	while next < pending.size():
+		var gem := pending[next]
+		next += 1
+		gem.hide()
+		if gih_idol_stacks > 0:
+			for nearby in gih_idol_targets(gem.global_position, reserved):
+				pending.append(nearby)
+				reserved[nearby] = true
+		if gem == closest_gih:
+			closest_gih = null
+			highlight_refresh = 0.0
+			highlight.hide()
+		drifting_pickups.erase(gem)
+		if gem.has_meta(&"passage_gold"):
+			passage_gold += 1
+			continue
+		collected += 1
+		if golden_phase:
+			var tile := gem.get_parent() as Node3D
+			if fanny_pack_tiles.has(tile):
+				var counts: Vector2i = fanny_pack_tiles[tile]
+				counts.y -= 1
+				if counts.y == 0:
+					fanny_pack_tiles.erase(tile)
+					tint_fanny_pack_tile(tile, Color("#353535"))
+					tile_bonuses.append(fanny_pack_bonus(counts.x))
+				else:
+					fanny_pack_tiles[tile] = counts
 
 	if passage_gold > 0:
 		golden_gihs_collected.emit(passage_gold)
@@ -1475,6 +1526,19 @@ func segment_in_beacon(base: Vector3, from: Vector3, to: Vector3, padding := 0.0
 		closest = clampf(-flat_origin.dot(flat_motion) / flat_motion.length_squared(), start, end)
 	return (flat_origin + flat_motion * closest).length_squared() <= (BEACON_RADIUS + padding) ** 2
 
+
+
+func highest_tile_y() -> float:
+	var highest: float = $Spawn.global_position.y
+	for tile in $Chunks.get_children():
+		if tile.has_meta(&"collapsed"):
+			continue
+		for part in tile.get_children():
+			if part is StaticBody3D:
+				var surface := part.get_child(1) as MeshInstance3D
+				highest = maxf(highest, (surface.global_transform * surface.get_aabb()).end.y)
+	tallest_tile_y = maxf(tallest_tile_y, highest)
+	return tallest_tile_y
 
 
 func is_below_void(world_position: Vector3) -> bool:
