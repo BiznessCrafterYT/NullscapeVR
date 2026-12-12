@@ -69,6 +69,7 @@ var level_number := 1
 var ice_remaining := 0
 var first_level := false
 var gih_tile_count := 6
+var route_tile_target := 0
 var scattered := false
 const DUALITY := preload("res://duality_altar.gd")
 const PROTECTION := preload("res://protection_altar.gd")
@@ -314,9 +315,13 @@ func configure_altar(altar: CHANCE_ALTAR, kind: String) -> void:
 	altar.setup()
 
 
-func make_tile_plan() -> Array[bool]:
+func make_tile_plan(junction_count := 0) -> Array[bool]:
 	var bonus_tiles := 0
-	if first_level:
+	if route_tile_target > 0:
+		var ordinary_tiles := maxi(0, route_tile_target - junction_count)
+		bonus_tiles = randi_range(floori(ordinary_tiles / 11.0), floori(ordinary_tiles * 3.0 / 13.0))
+		gih_tile_count = ordinary_tiles - bonus_tiles
+	elif first_level:
 		if gih_tile_count == 6:
 			bonus_tiles = randi_range(0, 1)
 	else:
@@ -329,11 +334,15 @@ func make_tile_plan() -> Array[bool]:
 
 
 func generate() -> void:
-	var plan := make_tile_plan()
+	var plan: Array[bool] = []
+	if route_tile_target <= 0:
+		plan = make_tile_plan()
 	var altar_slots := altar_slot_count()
 	var junction_count := altar_slots
-	if plan.size() >= 12:
+	if maxi(plan.size(), route_tile_target) >= 12:
 		junction_count += randi_range(1, 2)
+	if route_tile_target > 0:
+		plan = make_tile_plan(junction_count)
 	# A tree with four roots and N junctions needs at least 4 + 2N terminal tiles.
 	while plan.size() < LANES.size() + 2 * junction_count:
 		plan.append(true)

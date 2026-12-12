@@ -352,7 +352,11 @@ var in_level:= false
 var level_number:= 1
 var first_level_tiles:= randi_range(5, 7)
 @export_range(0.0, 10.0, 0.05, "or_greater") var collection_radius:= 1.0
-var next_gih_tile_count:= first_level_tiles
+const TILE_GROWTH_TRANSITION_LEVEL := 20
+const TILE_GROWTH_RETENTION := 0.88
+const MIN_ROUTE_TILE_GROWTH := 6.0
+var next_tile_budget := float(first_level_tiles)
+var generated_route_tile_count := 0
 var paycheck_stacks:= 1
 var business_stacks:= 0
 const MOVEMENT_UPGRADES:= {
@@ -741,9 +745,10 @@ func run_debug_action() -> void :
 						if upcoming % 5 == 0: rerolls[&"enemy"] += reroll_gain()
 						if upcoming % 7 == 0: rerolls[&"curse"] += reroll_gain()
 				level_number = target
-				next_gih_tile_count = first_level_tiles
+				next_tile_budget = float(first_level_tiles)
+				generated_route_tile_count = 0
 				for upcoming in range(2, target + 1):
-					next_gih_tile_count = next_tile_count(next_gih_tile_count, upcoming)
+					next_tile_budget = next_tile_count(next_tile_budget, upcoming)
 				return_to_intermission()
 
 
@@ -1549,7 +1554,10 @@ func enter_level() -> void :
 	await get_tree().process_frame
 	geometry = LEVEL.instantiate()
 	geometry.level_number = level_number
-	geometry.gih_tile_count = next_gih_tile_count
+	if level_number < TILE_GROWTH_TRANSITION_LEVEL:
+		geometry.gih_tile_count = roundi(next_tile_budget)
+	else:
+		geometry.route_tile_target = roundi(next_tile_budget)
 	level_start_golden_gihs = golden_gihs
 	geometry.echo_allowed = level_number >= ECHO.FIRST_LEVEL
 	geometry.duality_eligible = level_number >= duality_next_level
@@ -1632,6 +1640,7 @@ func enter_level() -> void :
 	geometry.trih_multiplier = (1 << more_trihs) if level_number >= PROGRESSION.TRIPMINES else 0
 	geometry.trih_scale = 1.0 + 0.3 * normal_stacks.get(&"bigger_trihs", 0)
 	add_child(geometry)
+	generated_route_tile_count = geometry.route_tiles.size()
 	wishes_available_next_level = geometry.wishes_altar_present
 	if geometry.vandalism:
 		geometry.generate_passage(geometry.get_node("Spawn").global_position, true)
@@ -3525,16 +3534,29 @@ func advance_level() -> void :
 			rerolls[&"enemy"] += reroll_gain()
 		if upcoming % 7 == 0:
 			rerolls[&"curse"] += reroll_gain()
-		next_gih_tile_count = next_tile_count(next_gih_tile_count, upcoming)
+		var actual := generated_route_tile_count if upcoming == level_number + 1 else 0
+		next_tile_budget = next_tile_count(next_tile_budget, upcoming, actual)
 		if upcoming < destination:
 			skipped_progression_notices.append_array(PROGRESSION.notices_at(upcoming))
 	level_number = destination
 	return_to_intermission()
 
 
-func next_tile_count(previous: int, upcoming: int) -> int:
-	var extra := 3 if (first_level_tiles == 5 and upcoming <= 3) or (first_level_tiles == 6 and upcoming == 2) else 2
-	return ceili((previous + extra) * 11.0 / 10.0)
+func next_tile_count(previous: float, upcoming: int, actual_route_tiles := 0) -> float:
+	if upcoming < TILE_GROWTH_TRANSITION_LEVEL:
+		var extra := 3 if (first_level_tiles == 5 and upcoming <= 3) or (first_level_tiles == 6 and upcoming == 2) else 2
+		return ceilf((previous + extra) * 11.0 / 10.0)
+	if upcoming == TILE_GROWTH_TRANSITION_LEVEL:
+		# Normal play has the exact size from level 19. A debug jump past it uses
+		# the midpoint of its bonus-tile range and the standard junction budget.
+		previous = actual_route_tiles if actual_route_tiles > 0 else (
+			previous + floorf(previous * 0.2) + CHANCE_ALTAR.slots_for_level(upcoming - 1) + 2)
+	elif actual_route_tiles > 0:
+		# Carry the fractional remainder and account for any tiles added on a generation retry.
+		previous += actual_route_tiles - roundi(previous)
+	var original_growth := (previous + 2.0) * 1.1 - previous
+	var weight := pow(TILE_GROWTH_RETENTION, upcoming - TILE_GROWTH_TRANSITION_LEVEL + 1)
+	return previous + lerpf(MIN_ROUTE_TILE_GROWTH, maxf(MIN_ROUTE_TILE_GROWTH, original_growth), weight)
 
 
 func check_void() -> bool:
@@ -3702,7 +3724,8 @@ func reset_after_death() -> void :
 	for kind in enemy_counts:
 		enemy_counts[kind] = 0
 	first_level_tiles = randi_range(5, 7)
-	next_gih_tile_count = first_level_tiles
+	next_tile_budget = float(first_level_tiles)
+	generated_route_tile_count = 0
 	paycheck_stacks = 1
 	business_stacks = 0
 	gift_magnet_stacks = 0
