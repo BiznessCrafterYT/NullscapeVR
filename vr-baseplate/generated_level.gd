@@ -4,7 +4,7 @@ const PROGRESSION := preload("res://progression_events.gd")
 
 signal gihs_changed(total: int)
 signal golden_gihs_collected(amount: int)
-signal fanny_pack_tile_completed(gift_amount: int)
+signal fanny_pack_tile_completed(bonus: float)
 signal all_golden_gihs_collected
 signal beacon_opening
 signal beacon_opened(world_position: Vector3)
@@ -22,6 +22,9 @@ const CONNECTOR_WIDTH := 3.0
 const CONNECTOR_DEPTH := 1.0
 const PASSAGE := preload("res://passage_altar.gd")
 const BREAK_SECONDS := 6.0
+const CORROSION_SPEED := 1.2
+const CORROSION_TILE_DELAY := 10.0
+const CORROSION_VALUE_DURATION := 40.0
 const COLLAPSE_BASE := 40.0
 const COLLAPSE_CAP := 300.0
 # Level 48 is 295s and level 49 is the first whole level to reach the cap.
@@ -103,6 +106,8 @@ var total := 0
 var required_gihs := 0
 var golden_gihs_picked_up := 0
 var fanny_pack_equipped := false
+var corrosion := false
+var golden_phase_start := 0.0
 # Each pair holds the original and remaining Golden Gih counts.
 var fanny_pack_tiles: Dictionary[Node3D, Vector2i] = {}
 var beacon_open := false
@@ -1154,7 +1159,7 @@ func collect_in_bounds(bounds: AABB) -> void:
 func collect_matching(candidates: Dictionary, matches: Callable) -> void:
 	var collected := 0
 	var passage_gold := 0
-	var completed_tiles: Array[int] = []
+	var tile_bonuses: Array[float] = []
 	for gem in candidates:
 		if gem.visible and not trihs.has(gem) and matches.call(gem):
 			gem.hide()
@@ -1175,7 +1180,7 @@ func collect_matching(candidates: Dictionary, matches: Callable) -> void:
 					if counts.y == 0:
 						fanny_pack_tiles.erase(tile)
 						tint_fanny_pack_tile(tile, Color("#353535"))
-						completed_tiles.append(counts.x)
+						tile_bonuses.append(fanny_pack_bonus(counts.x))
 					else:
 						fanny_pack_tiles[tile] = counts
 
@@ -1186,8 +1191,8 @@ func collect_matching(candidates: Dictionary, matches: Callable) -> void:
 	if golden_phase:
 		golden_gihs_picked_up += collected
 		golden_gihs_collected.emit(collected)
-		for gift_amount in completed_tiles:
-			fanny_pack_tile_completed.emit(gift_amount)
+		for bonus in tile_bonuses:
+			fanny_pack_tile_completed.emit(bonus)
 		if golden_gihs_picked_up == golden_required:
 			all_golden_gihs_collected.emit()
 		check_beacon_unlock()
@@ -1202,6 +1207,7 @@ func begin_golden_phase() -> void:
 	if golden_phase:
 		return
 	golden_phase = true
+	golden_phase_start = collapse_clock
 	golden_required = pickups.size()
 	closest_gih = null
 	highlight.hide()
@@ -1348,6 +1354,15 @@ static func make_beacon(opacity: float) -> MeshInstance3D:
 	surface.albedo_color = Color(1.0, 0.84, 0.16, opacity)
 	beacon.material_override = surface
 	return beacon
+
+
+func fanny_pack_bonus(gift_count: int) -> float:
+	var value_multiplier := 1.0
+	if corrosion:
+		var decay := clampf((collapse_clock - golden_phase_start) / CORROSION_VALUE_DURATION, 0.0, 1.0)
+		value_multiplier = lerpf(4.0, 1.0, decay)
+	# Each pickup already granted its base value. Credit the rest on completion.
+	return gift_count * (3.0 * value_multiplier - 1.0)
 
 
 func mark_fanny_pack_tiles() -> void:
@@ -1615,13 +1630,19 @@ static func adjusted_collapse_duration(level: int) -> float:
 func schedule_collapse(level: int) -> void:
 	var ordered := route_tiles.duplicate()
 	ordered.sort_custom(func(a: Node3D, b: Node3D): return edge_distance(a) > edge_distance(b))
+	if corrosion:
+		ordered.reverse()
 	var tile_seconds := 5.0 if fragile_gihs else BREAK_SECONDS
 	var duration_multiplier := 0.5 if fragile_gihs else (2.0 if lap_two and not beacon_open else 1.0)
+	if corrosion:
+		duration_multiplier /= CORROSION_SPEED
 	var warning_window := maxf(0.0, adjusted_collapse_duration(level) * duration_multiplier - tile_seconds)
 	var intervals := maxi(1, ordered.size() - 1)
 	for i in ordered.size():
 		var warning_start := warning_window * i / intervals
-		collapse_queue.append({"tile": ordered[i], "at": collapse_clock + warning_start, "seconds": tile_seconds})
+		var tile_delay := CORROSION_TILE_DELAY if corrosion and fanny_pack_tiles.has(ordered[i]) else 0.0
+		collapse_queue.append({"tile": ordered[i], "at": collapse_clock + warning_start,
+			"seconds": tile_seconds, "extra_seconds": tile_delay})
 	sort_collapse_queue()
 
 
@@ -1664,11 +1685,11 @@ func predicted_collapse_times() -> Dictionary:
 	var regular_end := collapse_clock
 	for entry in collapsing:
 		var deadline: float = entry.at + entry.seconds
-		collapse_deadlines[entry.tile] = deadline
+		collapse_deadlines[entry.tile] = deadline + entry.get("extra_seconds", 0.0)
 		if not entry.get("passage", false):
 			regular_end = maxf(regular_end, deadline)
 	for entry: Dictionary in held_collapses.values():
-		collapse_deadlines[entry.tile] = collapse_clock + entry.seconds
+		collapse_deadlines[entry.tile] = collapse_clock + entry.seconds + entry.get("extra_seconds", 0.0)
 	for i in range(collapse_index, collapse_queue.size()):
 		var entry := collapse_queue[i]
 		var start: float = maxf(entry.at, collapse_clock)
@@ -1679,7 +1700,7 @@ func predicted_collapse_times() -> Dictionary:
 			start = minf(start, regular_end)
 			if not instrument_holds.has(entry.tile):
 				regular_end = maxf(regular_end, start + entry.seconds)
-		collapse_deadlines[entry.tile] = start + entry.seconds
+		collapse_deadlines[entry.tile] = start + entry.seconds + entry.get("extra_seconds", 0.0)
 	return collapse_deadlines
 
 
@@ -1737,7 +1758,7 @@ func advance_collapse(delta: float) -> void:
 		var entry := collapsing[i]
 		var tile: Node3D = entry.tile
 		var elapsed: float = collapse_clock - entry.at
-		var seconds: float = entry.seconds
+		var seconds: float = entry.seconds + entry.get("extra_seconds", 0.0)
 		if elapsed + 0.000001 >= seconds:
 			collapse_tile(tile)
 			collapsing.remove_at(i)
@@ -1745,7 +1766,8 @@ func advance_collapse(delta: float) -> void:
 		show_collapse_warning(tile, elapsed, seconds)
 	if lap_two and not beacon_open and route_tiles.is_empty():
 		check_beacon_unlock()
-	if not collapsing.any(func(entry): return not entry.get("passage", false)):
+	if not collapsing.any(func(entry):
+		return not entry.get("passage", false) and collapse_clock < entry.at + entry.seconds):
 		for i in range(collapse_index, collapse_queue.size()):
 			var entry := collapse_queue[i]
 			# Passage islands have a separate lifetime.
@@ -1754,7 +1776,7 @@ func advance_collapse(delta: float) -> void:
 			collapse_queue.remove_at(i)
 			entry.at = collapse_clock
 			start_collapse_warning(entry)
-			show_collapse_warning(entry.tile, 0.0, entry.seconds)
+			show_collapse_warning(entry.tile, 0.0, entry.seconds + entry.get("extra_seconds", 0.0))
 			break
 
 

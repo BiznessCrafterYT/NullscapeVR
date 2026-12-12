@@ -40,6 +40,7 @@ const ENEMY_CURSES := {
 const MAX_DELUSIONS := 3
 const CONFLICTING_DELUSIONS := [&"gambling", &"dependance", &"burnout"]
 const DELUSIONS := {
+	&"corrosion": ["Corrosion", "Fanny Pack tiles start at 4× value and fade to normal over 40s · Tiles last 10s longer · 20% faster collapse from the center out", preload("res://delusions/corrosion.png")],
 	&"conceit": ["Conceit", "+1 stackable upgrades · Rerolls permanent enemies and normal curses", preload("res://delusions/conceit.png")],
 	&"arrogance": ["Arrogance", "+1 stackable upgrades · Pairs of temporary enemies become permanent", preload("res://delusions/arrogance.png")],
 	&"assurance": ["Assurance", "Extra rerolls · Double future reroll gains · Permanent ??? every 8 levels", preload("res://delusions/assurance.png")],
@@ -1576,6 +1577,7 @@ func enter_level() -> void :
 	if savory_since >= 0:
 		golden_multiplier += 0.15 + 0.05 * floori((level_number - savory_since) / 5.0)
 	geometry.fanny_pack_equipped = fanny_pack_equipped
+	geometry.corrosion = &"corrosion" in owned_delusions
 	geometry.trih_multiplier = (1 << more_trihs) if level_number >= PROGRESSION.TRIPMINES else 0
 	geometry.trih_scale = 1.0 + 0.3 * normal_stacks.get(&"bigger_trihs", 0)
 	add_child(geometry)
@@ -1588,7 +1590,7 @@ func enter_level() -> void :
 	cache_cadence_locations()
 	geometry.gihs_changed.connect(on_gihs_changed)
 	geometry.golden_gihs_collected.connect(add_golden_gihs)
-	geometry.fanny_pack_tile_completed.connect(add_fanny_pack_bonus)
+	geometry.fanny_pack_tile_completed.connect(credit_golden_gihs)
 	geometry.all_golden_gihs_collected.connect($SoundEffects.play_cue.bind(&"all_gold"))
 	geometry.beacon_opening.connect(convert_beacon_marts, CONNECT_ONE_SHOT)
 	geometry.beacon_opened.connect(on_beacons_opened)
@@ -4339,11 +4341,7 @@ func add_golden_gihs(amount: int) -> void :
 	credit_golden_gihs(amount)
 
 
-func add_fanny_pack_bonus(gift_amount: int) -> void:
-	credit_golden_gihs(gift_amount * 2)
-
-
-func credit_golden_gihs(amount: int) -> void:
+func credit_golden_gihs(amount: float) -> void:
 	golden_remainder += amount * golden_multiplier
 	var earned:= floori(golden_remainder)
 	golden_remainder -= earned
