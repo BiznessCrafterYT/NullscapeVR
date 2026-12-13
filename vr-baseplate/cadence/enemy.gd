@@ -425,3 +425,12 @@ func update_bell_chain(instrument: Node3D) -> void:
 		side = along.cross(Vector3.RIGHT if absf(along.x) < 0.9 else Vector3.UP).normalized()
 	var frame := Basis(side, along, side.cross(along))
 	chain.transform = Transform3D(frame.scaled_local(Vector3(1.0, span.length() / (CHAIN.get_height() * chain.pixel_size), 1.0)), span * 0.5)
+
+
+func collect_joined_bell(bell: BELL) -> bool:
+	var instrument := bell.joined_instrument
+	if not is_instance_valid(instrument) or not instruments.has(instrument):
+		return false
+	play_at(level, COLLECT[instrument.get_meta(&"kind")], false, instrument.global_position)
+	collect_instrument(instrument)
+	return true

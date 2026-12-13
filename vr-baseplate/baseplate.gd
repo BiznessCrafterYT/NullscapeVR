@@ -1153,7 +1153,7 @@ func convert_temporary_curse(id: StringName, live := false) -> void:
 func greater_pool(ignore_level := false, defer_enemy_requirement := false) -> Array[Dictionary]:
 	var offers: Array[Dictionary] = []
 	if not greater_owned.has(&"joined_symphony") and (defer_enemy_requirement or (enemy_counts[&"cadence"] > 0 and enemy_counts[&"bell"] > 0)):
-		offers.append({"id": &"joined_symphony", "title": "Joined Symphony", "requires_enemy": &"cadence", "detail": "Requires Bell · Ring chained Bells before collecting instruments", "icon": preload("res://cadence/JoinedSymphony.png")})
+		offers.append({"id": &"joined_symphony", "title": "Joined Symphony", "requires_enemy": &"cadence", "detail": "Requires Bell · Ring chained Bells to collect instruments automatically", "icon": preload("res://cadence/JoinedSymphony.png")})
 	if level_number > 15 and not greater_owned.has(&"hollow_tiles") and (defer_enemy_requirement or enemy_counts[&"icbm"] > 0):
 		offers.append({"id": &"hollow_tiles", "title": "Hollow Tiles", "requires_enemy": &"icbm", "detail": "ICBM blasts carve double-radius holes for 15 s · +10–15 s cooldown", "icon": preload("res://icbm/HollowTiles.png")})
 	if level_number >= 20 and not greater_owned.has(&"mass_infection") and (defer_enemy_requirement or enemy_counts[&"flesh"] > 0):
@@ -4566,6 +4566,10 @@ func update_level(delta: float) -> void :
 					flash_bell_ring()
 				else:
 					bell.unlock_joined_instrument()
+					for cadence in cadences:
+						if cadence.collect_joined_bell(bell):
+							refresh_wrists()
+							break
 				var incoming_velocity: Vector3 = rig.velocity
 				incoming_velocity.y = maxf(incoming_velocity.y, -25.0)
 				port.reset_motion()
