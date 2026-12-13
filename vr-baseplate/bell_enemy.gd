@@ -45,6 +45,10 @@ var tuning := 0
 var decay_remaining := 0.0
 var debuff_duration_multiplier := 1.0
 var overtuned_remaining := 0.0
+var joined_instrument: Node3D
+var joined_hitbox_origin := Vector3.ZERO
+var joined_hitbox_delay := 0.0
+var joined_teleport_was_active := false
 
 
 func _ready() -> void:
@@ -164,9 +168,10 @@ static func make_smoke() -> CPUParticles3D:
 
 func advance(delta: float, target: Vector3, momentum: Vector3, facing: Vector3) -> void:
 	tick_tuning(delta)
+	joined_hitbox_delay = maxf(0.0, joined_hitbox_delay - delta)
 	var previous := phase_remaining
 	phase_remaining -= delta
-	if mighty_gong and active and previous > GONG_CUE_LEAD and phase_remaining <= GONG_CUE_LEAD:
+	if mighty_gong and not is_joined() and active and previous > GONG_CUE_LEAD and phase_remaining <= GONG_CUE_LEAD:
 		play_world_sound(GONG_SOUND, global_position + Vector3.UP * sprite_height())
 	update_gong_outline()
 	if phase_remaining > 0.0:
@@ -178,9 +183,12 @@ func advance(delta: float, target: Vector3, momentum: Vector3, facing: Vector3) 
 
 
 func begin_teleport(target: Vector3, momentum: Vector3, facing: Vector3) -> void:
+	joined_hitbox_origin = global_position
+	joined_teleport_was_active = active
+	joined_hitbox_delay = 0.8 if is_joined() and active else 0.0
 	if active:
 		play_world_sound(TELEPORT_START, global_position)
-		if mighty_gong:
+		if mighty_gong and not is_joined():
 			var center := gong_outline.global_position
 			gong_outline.scale = Vector3.ONE * 0.15
 			gong_outline.show()
@@ -198,6 +206,10 @@ func begin_teleport(target: Vector3, momentum: Vector3, facing: Vector3) -> void
 	destination = first_location if first_location.is_finite() else target + forward * FRONT_OFFSET \
 		+ Vector3.UP * (momentum.y * VERTICAL_PREDICTION_SECONDS)
 	destination += right * randf_range(-2.0, 2.0) + Vector3.UP * randf_range(-2.0, 2.0)
+	if is_joined():
+		var angle := randf_range(0.0, TAU)
+		var offset := Vector3(cos(angle), randf_range(0.0, 1.0), sin(angle)).normalized()
+		destination = joined_instrument.global_position + offset * randf_range(FRONT_OFFSET, FRONT_OFFSET * 2.0)
 	first_location = Vector3.INF
 	active = false
 	teleport_pending = true
@@ -226,7 +238,7 @@ func finish_teleport() -> void:
 
 
 func player_contact(probes: PackedVector3Array, player_overtuned := false, debuff_immune := false) -> Contact:
-	if not active:
+	if not active and not (is_joined() and teleport_pending and joined_teleport_was_active):
 		return Contact.NONE
 	var bounds := gift_bounds().grow(0.055)
 	var inside := false
@@ -242,6 +254,13 @@ func player_contact(probes: PackedVector3Array, player_overtuned := false, debuf
 
 
 func apply_ring_status(direct: bool, player_overtuned := false, debuff_immune := false) -> Contact:
+	if is_joined():
+		if direct:
+			if active:
+				sprite.play(&"ring")
+				sprite.set_frame_and_progress(0, 0.0)
+			play_world_sound(CONTACT_SOUNDS[0], gift_bounds().get_center())
+		return Contact.RING
 	if player_overtuned or overtuned_remaining > 0.0:
 		return Contact.FATAL
 
@@ -299,7 +318,8 @@ func tick_tuning(delta: float) -> void:
 
 
 func gift_bounds() -> AABB:
-	return AABB(global_position + HITBOX.position * size_multiplier(), HITBOX.size * size_multiplier())
+	var origin := joined_hitbox_origin if is_joined() and joined_hitbox_delay > 0.0 else global_position
+	return AABB(origin + HITBOX.position * size_multiplier(), HITBOX.size * size_multiplier())
 
 
 func play_world_sound(clip: AudioStream, at: Vector3) -> void:
@@ -316,3 +336,19 @@ func play_world_sound(clip: AudioStream, at: Vector3) -> void:
 
 func _process(_delta: float) -> void:
 	preload("res://enemy_facing.gd").update(sprite)
+
+
+func is_joined() -> bool:
+	return is_instance_valid(joined_instrument) and not joined_instrument.is_queued_for_deletion()
+
+
+func join_instrument(instrument: Node3D) -> void:
+	joined_instrument = instrument
+	teleport_pending = false
+	phase_remaining = 0.0
+
+
+func unlock_joined_instrument() -> void:
+	if is_joined():
+		joined_instrument.set_meta(&"bell_unlocked", true)
+		# Keep the Bell reserved until the instrument is actually collected.

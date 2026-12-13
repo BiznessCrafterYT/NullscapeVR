@@ -1,5 +1,7 @@
 extends Node3D
 
+signal joined_collected
+
 const FIRST_LEVEL := 15
 const TIMER_CAP := 50.0
 const ENCORE_INSTRUMENTS := 6
@@ -25,6 +27,8 @@ const TICKS := [preload("res://cadence/Cad_lv1.ogg"), preload("res://cadence/Cad
 var home := Vector3.ZERO
 var candidates: Dictionary
 var springers: Array[SPRINGER]
+var bells: Array[BELL] = []
+var joined_symphony := false
 var jumping_instruments := false
 var alluring_arrangement := false
 var encore := false
@@ -65,6 +69,10 @@ func advance(delta: float, target: Vector3, probes: PackedVector3Array, contacts
 		update_carrier(instrument)
 		update_chain(instrument)
 		var point: Vector3 = instrument.global_position
+		if instrument.has_meta(&"joined_bell") and not instrument.get_meta(&"bell_unlocked", false):
+			var bell := instrument.get_meta(&"joined_bell") as BELL
+			if is_instance_valid(bell) and bell.is_joined():
+				continue
 		for probe in probes:
 			if probe.distance_squared_to(point) <= 0.65 ** 2:
 				play_at(level, COLLECT[instrument.get_meta(&"kind")], false, point)
@@ -246,6 +254,8 @@ func make_instrument(point: Vector3, tile: Node3D, required: bool) -> void:
 		instrument.set_meta(&"held_tile", tile)
 	if alluring_arrangement and not is_instance_valid(alluring_instrument):
 		alluring_instrument = instrument
+	if joined_symphony and not is_instance_valid(carrier):
+		join_bell(instrument)
 	update_chain(instrument)
 
 
@@ -267,6 +277,13 @@ func update_carrier(instrument: Node3D) -> void:
 
 
 func collect_instrument(instrument: Node3D) -> void:
+	if instrument.has_meta(&"joined_bell"):
+		var bell := instrument.get_meta(&"joined_bell") as BELL
+		if is_instance_valid(bell) and bell.joined_instrument == instrument:
+			bell.joined_instrument = null
+			bell.joined_hitbox_delay = 0.0
+		if instrument.get_meta(&"bell_unlocked", false):
+			joined_collected.emit()
 	if instrument.has_meta(&"springer_carrier"):
 		var carrier := instrument.get_meta(&"springer_carrier") as SPRINGER
 		if is_instance_valid(carrier):
@@ -303,6 +320,7 @@ func instrument_pull(target: Vector3) -> Vector3:
 
 
 func update_chain(instrument: Node3D) -> void:
+	update_bell_chain(instrument)
 	var anchor := player_position if instrument == alluring_instrument else global_position
 	var span := anchor - instrument.global_position
 	if span.length_squared() < 0.0001:
@@ -368,3 +386,42 @@ func play_at(parent: Node3D, stream: AudioStreamOggVorbis, looping := false, poi
 		voice.finished.connect(voice.queue_free)
 	voice.play()
 	return voice
+
+
+func join_bell(instrument: Node3D) -> void:
+	var available: Array[BELL] = []
+	for bell in bells:
+		if is_instance_valid(bell) and not bell.is_joined():
+			available.append(bell)
+	if available.is_empty():
+		return
+	var bell: BELL = available.pick_random()
+	instrument.set_meta(&"joined_bell", bell)
+	instrument.set_meta(&"bell_unlocked", false)
+	bell.join_instrument(instrument)
+	var chain := sprite(CHAIN, 1.4)
+	chain.name = "BellChain"
+	chain.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
+	instrument.add_child(chain)
+
+
+func update_bell_chain(instrument: Node3D) -> void:
+	var chain := instrument.get_node_or_null("BellChain") as Sprite3D
+	if not is_instance_valid(chain):
+		return
+	var bell := instrument.get_meta(&"joined_bell") as BELL
+	if not is_instance_valid(bell) or instrument.get_meta(&"bell_unlocked", false):
+		chain.hide()
+		return
+	var span := bell.global_position + Vector3.UP * bell.sprite_height() - instrument.global_position
+	if span.length_squared() < 0.0001:
+		chain.hide()
+		return
+	chain.show()
+	var along := span.normalized()
+	var camera := get_viewport().get_camera_3d()
+	var side := along.cross(camera.global_position - instrument.global_position).normalized() if camera else along.cross(Vector3.FORWARD).normalized()
+	if side.is_zero_approx():
+		side = along.cross(Vector3.RIGHT if absf(along.x) < 0.9 else Vector3.UP).normalized()
+	var frame := Basis(side, along, side.cross(along))
+	chain.transform = Transform3D(frame.scaled_local(Vector3(1.0, span.length() / (CHAIN.get_height() * chain.pixel_size), 1.0)), span * 0.5)

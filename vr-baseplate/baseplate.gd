@@ -361,6 +361,7 @@ var death_quad: MeshInstance3D
 var bell_ring_strength:= 0.0
 var bell_ring_fade: Tween
 var bells: Array[BELL] = []
+var joined_bells_spawned := 0
 var desktop_preview:= false
 var intermission_shop: Node3D
 var level_selections: Dictionary = {}
@@ -1151,6 +1152,8 @@ func convert_temporary_curse(id: StringName, live := false) -> void:
 
 func greater_pool(ignore_level := false, defer_enemy_requirement := false) -> Array[Dictionary]:
 	var offers: Array[Dictionary] = []
+	if not greater_owned.has(&"joined_symphony") and (defer_enemy_requirement or (enemy_counts[&"cadence"] > 0 and enemy_counts[&"bell"] > 0)):
+		offers.append({"id": &"joined_symphony", "title": "Joined Symphony", "requires_enemy": &"cadence", "detail": "Requires Bell · Ring chained Bells before collecting instruments", "icon": preload("res://cadence/JoinedSymphony.png")})
 	if level_number > 15 and not greater_owned.has(&"hollow_tiles") and (defer_enemy_requirement or enemy_counts[&"icbm"] > 0):
 		offers.append({"id": &"hollow_tiles", "title": "Hollow Tiles", "requires_enemy": &"icbm", "detail": "ICBM blasts carve double-radius holes for 15 s · +10–15 s cooldown", "icon": preload("res://icbm/HollowTiles.png")})
 	if level_number >= 20 and not greater_owned.has(&"mass_infection") and (defer_enemy_requirement or enemy_counts[&"flesh"] > 0):
@@ -1768,6 +1771,9 @@ func enter_level() -> void :
 
 
 func apply_greater(id: StringName) -> void:
+	if id == &"joined_symphony" and enemy_counts[&"cadence"] > 0 and enemy_counts[&"bell"] > 0:
+		greater_owned[id] = true
+		return
 	if id == &"hollow_tiles" and level_number > 15 and enemy_counts[&"icbm"] > 0:
 		greater_owned[id] = true
 		return
@@ -2554,6 +2560,9 @@ func spawn_cadence() -> void:
 	cadence.home = geometry.get_node("Spawn").global_position - Vector3.UP * (2.15 + cadences.size() * 2.6)
 	cadence.candidates = cadence_locations
 	cadence.springers = springers
+	cadence.joined_symphony = greater_owned.has(&"joined_symphony")
+	cadence.bells = bells
+	cadence.joined_collected.connect(spawn_joined_bell)
 	cadence.jumping_instruments = normal_stacks.has(&"jumping_instruments")
 	cadence.alluring_arrangement = normal_stacks.has(&"alluring_arrangement")
 	cadence.encore = normal_stacks.has(&"encore")
@@ -3463,6 +3472,7 @@ func discard_geometry() -> void :
 	sync_pickup_buffs()
 	telefraggers.clear()
 	bells.clear()
+	joined_bells_spawned = 0
 	overtuned_bells = 0
 	hazard_overtuned_remaining = 0.0
 	stop_bell_ring_flash()
@@ -4526,13 +4536,14 @@ func update_level(delta: float) -> void :
 			hand_probes.append(hand_visuals[i].global_position)
 			parts.append(i)
 	probes.append_array(hand_probes)
-	for bell in bells:
+	for bell in bells.duplicate():
 		bell.advance(delta, feet, rig.velocity, - head.global_basis.z)
 		if bell_death_elapsed >= 0.0:
 			return
 		var protects_contact := pickup_debuff_immunity()
 		if has_local_panic():
 			protects_contact = protects_contact or not debuff_contact_matches(probes, parts, bell.gift_bounds().grow(0.055).has_point)
+		var chained := bell.is_joined()
 		var contact := bell.player_contact(probes, overtuned_bells > 0, protects_contact)
 		if infection and contact != BELL.Contact.NONE:
 			infection.cleanse(bell.global_position + Vector3.UP * bell.sprite_height(), BELL.GONG_RADIUS)
@@ -4547,11 +4558,14 @@ func update_level(delta: float) -> void :
 					start_bell_death()
 					return
 			BELL.Contact.RING:
-				if not protects_contact:
+				if not chained and not protects_contact:
 					apply_concussion_from_bell()
 				if infection and infection.clear_player():
 					apply_jump_upgrades()
-				flash_bell_ring()
+				if not chained:
+					flash_bell_ring()
+				else:
+					bell.unlock_joined_instrument()
 				var incoming_velocity: Vector3 = rig.velocity
 				incoming_velocity.y = maxf(incoming_velocity.y, -25.0)
 				port.reset_motion()
@@ -4563,7 +4577,8 @@ func update_level(delta: float) -> void :
 			if bell.enemy_contact(enemy_touches_bell(bell)):
 				if infection:
 					infection.cleanse(bell.global_position + Vector3.UP * bell.sprite_height(), BELL.GONG_RADIUS)
-				flash_bell_ring()
+				if not bell.is_joined():
+					flash_bell_ring()
 				geometry.collect_in_bounds(bell.gift_bounds())
 	var bonus_range := specialty_magnet_range() + (2.0 if star_mart_buff > 0.0 else 0.0)
 	if panic_remaining > 0.0 or confidence_remaining > 0.0:
@@ -4595,6 +4610,8 @@ func update_level(delta: float) -> void :
 
 
 func apply_gong_shockwave(origin: Vector3, bell: Node3D) -> void :
+	if bell.is_joined():
+		return
 	if infection:
 		infection.cleanse(origin, BELL.GONG_RADIUS)
 
@@ -5134,3 +5151,10 @@ func clear_oblivion() -> void:
 		oblivion.hide_effects(self)
 		oblivion.queue_free()
 		oblivion = null
+
+
+func spawn_joined_bell() -> void:
+	if joined_bells_spawned >= 8:
+		return
+	joined_bells_spawned += 1
+	spawn_enemy(&"bell", Vector3.ZERO, 0.0, 1.0, false, false, true)
