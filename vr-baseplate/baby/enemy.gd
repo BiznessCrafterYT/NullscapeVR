@@ -37,7 +37,6 @@ var voidbound := false
 var tantrum_enabled := false
 var tantrum_remaining := 0.0
 var tantrum_idle: AudioStreamPlayer3D
-var tantrum_wait_for_distance_reset := false
 const TANTRUM_START := preload("res://baby/TantrumStart.ogg")
 const TANTRUM_IDLE := preload("res://baby/TantrumIdle.ogg")
 const TANTRUM_END := preload("res://baby/TantrumEnd.ogg")
@@ -233,10 +232,12 @@ func update_tantrum(delta: float, aim: Vector3) -> void:
 	if voidbound:
 		return
 	var distant := global_position.distance_squared_to(aim) >= 10000.0
-	if not distant:
-		tantrum_wait_for_distance_reset = false
 	if tantrum_remaining > 0.0:
+		var before := tantrum_remaining
 		tantrum_remaining = maxf(0.0, tantrum_remaining - delta)
+		# Renew at the midpoint, without restarting the rage audio or state.
+		if tantrum_enabled and distant and before > 5.0 and tantrum_remaining <= 5.0:
+			tantrum_remaining = 10.0
 		if tantrum_remaining == 0.0 or not tantrum_enabled:
 			tantrum_remaining = 0.0
 			sprite.modulate = Color.WHITE
@@ -247,10 +248,9 @@ func update_tantrum(delta: float, aim: Vector3) -> void:
 				duration *= 3.0
 			play_cue(TANTRUM_END, global_position)
 		return
-	if not tantrum_enabled or not distant or tantrum_wait_for_distance_reset:
+	if not tantrum_enabled or not distant:
 		return
 	tantrum_remaining = 10.0
-	tantrum_wait_for_distance_reset = true
 	sprite.modulate = Color(1.0, 0.15, 0.15)
 	if phase == Phase.IDLE:
 		remaining /= 3.0

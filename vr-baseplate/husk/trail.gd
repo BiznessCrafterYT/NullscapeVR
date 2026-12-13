@@ -21,7 +21,7 @@ var dark:= StandardMaterial3D.new()
 const DESTROYER_INTERVAL := 8.0
 const DESTROYER_LOCK := 1.0
 const DESTROYER_SPEED := 4.0
-const DESTROYER_RADIUS := 0.12
+const DESTROYER_RADIUS := 0.06
 const DESTROYER_LASER := preload("res://husk/Husk_Destroyer_Laser.ogg")
 const DESTROYER_PROJECTILE := preload("res://husk/Husk_Destroyer_Projectile.ogg")
 const DESTROYER_COLLIDE := preload("res://husk/Husk_Destroyer_Collide.ogg")
@@ -32,6 +32,7 @@ var destroyer_shots: Array[Dictionary] = []
 var destroyer_shape := SphereShape3D.new()
 var destroyer_mesh := SphereMesh.new()
 var destroyer_red := StandardMaterial3D.new()
+var destroyer_black := StandardMaterial3D.new()
 
 func _ready() -> void :
 	dark.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -41,7 +42,9 @@ func _ready() -> void :
 	destroyer_shape.radius = DESTROYER_RADIUS
 	destroyer_mesh.radius = DESTROYER_RADIUS
 	destroyer_mesh.height = 2.0 * DESTROYER_RADIUS
-	destroyer_mesh.material = destroyer_red
+	destroyer_black.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	destroyer_black.albedo_color = Color.BLACK
+	destroyer_mesh.material = destroyer_black
 
 func capsule() -> MeshInstance3D:
 	var visual:= MeshInstance3D.new()
