@@ -129,7 +129,9 @@ const HAND_LOSS_FX := preload("res://hand_loss_fx.gd")
 const SPECIALTY_MAGNETS := [&"aggro_magnet", &"debuff_magnet"]
 const SHIELD_BUFF_UPGRADES := {&"panic_necklace": &"fleeting_fate", &"fleeting_fate": &"panic_necklace"}
 const SHIELD_BUFF_SECONDS := 40.0
+const DEFUSE_KIT_MAX_STACKS := 3
 const STACKED_UPGRADES := {
+	&"defuse_kit": {"title": "Defuse Kit", "detail": "+20% chance to defuse touched Tripmines per stack · up to 60%", "minimum": 5, "prices": [30, 30, 30], "icon": preload("res://icons/DefuseKit.png")},
 	&"gih_idol": {"title": "Gih Idol", "detail": "1% per stack to collect 10 nearby Gihs · Guaranteed after 100 when possible", "minimum": 20, "prices": [3000, 6000, 9000, 12000, 15000], "icon": preload("res://icons/GihIdol.png")},
 	&"magnified_levels": {"title": "Magnified Levels", "detail": "Divides the generated route size by 1.1, 1.2, or 1.3", "minimum": 30, "prices": [2000, 5000, 12500], "icon": preload("res://icons/MagnifiedLevels.png")},
 }
@@ -137,6 +139,7 @@ var stacked_upgrades := {}
 var gih_idol_pity := {"remaining": 100}
 var void_shields := 0
 const TRAVERSAL_UPGRADES := {
+	&"soul_tracers": {"title": "Soul Tracers", "detail": "+0.3× Golden Gift yield for the level each time you lose a Shield", "minimum": 12, "cost": 800, "icon": preload("res://icons/SoulTracers.png")},
 	&"spring_step": {"title": "Spring Step", "detail": "Grip + trigger redirects jumps at 1 m · Ground pushes give that hand +1 m downward Gih reach until landing", "minimum": 8, "cost": 799, "icon": preload("res://icons/SpringStep.png")},
 	&"drowned_aegis": {"title": "Drowned Ægis", "detail": "Guarantees Protection · Its bubble also grants a Void Shield", "minimum": 20, "cost": 5499, "icon": preload("res://icons/DrownedAegis.png")},
 	&"jet_boosters": {"title": "Jet Boosters", "detail": "Stops horizontal momentum before a double jump", "minimum": 25, "cost": 6000, "icon": preload("res://icons/JetBoosters.png")},
@@ -985,13 +988,14 @@ func settle_duality(selections: Dictionary) -> void:
 
 
 func grant_stackable_upgrade_bonus() -> void:
-	for id in [&"paycheck", &"business", &"gift_magnet", &"barrier"]:
+	for id in [&"paycheck", &"business", &"gift_magnet"]:
 		grant_upgrade(id)
 	for id in MOVEMENT_UPGRADES:
 		if MOVEMENT_UPGRADES[id].cap > 1:
 			grant_upgrade(id)
 	for id in STACKED_UPGRADES:
 		grant_upgrade(id)
+	grant_upgrade(&"barrier")
 
 
 func reroll_gain() -> int:
@@ -1365,7 +1369,8 @@ func base_offer(id: StringName, ignore_requirements := false) -> Dictionary:
 			"icon": preload("res://icons/Fanny_Pack.png")}
 	if id == &"shield" and &"dependance" not in owned_delusions and (ignore_requirements or level_number >= 15) and not shield_upgrade:
 		return {"id":id,"title":"Shield","cost":2000}
-	if id == &"barrier" and (ignore_requirements or level_number >= 10) and barrier_stacks < 2:
+	if id == &"barrier" and (ignore_requirements or level_number >= 10) and barrier_stacks < 2 \
+			and stacked_upgrades.get(&"defuse_kit", 0) >= DEFUSE_KIT_MAX_STACKS:
 		return {"id":id,"title":"Subspacial Barrier","icon":preload("res://icons/Subspacial_Barrier.png"),"cost":500 if barrier_stacks == 0 else 1250}
 
 	if BOOSTER_UPGRADES.has(id):
@@ -1415,6 +1420,10 @@ func buy_upgrade(id: StringName) -> void :
 	var first_gih_magnet := id == &"gift_magnet" and gift_magnet_stacks == 0
 	grant_upgrade(id)
 	var revealed: Array[Dictionary] = []
+	if id == &"defuse_kit" and stacked_upgrades[id] == DEFUSE_KIT_MAX_STACKS:
+		var barrier_offer := upgrade_offer(&"barrier")
+		if not barrier_offer.is_empty():
+			intermission_shop.upgrade_queue.push_front(barrier_offer)
 	if first_gih_magnet:
 		for magnet in SPECIALTY_MAGNETS:
 			var unlocked := upgrade_offer(magnet)
@@ -1447,7 +1456,9 @@ func grant_upgrade(id: StringName) -> void:
 		&"medal": medal_equipped = true
 		&"fanny_pack": fanny_pack_equipped = true
 		&"shield": shield_upgrade = true
-		&"barrier": barrier_stacks += 1
+		&"barrier":
+			if stacked_upgrades.get(&"defuse_kit", 0) >= DEFUSE_KIT_MAX_STACKS:
+				barrier_stacks += 1
 		&"quixotic_wing", &"transient_pennon":
 			if not booster_upgrades.has(id):
 				booster_upgrades[id] = true
@@ -3175,7 +3186,15 @@ func shield_blocks_hit(hand := -1) -> bool:
 			shield_invincibility = 4.0
 			activate_panic(-1)
 	update_shield_visuals()
+	on_shield_break()
 	return true
+
+
+func on_shield_break() -> void:
+	$SoundEffects.play_cue(&"shield_break")
+	if traversal_upgrades.has(&"soul_tracers"):
+		golden_multiplier += 0.3
+		refresh_wrists()
 
 
 func sphere_probe_hits(probes: PackedVector3Array, center: Vector3, radius: float) -> Dictionary:
@@ -3605,6 +3624,7 @@ func check_void() -> bool:
 		return false
 	if void_shields > 0:
 		void_shields -= 1
+		on_shield_break()
 		var destination := head.global_position
 		destination.y = geometry.highest_tile_y() + 100.0
 		if grindrails:
@@ -4344,8 +4364,12 @@ func update_level(delta: float) -> void :
 		if hand_visuals[i].visible:
 			hand_probes.append(hand_visuals[i].global_position)
 			trih_parts.append(i)
+	var defuse_chance := 0.2 * int(stacked_upgrades.get(&"defuse_kit", 0))
 	for hit in geometry.trigger_trihs(body_probes, hand_probes):
 		if hit.keys().all(func(probe): return trih_parts[probe] >= 0 and port.lost_hands[trih_parts[probe]]):
+			continue
+		if defuse_chance > 0.0 and randf() < defuse_chance:
+			$SoundEffects.play_cue(&"trih_defuse")
 			continue
 		if not spend_barrier() and damage_is_lethal(hit, trih_parts, &"trih"):
 			end_run(&"trih_explosion")
