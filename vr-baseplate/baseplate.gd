@@ -1151,6 +1151,11 @@ func convert_temporary_curse(id: StringName, live := false) -> void:
 
 func greater_pool(ignore_level := false, defer_enemy_requirement := false) -> Array[Dictionary]:
 	var offers: Array[Dictionary] = []
+	if level_number >= 20 and not greater_owned.has(&"mass_infection") and (defer_enemy_requirement or enemy_counts[&"flesh"] > 0):
+		var mass_offer := {"id": &"mass_infection", "title": "Mass Infection", "requires_enemy": &"flesh", "detail": "Light-infected geometry becomes Heavy after 2 seconds"}
+		if ResourceLoader.exists("res://icons/MassInfection.png"):
+			mass_offer.icon = load("res://icons/MassInfection.png")
+		offers.append(mass_offer)
 	if not greater_owned.has(&"oblivion"):
 		offers.append({"id": &"oblivion", "title": "Oblivion", "detail": "The Convergence punishes exposure to the void", "icon": preload("res://oblivion/icon.png")})
 	if not greater_owned.has(&"destroyer") and (defer_enemy_requirement or enemy_counts[&"husk"] > 0):
@@ -1761,6 +1766,9 @@ func enter_level() -> void :
 
 
 func apply_greater(id: StringName) -> void:
+	if id == &"mass_infection" and level_number >= 20 and enemy_counts[&"flesh"] > 0:
+		greater_owned[id] = true
+		return
 	if id == &"oblivion":
 		greater_owned[id] = true
 		return
@@ -2156,6 +2164,7 @@ func sync_live_curse_state(old_savory: int) -> void:
 	if infection:
 		infection.tile_spread_multiplier = 1.0 + 2.0 * normal_stacks.get(&"bloodier_meat", 0)
 		infection.airborne_flesh = normal_stacks.has(&"airborne_flesh")
+		infection.mass_infection = greater_owned.has(&"mass_infection")
 	if traversal:
 		traversal.update_mine_curses(normal_stacks.has(&"run"), normal_stacks.has(&"barotrauma"),
 			normal_stacks.get(&"minefield", 0))
@@ -2785,6 +2794,7 @@ func ensure_infection() -> void :
 		infection.debuff_duration_multiplier = debuff_duration_multiplier()
 		infection.tile_spread_multiplier = 1.0 + 2.0 * normal_stacks.get(&"bloodier_meat", 0)
 		infection.airborne_flesh = normal_stacks.has(&"airborne_flesh")
+		infection.mass_infection = greater_owned.has(&"mass_infection")
 		geometry.add_child(infection)
 
 

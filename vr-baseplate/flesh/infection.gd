@@ -21,6 +21,7 @@ var infected_material := ShaderMaterial.new()
 var redwashed_pads := {}
 var tile_spread_multiplier := 1.0
 var airborne_flesh := false
+var mass_infection := false
 
 func _ready() -> void:
 	query.shape = shape
@@ -154,6 +155,9 @@ func advance(delta: float, level: int, enemies: Array, probes: PackedVector3Arra
 				tiles.erase(tile)
 				if is_instance_valid(tile):
 					paint(tile, false)
+			elif mass_infection and tiles[tile].rank == 1 and clock >= float(tiles[tile].infected_at) + 2.0:
+				tiles[tile].rank = 2
+				sound(HEAVY, tile.global_position)
 		var exposed := {}
 		var heavy := {}
 		for enemy in enemies:
@@ -228,8 +232,9 @@ var debuff_immune := false
 func infect_player(rank: int, duration: float) -> bool:
 	if debuff_immune or immunity > 0.0 or rank <= severity:
 		return false
+	if severity == 0:
+		remaining = 6.0 * duration * debuff_duration_multiplier
 	severity = rank
-	remaining = 6.0 * duration * debuff_duration_multiplier
 	sound(HEAVY if rank == 2 else APPLY)
 	return true
 
@@ -239,7 +244,7 @@ func infect_tile(tile: Node3D, rank: int, duration: float) -> void:
 		return
 	pending.erase(tile)
 	paint(tile, true)
-	tiles[tile] = {"rank": rank, "until": clock + 10 * duration}
+	tiles[tile] = {"rank": rank, "until": clock + 10 * duration, "infected_at": clock}
 	sound(HEAVY if rank == 2 else APPLY, tile.global_position)
 	if rank == 1:
 		sound(ICE.pick_random(), tile.global_position)
