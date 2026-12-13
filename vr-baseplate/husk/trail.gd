@@ -36,12 +36,47 @@ func capsule() -> MeshInstance3D:
 	visual.hide()
 	return visual
 
+func oval() -> MeshInstance3D:
+	var visual := MeshInstance3D.new()
+	var mesh := SphereMesh.new()
+	mesh.radius = 1.0
+	mesh.height = 2.0
+	mesh.radial_segments = 24
+	mesh.rings = 12
+	visual.mesh = mesh
+	visual.material_override = dark
+	add_child(visual)
+	visual.hide()
+	return visual
+
+
+func oval_body(visual: MeshInstance3D, a: Vector3, b: Vector3, probes: PackedVector3Array, contacts: Dictionary) -> bool:
+	var mid := (a + b) * 0.5
+	var span := b - a
+	# Keep the transform invertible even when the hands coincide.
+	var diameter := maxf(span.length(), 0.001)
+	var axis := span.normalized() if span.length_squared() > 1e-12 else Vector3.UP
+	var radii := Vector3(diameter * 0.25, diameter * 0.5, diameter * 0.25)
+	var orientation := Basis(Quaternion(Vector3.UP, axis))
+	var shape_basis := (orientation * Basis.from_scale(radii)).scaled(Vector3(1.0, height_scale, 1.0))
+	var pose := Transform3D(shape_basis, mid)
+	visual.global_transform = pose
+	visual.show()
+	var to_unit_sphere := pose.affine_inverse()
+	var hit := false
+	for i in probes.size():
+		if (to_unit_sphere * probes[i]).length_squared() <= 1.0:
+			contacts[i] = Vector3.ZERO
+			hit = true
+	return hit
+
+
 func add_husk() -> void :
 	var start:= 3.5 + spacing * (bodies.size() + 1)
 	if not starts.is_empty():
 		start = maxf(start, starts.back() + spacing)
 	starts.append(maxf(start, clock + spacing))
-	bodies.append(capsule())
+	bodies.append(oval())
 	if express and bodies.size() > 1:
 		links.append(capsule())
 	var sign:= Sprite3D.new()
@@ -120,7 +155,7 @@ func advance(delta: float, head: Vector3, left: Vector3, right: Vector3, probes:
 		if not body.visible:
 			warning.hide()
 			sound(body, loop_stream, true)
-		hit = segment(body, pair[0], pair[1], probes, contacts) or hit
+		hit = oval_body(body, pair[0], pair[1], probes, contacts) or hit
 		if express and i > 0:
 			hit = segment(links[i - 1], previous, midpoint, probes, contacts) or hit
 		previous = midpoint
