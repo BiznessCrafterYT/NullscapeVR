@@ -3,6 +3,8 @@ shader_type spatial;
 uniform bool fleshed = false;
 uniform sampler2D flesh_texture : source_color, repeat_enable, filter_linear_mipmap;
 uniform float whitening = 0.0;
+uniform sampler2D hollow_events : filter_nearest, repeat_disable;
+uniform int hollow_count = 0;
 instance uniform bool icy = false;
 instance uniform vec4 fanny_pack_tint : source_color = vec4(0.0);
 
@@ -18,6 +20,14 @@ void vertex() {
 }
 
 void fragment() {
+	// Latest covering event wins: a repair overrides older overlapping cuts.
+	for (int i = hollow_count - 1; i >= 0; i--) {
+		vec4 event = texelFetch(hollow_events, ivec2(i, 0), 0);
+		if (distance(tile_position, event.xyz) <= abs(event.w)) {
+			if (event.w > 0.0) { discard; }
+			break;
+		}
+	}
 	vec2 square = tile_position.xz / 1.3716;
 	float checker = mod(floor(square.x) + floor(square.y), 2.0);
 	// Filter subpixel checks as the route recedes into the distance.

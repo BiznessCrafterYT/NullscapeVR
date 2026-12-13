@@ -140,6 +140,8 @@ var junction_centers: Array[Node3D] = []
 var focus_gih_glow := false
 var glow_refresh := 0.0
 var tile_material := ShaderMaterial.new()
+const HOLLOW := preload("res://icbm/hollow.gd")
+var hollow: HOLLOW
 var glow_mesh := QuadMesh.new()
 var black_glow := ShaderMaterial.new()
 var golden_glow := ShaderMaterial.new()
@@ -1218,7 +1220,7 @@ func gih_idol_targets(origin: Vector3, reserved: Dictionary) -> Array[Node3D]:
 	query_pickup_cells(AABB(origin, Vector3.ZERO).grow(GIH_IDOL_RADIUS), nearby)
 	var distances := {}
 	for gem: Node3D in nearby:
-		if not gem.visible or trihs.has(gem) or reserved.has(gem):
+		if not gem.visible or gem.has_meta(&"hollow_hidden") or trihs.has(gem) or reserved.has(gem):
 			continue
 		var distance := origin.distance_squared_to(gem.global_position)
 		if distance <= GIH_IDOL_RADIUS ** 2:
@@ -1240,7 +1242,7 @@ func collect_matching(candidates: Dictionary, matches: Callable) -> void:
 	var pending: Array[Node3D] = []
 	var reserved := {}
 	for gem: Node3D in candidates:
-		if gem.visible and not trihs.has(gem) and matches.call(gem):
+		if gem.visible and not gem.has_meta(&"hollow_hidden") and not trihs.has(gem) and matches.call(gem):
 			pending.append(gem)
 			reserved[gem] = true
 	var next := 0
@@ -1307,7 +1309,8 @@ func begin_golden_phase() -> void:
 		visual.mesh = golden_gih_mesh
 		visual.material_override = golden_gih_material
 		visual.get_child(0).material_override = golden_glow
-		gem.show()
+		if not gem.has_meta(&"hollow_hidden"):
+			gem.show()
 	if fanny_pack_equipped:
 		mark_fanny_pack_tiles()
 
@@ -2050,3 +2053,16 @@ func add_passage_tile(world_point: Vector3, width: float) -> Node3D:
 			pickup_cells[cell] = []
 		pickup_cells[cell].append(gem)
 	return tile
+
+
+func hollow_blast(center: Vector3, radius: float) -> void:
+	if not is_instance_valid(hollow):
+		hollow = HOLLOW.new()
+		add_child(hollow)
+		hollow.level = self
+	hollow.blast(center, radius)
+
+
+func advance_hollow(delta: float, flesh_material: ShaderMaterial) -> void:
+	if is_instance_valid(hollow):
+		hollow.advance(delta, flesh_material)

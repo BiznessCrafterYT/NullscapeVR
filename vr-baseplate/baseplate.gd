@@ -1151,6 +1151,8 @@ func convert_temporary_curse(id: StringName, live := false) -> void:
 
 func greater_pool(ignore_level := false, defer_enemy_requirement := false) -> Array[Dictionary]:
 	var offers: Array[Dictionary] = []
+	if level_number > 15 and not greater_owned.has(&"hollow_tiles") and (defer_enemy_requirement or enemy_counts[&"icbm"] > 0):
+		offers.append({"id": &"hollow_tiles", "title": "Hollow Tiles", "requires_enemy": &"icbm", "detail": "ICBM blasts carve double-radius holes for 15 s · +10–15 s cooldown", "icon": preload("res://icbm/HollowTiles.png")})
 	if level_number >= 20 and not greater_owned.has(&"mass_infection") and (defer_enemy_requirement or enemy_counts[&"flesh"] > 0):
 		var mass_offer := {"id": &"mass_infection", "title": "Mass Infection", "requires_enemy": &"flesh", "detail": "Light-infected geometry becomes Heavy after 2 seconds"}
 		if ResourceLoader.exists("res://icons/MassInfection.png"):
@@ -1766,6 +1768,9 @@ func enter_level() -> void :
 
 
 func apply_greater(id: StringName) -> void:
+	if id == &"hollow_tiles" and level_number > 15 and enemy_counts[&"icbm"] > 0:
+		greater_owned[id] = true
+		return
 	if id == &"mass_infection" and level_number >= 20 and enemy_counts[&"flesh"] > 0:
 		greater_owned[id] = true
 		return
@@ -4366,6 +4371,8 @@ func update_level(delta: float) -> void :
 		port.ground_movement_multiplier = movement_scale
 		apply_jump_upgrades()
 	geometry.advance_collapse(delta)
+	if greater_owned.has(&"hollow_tiles"):
+		geometry.advance_hollow(delta, infection.infected_material if is_instance_valid(infection) else null)
 	if check_void():
 		return
 
@@ -4406,6 +4413,9 @@ func update_level(delta: float) -> void :
 		if not enemy.advance(delta, feet + Vector3.UP * 0.04, normal_stacks.get(&"bigger_blast", 0)):
 			continue
 		var impact := enemy.target.global_position
+		if greater_owned.has(&"hollow_tiles"):
+			geometry.hollow_blast(impact, enemy.blast_radius * 2.0)
+			enemy.remaining += randf_range(10.0, 15.0)
 		var pool_hit: AudioStreamPlayer3D
 		if normal_stacks.has(&"scorched_earth"):
 			pool_hit = ensure_fire_hazards().add_fire_pool(impact, enemy.blast_radius, normal_stacks.has(&"magic_missile"))
