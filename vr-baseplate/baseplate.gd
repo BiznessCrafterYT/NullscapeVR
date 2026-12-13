@@ -1148,6 +1148,10 @@ func convert_temporary_curse(id: StringName, live := false) -> void:
 
 func greater_pool(ignore_level := false, defer_enemy_requirement := false) -> Array[Dictionary]:
 	var offers: Array[Dictionary] = []
+	if not greater_owned.has(&"destroyer") and (defer_enemy_requirement or enemy_counts[&"husk"] > 0):
+		offers.append({"id": &"destroyer", "title": "Destroyer", "requires_enemy": &"husk", "detail": "Up to 20 nearest Husks lock on and fire every 8 s", "icon": preload("res://icons/Destroyer.png")})
+	if level_number >= 15 and not greater_owned.has(&"tantrum") and (defer_enemy_requirement or enemy_counts[&"baby"] > 0):
+		offers.append({"id": &"tantrum", "title": "Tantrum", "requires_enemy": &"baby", "detail": "Distant Babies enrage for 10 s · 3× speed · +10 m dash", "icon": preload("res://icons/Tantrum.png")})
 	if not malfunction and (defer_enemy_requirement or &"hoarding" in owned_delusions or enemy_counts[&"operator"] > 0):
 		offers.append({"id": &"malfunction", "requires_enemy": &"operator", "title": "Malfunction", "icon": preload("res://operator/voidbound/Malfunction_Icon.png")})
 	for id in [&"void_implosions", &"trap_card", &"mania"]:
@@ -1752,6 +1756,12 @@ func enter_level() -> void :
 
 
 func apply_greater(id: StringName) -> void:
+	if id == &"destroyer" and enemy_counts[&"husk"] > 0:
+		greater_owned[id] = true
+		return
+	if id == &"tantrum" and level_number >= 15 and enemy_counts[&"baby"] > 0:
+		greater_owned[id] = true
+		return
 	if id == &"malfunction" and (enemy_counts[&"operator"] > 0 or &"hoarding" in owned_delusions):
 		malfunction = true
 	elif id in [&"trap_card", &"void_implosions", &"mania", &"one_less_choice"] and not greater_owned.has(id):
@@ -4359,6 +4369,7 @@ func update_level(delta: float) -> void :
 			return
 	for baby in babies:
 		var contacts := {}
+		baby.tantrum_enabled = greater_owned.has(&"tantrum")
 		baby.advance(delta, waist, probes, contacts, babies.size())
 		if damage_is_lethal(contacts, parts, &"baby"):
 			end_run(&"")
@@ -4409,6 +4420,7 @@ func update_level(delta: float) -> void :
 				void_shields += 1
 				refresh_wrists()
 	if husk:
+		husk.destroyer_enabled = greater_owned.has(&"destroyer")
 		var contacts := {}
 		if husk.advance(delta, head.global_position, hand_visuals[0].global_position, hand_visuals[1].global_position, probes, contacts) and damage_is_lethal(contacts, parts):
 			end_run(&"husk_death")

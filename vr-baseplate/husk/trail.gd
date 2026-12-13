@@ -18,10 +18,30 @@ var links: Array[MeshInstance3D] = []
 var warnings: Array[Sprite3D] = []
 var starts: Array[float] = []
 var dark:= StandardMaterial3D.new()
+const DESTROYER_INTERVAL := 8.0
+const DESTROYER_LOCK := 1.0
+const DESTROYER_SPEED := 4.0
+const DESTROYER_RADIUS := 0.12
+const DESTROYER_LASER := preload("res://husk/Husk_Destroyer_Laser.ogg")
+const DESTROYER_PROJECTILE := preload("res://husk/Husk_Destroyer_Projectile.ogg")
+const DESTROYER_COLLIDE := preload("res://husk/Husk_Destroyer_Collide.ogg")
+var destroyer_enabled := false
+var destroyer_next := 8.0
+var destroyer_locks: Array[Dictionary] = []
+var destroyer_shots: Array[Dictionary] = []
+var destroyer_shape := SphereShape3D.new()
+var destroyer_mesh := SphereMesh.new()
+var destroyer_red := StandardMaterial3D.new()
 
 func _ready() -> void :
 	dark.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	dark.albedo_color = Color.BLACK
+	destroyer_red.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	destroyer_red.albedo_color = Color.RED
+	destroyer_shape.radius = DESTROYER_RADIUS
+	destroyer_mesh.radius = DESTROYER_RADIUS
+	destroyer_mesh.height = 2.0 * DESTROYER_RADIUS
+	destroyer_mesh.material = destroyer_red
 
 func capsule() -> MeshInstance3D:
 	var visual:= MeshInstance3D.new()
@@ -159,4 +179,107 @@ func advance(delta: float, head: Vector3, left: Vector3, right: Vector3, probes:
 		if express and i > 0:
 			hit = segment(links[i - 1], previous, midpoint, probes, contacts) or hit
 		previous = midpoint
+	if destroyer_enabled:
+		hit = advance_destroyer(delta, head, probes, contacts) or hit
 	return hit
+
+
+func destroyer_sound(stream: AudioStream, point: Vector3) -> void:
+	var voice := AudioStreamPlayer3D.new()
+	voice.stream = stream
+	voice.unit_size = 7.0
+	add_child(voice)
+	voice.top_level = true
+	voice.global_position = point
+	voice.finished.connect(voice.queue_free)
+	voice.play()
+
+
+func advance_destroyer(delta: float, aim: Vector3, probes: PackedVector3Array, contacts: Dictionary) -> bool:
+	var space := get_world_3d().direct_space_state
+	var hit := false
+	var query := PhysicsShapeQueryParameters3D.new()
+	query.shape = destroyer_shape
+	query.collision_mask = 1
+	for i in range(destroyer_shots.size() - 1, -1, -1):
+		var shot := destroyer_shots[i]
+		var bullet := shot.body as MeshInstance3D
+		var start := bullet.global_position
+		var motion: Vector3 = shot.velocity * minf(delta, shot.time)
+		query.transform = Transform3D(Basis.IDENTITY, start)
+		query.motion = Vector3.ZERO
+		var inside := not space.intersect_shape(query, 1).is_empty()
+		query.motion = motion
+		var sweep := space.cast_motion(query) if not inside else PackedFloat32Array([0.0, 0.0])
+		var fraction := sweep[0] if sweep.size() >= 2 else 1.0
+		var finish := start + motion * fraction
+		var touched := false
+		if not inside:
+			for j in probes.size():
+				var point := probes[j]
+				var closest := Geometry3D.get_closest_point_to_segment(point, start, finish)
+				if point.distance_squared_to(closest) <= DESTROYER_RADIUS ** 2:
+					if closest.is_equal_approx(point) or space.intersect_ray(PhysicsRayQueryParameters3D.create(closest, point, 1)).is_empty():
+						contacts[j] = shot.velocity
+						touched = true
+		hit = hit or touched
+		shot.time -= delta
+		if touched or fraction < 1.0 or shot.time <= 0.0:
+			if touched or fraction < 1.0:
+				destroyer_sound(DESTROYER_COLLIDE, finish)
+			bullet.queue_free()
+			destroyer_shots.remove_at(i)
+		else:
+			bullet.global_position = finish
+	for i in range(destroyer_locks.size() - 1, -1, -1):
+		var lock := destroyer_locks[i]
+		var body := lock.body as MeshInstance3D
+		var line := lock.line as MeshInstance3D
+		var start := body.global_position
+		var target: Vector3 = lock.target
+		var endpoint := target
+		var wall := space.intersect_ray(PhysicsRayQueryParameters3D.create(start, target, 1))
+		if not wall.is_empty():
+			endpoint = wall.position
+		var mesh := ImmediateMesh.new()
+		mesh.surface_begin(Mesh.PRIMITIVE_LINES, destroyer_red)
+		mesh.surface_add_vertex(start)
+		mesh.surface_add_vertex(endpoint)
+		mesh.surface_end()
+		line.mesh = mesh
+		lock.time -= delta
+		if lock.time <= 0.0:
+			var direction := start.direction_to(target)
+			if not direction.is_zero_approx():
+				spawn_destroyer_shot(start, direction)
+			line.queue_free()
+			destroyer_locks.remove_at(i)
+	if clock >= destroyer_next:
+		destroyer_next = clock + DESTROYER_INTERVAL
+		var nearest := bodies.filter(func(body): return body.visible)
+		nearest.sort_custom(func(a, b): return a.global_position.distance_squared_to(aim) < b.global_position.distance_squared_to(aim))
+		for body in nearest.slice(0, 20):
+			var line := MeshInstance3D.new()
+			add_child(line)
+			line.top_level = true
+			line.global_transform = Transform3D.IDENTITY
+			destroyer_locks.append({"body": body, "line": line, "target": aim, "time": DESTROYER_LOCK})
+	return hit
+
+
+func spawn_destroyer_shot(start: Vector3, direction: Vector3) -> void:
+	destroyer_sound(DESTROYER_LASER, start)
+	var bullet := MeshInstance3D.new()
+	bullet.mesh = destroyer_mesh
+	bullet.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(bullet)
+	bullet.top_level = true
+	bullet.global_position = start
+	var voice := AudioStreamPlayer3D.new()
+	var loop := DESTROYER_PROJECTILE.duplicate() as AudioStreamOggVorbis
+	loop.loop = true
+	voice.stream = loop
+	voice.unit_size = 7.0
+	bullet.add_child(voice)
+	voice.play()
+	destroyer_shots.append({"body": bullet, "velocity": direction * DESTROYER_SPEED, "time": 4.0})

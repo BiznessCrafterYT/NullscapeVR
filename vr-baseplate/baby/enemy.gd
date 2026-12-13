@@ -34,6 +34,13 @@ const VOID_AUDIO := {
 	PROBLEM_ATTACK: preload("res://voidbound/baby/ShadowFeintDash.ogg"),
 }
 var voidbound := false
+var tantrum_enabled := false
+var tantrum_remaining := 0.0
+var tantrum_idle: AudioStreamPlayer3D
+var tantrum_wait_for_distance_reset := false
+const TANTRUM_START := preload("res://baby/TantrumStart.ogg")
+const TANTRUM_IDLE := preload("res://baby/TantrumIdle.ogg")
+const TANTRUM_END := preload("res://baby/TantrumEnd.ogg")
 var art_frames := 1
 var transitioning := false
 var big := 0
@@ -94,6 +101,7 @@ func set_art(texture: Texture2D, frames: int) -> void:
 
 func advance(delta: float, aim: Vector3, probes: PackedVector3Array,
 		contacts: Dictionary = {}, group_size := 1) -> bool:
+	update_tantrum(delta, aim)
 	var hit := touches(global_position, global_position, probes, contacts)
 	while delta > 0.0:
 		var step := minf(delta, remaining)
@@ -142,7 +150,7 @@ func advance(delta: float, aim: Vector3, probes: PackedVector3Array,
 
 func idle_for_slot(slot: int) -> float:
 	var assigned := BASE_IDLE + IDLE_STAGGER * slot
-	return assigned * VOID_IDLE_MULTIPLIER if voidbound else assigned
+	return assigned * VOID_IDLE_MULTIPLIER if voidbound else assigned / (3.0 if tantrum_remaining > 0.0 else 1.0)
 
 
 static func dash_progress(progress: float) -> float:
@@ -180,7 +188,7 @@ func replace_trajectory(aim: Vector3, material: StandardMaterial3D) -> void:
 	var direction := start.direction_to(aim)
 	if direction.is_zero_approx():
 		direction = Vector3.FORWARD
-	var length := (VOID_DASH_LENGTH if voidbound else DASH_LENGTH) * (1.0 + 0.5 * big)
+	var length := (VOID_DASH_LENGTH if voidbound else DASH_LENGTH) * (1.0 + 0.5 * big) + (10.0 if tantrum_remaining > 0.0 else 0.0)
 	finish = start + direction * length
 	var marker := markers.back() as MeshInstance3D
 	var up := Vector3.UP if absf(direction.dot(Vector3.UP)) < 0.99 else Vector3.RIGHT
@@ -216,7 +224,45 @@ func begin_dash() -> void:
 	if voidbound:
 		# The longer Voidbound path needs proportionally more time at the same speed.
 		dash_seconds *= VOID_DASH_LENGTH / (DASH_LENGTH * VOID_DASH_SPEED_MULTIPLIER)
+	elif tantrum_remaining > 0.0:
+		dash_seconds /= 3.0
 	change_phase(Phase.DASH, dash_seconds)
+
+
+func update_tantrum(delta: float, aim: Vector3) -> void:
+	if voidbound:
+		return
+	var distant := global_position.distance_squared_to(aim) >= 10000.0
+	if not distant:
+		tantrum_wait_for_distance_reset = false
+	if tantrum_remaining > 0.0:
+		tantrum_remaining = maxf(0.0, tantrum_remaining - delta)
+		if tantrum_remaining == 0.0 or not tantrum_enabled:
+			tantrum_remaining = 0.0
+			sprite.modulate = Color.WHITE
+			if is_instance_valid(tantrum_idle):
+				tantrum_idle.queue_free()
+			if phase == Phase.IDLE:
+				remaining *= 3.0
+				duration *= 3.0
+			play_cue(TANTRUM_END, global_position)
+		return
+	if not tantrum_enabled or not distant or tantrum_wait_for_distance_reset:
+		return
+	tantrum_remaining = 10.0
+	tantrum_wait_for_distance_reset = true
+	sprite.modulate = Color(1.0, 0.15, 0.15)
+	if phase == Phase.IDLE:
+		remaining /= 3.0
+		duration /= 3.0
+	play_cue(TANTRUM_START, global_position)
+	tantrum_idle = AudioStreamPlayer3D.new()
+	var loop := TANTRUM_IDLE.duplicate() as AudioStreamOggVorbis
+	loop.loop = true
+	tantrum_idle.stream = loop
+	tantrum_idle.unit_size = 7.0
+	add_child(tantrum_idle)
+	tantrum_idle.play()
 
 
 func change_phase(next: Phase, seconds: float) -> void:
