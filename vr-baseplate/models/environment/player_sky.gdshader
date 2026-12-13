@@ -12,9 +12,9 @@ void fragment() {
 	float t = acos(clamp(normalize(sky_direction).y, -1.0, 1.0)) / PI;
 	vec3 light_purple = vec3(0.65, 0.42, 0.85);
 	vec3 dark_purple = vec3(0.13, 0.035, 0.23);
-	vec3 color = mix(vec3(0.0), light_purple, smoothstep(0.10, 0.275, t));
-	color = mix(color, dark_purple, smoothstep(0.275, 0.55, t));
-	color = mix(color, light_purple, smoothstep(0.55, 0.775, t));
+	vec3 color = mix(vec3(0.0), dark_purple, smoothstep(0.10, 0.275, t));
+	color = mix(color, light_purple, smoothstep(0.275, 0.55, t));
+	color = mix(color, dark_purple, smoothstep(0.55, 0.775, t));
 	color = mix(color, vec3(0.0), smoothstep(0.775, 0.90, t));
 	ALBEDO = color * (1.0 - darkness);
 	ALPHA = 1.0;

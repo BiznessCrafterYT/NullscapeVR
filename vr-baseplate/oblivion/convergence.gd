@@ -17,12 +17,15 @@ var remaining := 0.0
 var active := false
 var grace := 0.0
 var meter := 0.0
+var hand_meters := [0.0, 0.0]
+const PARTICLE_SCROLL_SPEED := 3.0
 var killing := false
 var death_elapsed := 0.0
 var hover_position := Vector3.ZERO
 var rift: MeshInstance3D
 var overlay: MeshInstance3D
-var overlay_mat: StandardMaterial3D
+var overlay_mat: ShaderMaterial
+var particle_scroll := 0.0
 var meter_back: Sprite3D
 var meter_front: Sprite3D
 var ambience: AudioStreamPlayer
@@ -67,12 +70,9 @@ func setup(game) -> void:
 	var quad := QuadMesh.new()
 	quad.size = Vector2(3.0, 3.0)
 	overlay.mesh = quad
-	overlay_mat = StandardMaterial3D.new()
-	overlay_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	overlay_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	overlay_mat.no_depth_test = true
-	overlay_mat.albedo_texture = PARTICLES
-	overlay_mat.uv1_scale = Vector3(4.0, 4.0, 1.0)
+	overlay_mat = ShaderMaterial.new()
+	overlay_mat.shader = preload("res://oblivion/particles.gdshader")
+	overlay_mat.set_shader_parameter("particle_texture", PARTICLES)
 	overlay_mat.render_priority = 110
 	overlay.material_override = overlay_mat
 	overlay.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -180,7 +180,7 @@ func present(game, exposed: bool) -> void:
 	meter_front.position.x = meter_back.position.x - size.x * meter_front.pixel_size * 0.5
 	meter_front.position.y = meter_back.position.y - size.y * meter_front.pixel_size * 0.5 + filled * meter_front.pixel_size
 	overlay.visible = exposed or killing
-	overlay_mat.albedo_color.a = lerpf(0.3, 0.9, meter) if exposed else 0.0
+	overlay_mat.set_shader_parameter("opacity", lerpf(0.3, 0.9, meter) if exposed else 0.0)
 
 
 func set_active(game, enabled: bool) -> void:
@@ -196,6 +196,7 @@ func set_active(game, enabled: bool) -> void:
 
 
 func advance(delta: float, game) -> bool:
+	advance_particles(delta)
 	remaining -= delta
 	if remaining <= 0.0:
 		set_active(game, not active)
@@ -210,6 +211,7 @@ func advance(delta: float, game) -> bool:
 	else:
 		attack.stop()
 		meter = maxf(0.0, meter - delta / RECOVERY_SECONDS)
+	advance_hand_exposure(delta, game)
 	present(game, exposed)
 	if meter < 1.0:
 		return false
@@ -233,12 +235,13 @@ func advance(delta: float, game) -> bool:
 
 
 func advance_death(delta: float, game) -> void:
+	advance_particles(delta)
 	death_elapsed += delta
 	game.port.gravity_scale = 0.0
 	game.rig.velocity = Vector3.ZERO
 	game.rig.global_position = hover_position + Vector3.UP * minf(0.5, death_elapsed / IMPACT_SECONDS * 0.5)
 	overlay.show()
-	overlay_mat.albedo_color.a = lerpf(0.9, 1.0, clampf(death_elapsed / IMPACT_SECONDS,0.0,1.0))
+	overlay_mat.set_shader_parameter("opacity", lerpf(0.9, 1.0, clampf(death_elapsed / IMPACT_SECONDS,0.0,1.0)))
 	if death_elapsed >= IMPACT_SECONDS:
 		killing = false
 		# Keep the original global death audio playing through the death screen.
@@ -261,3 +264,31 @@ func _exit_tree() -> void:
 	for shell in glow_hands:
 		if is_instance_valid(shell):
 			shell.queue_free()
+
+
+func advance_particles(delta: float) -> void:
+	particle_scroll = fposmod(particle_scroll + delta * PARTICLE_SCROLL_SPEED, 1.0)
+	overlay_mat.set_shader_parameter("scroll_offset", particle_scroll)
+
+
+func advance_hand_exposure(delta: float, game) -> void:
+	if not game.traversal_upgrades.has(&"high_pain_tolerance"):
+		hand_meters.fill(0.0)
+		return
+	for i in 2:
+		if game.port.lost_hands[i]:
+			hand_meters[i] = 0.0
+			continue
+		var exposed: bool = active and grace <= 0.0 and game.hand_visuals[i].visible and not covered(game, game.hand_visuals[i].global_position)
+		if exposed:
+			hand_meters[i] = minf(1.0, hand_meters[i] + delta / EXPOSURE_SECONDS)
+		else:
+			hand_meters[i] = maxf(0.0, hand_meters[i] - delta / RECOVERY_SECONDS)
+		if hand_meters[i] >= 1.0:
+			hand_meters[i] = 0.0
+			if game.panic_invulnerable(i):
+				continue
+			if game.shield_blocks_hit(i):
+				death.play(IMPACT_SECONDS)
+			else:
+				game.lose_hand(i, &"oblivion", Vector3.ZERO, null)
