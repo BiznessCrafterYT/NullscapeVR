@@ -30,6 +30,7 @@ var debuff_immune := false
 var body_bonk_immune := false
 var hand_panic := [false, false]
 var helmet_equipped := false
+var propeller_hat_equipped := false
 const BOOST_BONK_SECONDS := 1.5
 var hourglass_equipped:= false
 var max_air_jumps:= 0
@@ -212,12 +213,15 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 	var ice_takeoff := false
 	var skating_stroke := Vector2.ZERO
 	var sampled_push_scale := 1.0
-	if bonked:
+	if bonked and not (propeller_hat_equipped and patch_contact):
 		is_moving = false
 	elif hand_release_time > 0.0:
 		hand_release_time = maxf(0.0, hand_release_time - delta)
 		is_moving = false
 	elif patch_contact:
+		if bonked:
+			# Only the virtual jump surface is usable while Bonked.
+			movement = left_hand_velocity if patch_hand == 0 else right_hand_velocity
 		patch_push = movement / delta
 		player.velocity = air_jump_velocity(patch_push)
 		if (spring_step_air_jump or spring_step_hands[patch_hand]) and patch_push.y > 0.0 and player.velocity.y > 0.0:
@@ -362,7 +366,7 @@ func clear_spring_step_ceiling() -> void:
 func finish_spring_step(start_y: float) -> void:
 	if not is_finite(spring_step_floor_y):
 		return
-	if player.velocity.y <= 0.0 or bonked:
+	if player.velocity.y <= 0.0 or (bonked and not (propeller_hat_equipped and spring_step_air_jump)):
 		clear_spring_step_ceiling()
 		return
 	var lowest_hand_y := INF

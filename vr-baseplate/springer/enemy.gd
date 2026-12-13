@@ -49,6 +49,8 @@ var visual := MeshInstance3D.new()
 var mine_target_picker: Callable
 var release_mine: Callable
 var mine_target: Node3D
+var trih_target_picker: Callable
+var trih_target: Node3D
 
 
 func _ready() -> void:
@@ -116,6 +118,8 @@ func advance(delta: float) -> bool:
 			release_mine.call(mine_target)
 			mine_target = null
 			landing_tile = null
+	if is_instance_valid(trih_target) and (trih_target.is_queued_for_deletion() or not tile_survives.call(landing_tile, time_left + idle_after(jumps))):
+		trih_target = null
 	if not is_instance_valid(mine_target) and not tile_survives.call(landing_tile, time_left + idle_after(jumps)):
 		var replacement := choose_spot(time_left + idle_after(jumps))
 		if replacement.is_finite():
@@ -182,8 +186,20 @@ func mine_landing_position(mine: Node3D) -> Vector3:
 func begin_jump(allow_mine := true) -> void:
 	origin = global_position
 	var duration := JUMP_SECONDS / flight_speed()
-	mine_target = mine_target_picker.call(origin, duration) if allow_mine and mine_target_picker.is_valid() else null
-	if is_instance_valid(mine_target):
+	trih_target = null
+	mine_target = null
+	var trih_landing: Dictionary = {}
+	if (jumps + 1) % 2 == 0 and trih_target_picker.is_valid():
+		trih_landing = trih_target_picker.call(origin, duration + idle_after(jumps + 1))
+	if not trih_landing.is_empty():
+		trih_target = trih_landing.mine
+		destination = trih_landing.point
+		landing_tile = trih_landing.tile
+	elif allow_mine and mine_target_picker.is_valid():
+		mine_target = mine_target_picker.call(origin, duration)
+	if is_instance_valid(trih_target):
+		pass # War Horse takes priority over Seahorse on even jumps.
+	elif is_instance_valid(mine_target):
 		destination = mine_landing_position(mine_target)
 		landing_tile = mine_target.get_meta(&"placement_tile")
 	else:

@@ -62,7 +62,7 @@ func step(delta: float, quick_drop: bool = false, forward_boost: bool = false, f
 			helmet_bonk_cleared.emit()
 		else:
 			quick_drop = false
-	double_jump_enabled = double_jump_enabled and abilities_enabled and not bonked
+	double_jump_enabled = double_jump_enabled and abilities_enabled and (not bonked or propeller_hat_equipped)
 	forward_boost = forward_boost and not bonked
 	if not abilities_enabled:
 		boost_elapsed = BOOST_WINDUP
@@ -97,7 +97,7 @@ func step(delta: float, quick_drop: bool = false, forward_boost: bool = false, f
 		if not grip_pressed[input_hand] or not tracked[input_hand] or not double_jump_enabled or patch_hand >= 0 or air_jumps <= 0 or has_ground_contact():
 			continue
 		air_jump_used.emit(air_jumps)
-		air_jumps -= 1
+		air_jumps = 0 if bonked else air_jumps - 1
 		start_double_jump_patch(input_hand, target.global_position)
 	var grounded:= has_ground_contact()
 	if grounded:

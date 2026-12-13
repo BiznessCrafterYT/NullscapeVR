@@ -138,7 +138,10 @@ const STACKED_UPGRADES := {
 var stacked_upgrades := {}
 var gih_idol_pity := {"remaining": 100}
 var void_shields := 0
+const WAR_HORSE_RANGE := 20.0
 const TRAVERSAL_UPGRADES := {
+	&"propeller_hat": {"title": "Propeller Hat", "detail": "Double jump while Bonked · Uses all jumps · Bell and Springer waves restore jumps and Booster boosts", "minimum": 15, "cost": 650, "icon": preload("res://icons/PropellerHat.png")},
+	&"war_horse": {"title": "War Horse", "detail": "Springers target and detonate nearby Tripmines every second jump · Requires Birthday Pony", "minimum": 23, "cost": 10000, "icon": preload("res://icons/WarHorse.png")},
 	&"soul_tracers": {"title": "Soul Tracers", "detail": "+0.3× Golden Gift yield for the level each time you lose a Shield", "minimum": 12, "cost": 800, "icon": preload("res://icons/SoulTracers.png")},
 	&"spring_step": {"title": "Spring Step", "detail": "Grip + trigger redirects jumps at 1 m · Ground pushes give that hand +1 m downward Gih reach until landing", "minimum": 8, "cost": 799, "icon": preload("res://icons/SpringStep.png")},
 	&"drowned_aegis": {"title": "Drowned Ægis", "detail": "Guarantees Protection · Its bubble also grants a Void Shield", "minimum": 20, "cost": 5499, "icon": preload("res://icons/DrownedAegis.png")},
@@ -1331,6 +1334,8 @@ func upgrade_offer(id: StringName) -> Dictionary:
 	return offer
 
 func base_offer(id: StringName, ignore_requirements := false) -> Dictionary:
+	if id == &"war_horse" and (level_number < 23 or not traversal_upgrades.has(&"birthday_pony")):
+		return {}
 	if id == &"drowned_aegis" and (level_number < 20 or not traversal_upgrades.has(&"more_altars")):
 		return {}
 	if id == &"jet_boosters" and level_number < 25:
@@ -1442,7 +1447,11 @@ func grant_upgrade(id: StringName) -> void:
 		stacked_upgrades[id] = mini(stacked_upgrades.get(id, 0) + 1, STACKED_UPGRADES[id].prices.size())
 		return
 	if TRAVERSAL_UPGRADES.has(id):
+		if id == &"war_horse" and (level_number < 23 or not traversal_upgrades.has(&"birthday_pony")):
+			return
 		traversal_upgrades[id] = true
+		if id == &"propeller_hat":
+			port.propeller_hat_equipped = true
 		if id == &"helmet":
 			port.helmet_equipped = true
 		if id == &"ice_skates":
@@ -3813,6 +3822,7 @@ func reset_after_death() -> void :
 	void_shields = 0
 	traversal_upgrades.clear()
 	port.jet_boosters_equipped = false
+	port.propeller_hat_equipped = false
 	port.spring_step_equipped = false
 	port.helmet_equipped = false
 	port.ice_skates_equipped = false
@@ -4197,6 +4207,7 @@ func spawn_springer(near: Vector3, size_multiplier: float) -> void:
 	enemy.spot_points = spots.keys()
 	enemy.tile_survives = geometry.tile_survives
 	enemy.resonating = normal_stacks.has(&"resonating_shockwaves")
+	enemy.trih_target_picker = pick_war_horse_target.bind(enemy)
 	if traversal and traversal.seahorse:
 		enemy.mine_target_picker = traversal.reserve_seahorse_mine.bind(geometry.tile_survives)
 		enemy.release_mine = traversal.release_seahorse_mine
@@ -4206,11 +4217,68 @@ func spawn_springer(near: Vector3, size_multiplier: float) -> void:
 	springers.append(enemy)
 
 
+# Prefer the closest live, unclaimed Tripmine with a safe Springer-sized landing.
+func pick_war_horse_target(origin: Vector3, horizon: float, enemy: SPRINGER) -> Dictionary:
+	if not traversal_upgrades.has(&"war_horse"):
+		return {}
+	var best := {}
+	var nearest := WAR_HORSE_RANGE * WAR_HORSE_RANGE
+	var reserved := {}
+	for other in springers:
+		if other != enemy and is_instance_valid(other.trih_target):
+			reserved[other.trih_target] = true
+	var space := get_world_3d().direct_space_state
+	var bounds: AABB = SPRINGER.MODEL.get_aabb()
+	var fit := SPRINGER.MODEL_SCALE * enemy.body_scale
+	var shape := BoxShape3D.new()
+	shape.size = bounds.size * fit
+	var clearance := PhysicsShapeQueryParameters3D.new()
+	clearance.shape = shape
+	clearance.collision_mask = 1
+	for mine: Node3D in geometry.trihs:
+		if not is_instance_valid(mine) or mine.is_queued_for_deletion() or reserved.has(mine):
+			continue
+		var center := mine.global_position
+		var distance := origin.distance_squared_to(center)
+		if distance >= nearest:
+			continue
+		var tile := mine.get_parent() as Node3D
+		if not geometry.tile_survives(tile, horizon):
+			continue
+		var ray := PhysicsRayQueryParameters3D.create(center + Vector3.UP * 0.03, center - Vector3.UP * 0.65, 1, [enemy.get_rid()])
+		var ground := space.intersect_ray(ray)
+		if ground.is_empty() or ground.normal.y <= 0.5 or not tile.is_ancestor_of(ground.collider):
+			continue
+		var point: Vector3 = ground.position
+		if point.is_equal_approx(origin):
+			continue
+		clearance.exclude = [ground.rid, enemy.get_rid()]
+		clearance.transform.origin = point + bounds.get_center() * fit + Vector3.UP * 0.02
+		if not space.intersect_shape(clearance, 1).is_empty():
+			continue
+		nearest = distance
+		best = {"mine": mine, "point": point, "tile": tile}
+	return best
+
+
+func replenish_propeller_hat() -> void:
+	if not traversal_upgrades.has(&"propeller_hat"):
+		return
+	port.air_jumps = port.max_air_jumps
+	if selected_class == "Booster":
+		port.boost_ready = true
+
+
 func update_springers(delta: float, probes: PackedVector3Array, waist: Vector3, parts: PackedInt32Array) -> bool:
 	var duration := 1.5 if level_number >= PROGRESSION.STRONGER_FLESH else 1.0
 	for springer in springers:
 		var landed := springer.advance(delta)
 		if landed:
+			var trih: Node3D = springer.trih_target
+			springer.trih_target = null
+			if is_instance_valid(trih) and not trih.is_queued_for_deletion() and geometry.trihs.has(trih):
+				geometry.remove_trih(trih)
+				$SoundEffects.play_cue(&"trih_explosion")
 			if traversal_upgrades.has(&"birthday_pony"):
 				geometry.collect_on_tile(springer.landing_tile, springer.impact_contains)
 			var mine: Node3D = springer.mine_target
@@ -4232,6 +4300,7 @@ func update_springers(delta: float, probes: PackedVector3Array, waist: Vector3, 
 				end_run(&"springer_kill")
 				return true
 		for wave in springer.advance_waves(delta, probes):
+			replenish_propeller_hat()
 			var takes_debuff := not has_local_panic() or debuff_contact_matches(probes, parts, SPRINGER.wave_contains.bind(wave))
 			if springer.resonating and takes_debuff:
 				apply_hazard_overtuning(15.0)
@@ -4437,6 +4506,7 @@ func update_level(delta: float) -> void :
 				incoming_velocity.y = maxf(incoming_velocity.y, -25.0)
 				port.reset_motion()
 				rig.velocity = incoming_velocity + Vector3.UP * BELL.LAUNCH_SPEED
+				replenish_propeller_hat()
 				geometry.collect_in_bounds(bell.gift_bounds())
 	if more_ringing:
 		for bell in bells:
@@ -4494,6 +4564,7 @@ func apply_gong_shockwave(origin: Vector3, bell: Node3D) -> void :
 			var incoming:= rig.velocity
 			port.reset_motion()
 			rig.velocity = incoming + direction * BELL.GONG_PUSH_SPEED
+			replenish_propeller_hat()
 			port.hand_release_time = 0.12
 
 
@@ -4772,7 +4843,7 @@ func refresh_wrists() -> void :
 
 func on_air_jump_used(charges_before: int) -> void :
 	airborne_ability_used = true
-	if charges_before == 1 and booster_upgrades.has(&"pocket_bell"):
+	if (charges_before == 1 or (port.bonked and port.propeller_hat_equipped)) and booster_upgrades.has(&"pocket_bell"):
 		flash_bell_ring(0.25)
 
 
