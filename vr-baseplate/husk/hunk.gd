@@ -203,6 +203,22 @@ func collect(velocity: Vector3) -> void:
 	rag_velocity = velocity
 
 func begin_crush(game) -> void:
+	if game.shield_blocks_hit():
+		stop_theme()
+		if is_instance_valid(cue):
+			cue.queue_free()
+		var impact_audio := voice(DEATH)
+		impact_audio.play(maxf(0.0, DEATH.get_length() - 8.0))
+		if is_instance_valid(game.grindrails):
+			game.grindrails.detach()
+		game.port.reset_motion()
+		game.rig.velocity = Vector3.UP * 50.0 - game.head.global_basis.z.normalized() * 10.0
+		crushing = false
+		state = State.WAIT
+		hunk.hide()
+		glow.hide()
+		present_meter()
+		return
 	state = State.CRUSH
 	crushing = true
 	crush_elapsed = 0.0
