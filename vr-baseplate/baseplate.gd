@@ -559,6 +559,9 @@ func _physics_process(delta: float) -> void :
 		height_calibrated = true
 		menu_panel.hide()
 		place_player(geometry.get_node("Spawn").global_position if in_level else Vector3.ZERO)
+	if is_instance_valid(oblivion) and oblivion.killing:
+		oblivion.advance_death(delta, self)
+		return
 	if check_spawn_hands:
 		clear_spawn_hand_overlap()
 	if bell_death_elapsed >= 0.0:
@@ -1148,6 +1151,8 @@ func convert_temporary_curse(id: StringName, live := false) -> void:
 
 func greater_pool(ignore_level := false, defer_enemy_requirement := false) -> Array[Dictionary]:
 	var offers: Array[Dictionary] = []
+	if not greater_owned.has(&"oblivion"):
+		offers.append({"id": &"oblivion", "title": "Oblivion", "detail": "The Convergence punishes exposure to the void", "icon": preload("res://oblivion/icon.png")})
 	if not greater_owned.has(&"destroyer") and (defer_enemy_requirement or enemy_counts[&"husk"] > 0):
 		offers.append({"id": &"destroyer", "title": "Destroyer", "requires_enemy": &"husk", "detail": "Up to 20 nearest Husks lock on and fire every 8 s", "icon": preload("res://icons/Destroyer.png")})
 	if level_number >= 15 and not greater_owned.has(&"tantrum") and (defer_enemy_requirement or enemy_counts[&"baby"] > 0):
@@ -1756,6 +1761,9 @@ func enter_level() -> void :
 
 
 func apply_greater(id: StringName) -> void:
+	if id == &"oblivion":
+		greater_owned[id] = true
+		return
 	if id == &"destroyer" and enemy_counts[&"husk"] > 0:
 		greater_owned[id] = true
 		return
@@ -3360,6 +3368,7 @@ func update_progression_notice(delta: float) -> void:
 
 
 func discard_geometry() -> void :
+	clear_oblivion()
 	port.clear_spring_step_pickup()
 	temporary_enemy_counts.clear()
 	burnout_effects.fill(0)
@@ -3706,6 +3715,8 @@ func step_bell_death(delta: float) -> void :
 func end_run(death_cue: StringName, bell_death:= false, operator_flash:= false) -> void :
 	if death_black_remaining > 0.0:
 		return
+	if is_instance_valid(oblivion):
+		oblivion.hide_effects(self)
 	if not bell_death:
 		start_death_audio(death_cue)
 	fire_status.set_active(false)
@@ -4329,6 +4340,13 @@ func update_springers(delta: float, probes: PackedVector3Array, waist: Vector3, 
 
 
 func update_level(delta: float) -> void :
+	if greater_owned.has(&"oblivion"):
+		if not is_instance_valid(oblivion):
+			oblivion = OBLIVION.new()
+			add_child(oblivion)
+			oblivion.setup(self)
+		if oblivion.advance(delta, self):
+			return
 	advance_shield_buffs(delta)
 	var fire_speed: float = 0.3 * burnout_effects[0] if fire_status.active else 0.0
 	var flesh_slow: float = 0.1 * burnout_effects[1] if infection and infection.severity > 0 else 0.0
@@ -5017,6 +5035,8 @@ func update_overtuned(enabled: bool) -> void :
 		$SoundEffects.play_cue(&"overtuned_clear")
 
 
+const OBLIVION := preload("res://oblivion/convergence.gd")
+var oblivion: OBLIVION
 var player_sky: MeshInstance3D
 
 
@@ -5036,16 +5056,10 @@ func make_environment() -> void :
 	player_sky.mesh = preload("res://models/environment/skybox.obj")
 	player_sky.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	player_sky.ignore_occlusion_culling = true
-	for index in player_sky.mesh.get_surface_count():
-		var original := player_sky.mesh.surface_get_material(index) as StandardMaterial3D
-		var surface := ShaderMaterial.new()
-		surface.shader = preload("res://models/environment/player_sky.gdshader")
-		surface.set_shader_parameter("shell_color", original.albedo_color)
-		if original.albedo_texture:
-			surface.set_shader_parameter("textured", true)
-			surface.set_shader_parameter("sky_texture", original.albedo_texture)
-		surface.render_priority = -100 if not original.albedo_texture else -99
-		player_sky.set_surface_override_material(index, surface)
+	var sky_material := ShaderMaterial.new()
+	sky_material.shader = preload("res://models/environment/player_sky.gdshader")
+	sky_material.render_priority = -100
+	player_sky.material_override = sky_material
 	add_child(player_sky)
 	player_sky.global_position = head.global_position
 
@@ -5093,3 +5107,10 @@ func box(size: Vector3, center: Vector3, surface: StandardMaterial3D) -> void :
 	instance.material_override = surface
 	instance.position = center
 	geometry.add_child(instance)
+
+
+func clear_oblivion() -> void:
+	if is_instance_valid(oblivion):
+		oblivion.hide_effects(self)
+		oblivion.queue_free()
+		oblivion = null
