@@ -164,7 +164,8 @@ func advance(delta: float, game, trail) -> void:
 			pose(trail.pair_at(trail.clock-follow_delay))
 		var threshold := minf(30.0,5.0+elapsed)
 		for i in 2:
-			if not game.hand_visuals[i].visible or velocities[i].length() < threshold:
+			# Locomotion contributes a quarter of player speed to punch strength.
+			if not game.hand_visuals[i].visible or velocities[i].length() + game.rig.velocity.length() * 0.25 < threshold:
 				continue
 			var point: Vector3 = game.hand_visuals[i].global_position
 			var local := hunk.to_local(point)
