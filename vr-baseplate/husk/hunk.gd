@@ -15,6 +15,11 @@ var limit := 25.0
 var immunity := 0.0
 var crushing := false
 var shielded_crush := false
+var crush_hands: Array[int] = []
+var crush_hand_count := 0
+const PIN_SECONDS := 1.0
+const HAND_INTERVAL := 2.0
+const HAND_CRUSH_SECONDS := 0.5
 var crush_elapsed := 0.0
 var crush_origin := Vector3.ZERO
 var crush_destination := Vector3.ZERO
@@ -236,9 +241,18 @@ func begin_crush(game) -> void:
 	game.port.reset_motion()
 	game.rig.velocity = Vector3.ZERO
 	shielded_crush = game.shield_blocks_hit()
-	if game.traversal_upgrades.has(&"nano_fiber"):
-		for i in 2:
-			game.shield_blocks_hit(i)
+	crush_hands.clear()
+	crush_hand_count = 0
+	var split: bool = game.traversal_upgrades.has(&"nano_fiber")
+	var tolerate: bool = game.traversal_upgrades.has(&"high_pain_tolerance")
+	for i in 2:
+		if game.port.lost_hands[i]:
+			continue
+		var protected_hand: bool = game.shield_blocks_hit(i) if split else shielded_crush
+		if not protected_hand and (not shielded_crush or tolerate):
+			crush_hands.append(i)
+	crush_hands.shuffle()
+	crush_hand_count = crush_hands.size()
 	if not shielded_crush:
 		game.start_death_audio(&"")
 		death_audio = voice(DEATH)
@@ -246,12 +260,20 @@ func begin_crush(game) -> void:
 func advance_crush(delta: float, game) -> void:
 	crush_elapsed += delta
 	game.rig.velocity = Vector3.ZERO
-	var progress := clampf(crush_elapsed/1.0,0.0,1.0)
+	var progress := clampf(crush_elapsed/PIN_SECONDS,0.0,1.0)
 	game.rig.global_position = crush_origin.lerp(crush_destination,progress*progress)
 	hunk.global_position = game.head.global_position
 	glow.global_position = hunk.global_position
+	# Start each removal two seconds after the previous one, once pinned.
+	var performed := crush_hand_count - crush_hands.size()
+	while not crush_hands.is_empty() and crush_elapsed >= PIN_SECONDS + HAND_INTERVAL * (performed + 1):
+		var index: int = crush_hands.pop_front()
+		if not game.port.lost_hands[index]:
+			animate_hand_crush(game, index)
+		performed += 1
 	if shielded_crush:
-		if progress >= 1.0:
+		var release_at := PIN_SECONDS + HAND_INTERVAL * crush_hand_count + (HAND_CRUSH_SECONDS if crush_hand_count > 0 else 0.0)
+		if crush_elapsed >= release_at:
 			var impact_audio := voice(DEATH)
 			impact_audio.play(maxf(0.0, DEATH.get_length() - 8.0))
 			game.port.reset_motion()
@@ -279,3 +301,26 @@ func _exit_tree() -> void:
 	for node in [meter_back,meter_front]:
 		if is_instance_valid(node):
 			node.queue_free()
+
+
+# The player hands are abstract game meshes; animate a detached copy without
+# altering the tracking rig or the original mesh resource.
+func animate_hand_crush(game, index: int) -> void:
+	var hand: MeshInstance3D = game.hand_visuals[index]
+	var prop := MeshInstance3D.new()
+	prop.mesh = hand.mesh
+	prop.material_override = hand.material_override
+	prop.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(prop)
+	prop.top_level = true
+	prop.global_transform = hand.global_transform
+	var start := prop.global_position
+	var target := hunk.global_position + Vector3.DOWN * 0.25
+	var original_scale := prop.scale
+	game.lose_hand(index, &"hunk", Vector3.ZERO, null)
+	var animation := create_tween()
+	animation.set_process_mode(Tween.TWEEN_PROCESS_PHYSICS)
+	animation.tween_property(prop, "global_position", target, 0.28).set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_IN)
+	animation.tween_property(prop, "scale", original_scale * Vector3(1.25, 0.03, 1.25), 0.12)
+	animation.tween_property(prop, "scale", Vector3.ZERO, 0.1)
+	animation.tween_callback(prop.queue_free)
