@@ -307,6 +307,8 @@ const ENEMY_CAP:= 4
 const RANDOM_ENEMY_CAP:= 45
 const HUSK:= preload("res://husk/trail.gd")
 var husk: HUSK
+const HUNK := preload("res://husk/hunk.gd")
+var hunk: HUNK
 var husk_curses:= {}
 var enemy_counts:= {&"bell": 0, &"mart": 0, &"telefragger": 0, &"flesh": 0, &"husk": 0, &"operator": 0, &"kolona": 0, &"cadence": 0, &"springer": 0, &"icbm": 0, &"baby": 0, &"guardian": 0, &"void_baby": 0, &"void_icbm": 0, &"void_guardian": 0, &"sigil": 0, &"random": 0}
 var more_ringing:= false
@@ -562,6 +564,9 @@ func _physics_process(delta: float) -> void :
 		place_player(geometry.get_node("Spawn").global_position if in_level else Vector3.ZERO)
 	if is_instance_valid(oblivion) and oblivion.killing:
 		oblivion.advance_death(delta, self)
+		return
+	if is_instance_valid(hunk) and hunk.crushing:
+		hunk.advance_crush(delta, self)
 		return
 	if check_spawn_hands:
 		clear_spawn_hand_overlap()
@@ -1152,6 +1157,8 @@ func convert_temporary_curse(id: StringName, live := false) -> void:
 
 func greater_pool(ignore_level := false, defer_enemy_requirement := false) -> Array[Dictionary]:
 	var offers: Array[Dictionary] = []
+	if level_number >= 10 and enemy_counts[&"husk"] >= 2 and not greater_owned.has(&"ouroboros"):
+		offers.append({"id": &"ouroboros", "title": "Ouroboros", "detail": "Requires 2 permanent Husks · Punch the Hunk before it enrages", "icon": preload("res://husk/Ouroboros.png")})
 	if not greater_owned.has(&"joined_symphony") and (defer_enemy_requirement or (enemy_counts[&"cadence"] > 0 and enemy_counts[&"bell"] > 0)):
 		offers.append({"id": &"joined_symphony", "title": "Joined Symphony", "requires_enemy": &"cadence", "detail": "Requires Bell · Ring chained Bells to collect instruments automatically", "icon": preload("res://cadence/JoinedSymphony.png")})
 	if level_number > 15 and not greater_owned.has(&"hollow_tiles") and (defer_enemy_requirement or enemy_counts[&"icbm"] > 0):
@@ -1771,6 +1778,9 @@ func enter_level() -> void :
 
 
 func apply_greater(id: StringName) -> void:
+	if id == &"ouroboros" and level_number >= 10 and enemy_counts[&"husk"] >= 2:
+		greater_owned[id] = true
+		return
 	if id == &"joined_symphony" and enemy_counts[&"cadence"] > 0 and enemy_counts[&"bell"] > 0:
 		greater_owned[id] = true
 		return
@@ -3392,6 +3402,9 @@ func update_progression_notice(delta: float) -> void:
 
 
 func discard_geometry() -> void :
+	if is_instance_valid(hunk):
+		hunk.queue_free()
+		hunk = null
 	clear_oblivion()
 	port.clear_spring_step_pickup()
 	temporary_enemy_counts.clear()
@@ -4470,7 +4483,16 @@ func update_level(delta: float) -> void :
 	if husk:
 		husk.destroyer_enabled = greater_owned.has(&"destroyer")
 		var contacts := {}
-		if husk.advance(delta, head.global_position, hand_visuals[0].global_position, hand_visuals[1].global_position, probes, contacts) and damage_is_lethal(contacts, parts):
+		var husk_hit: bool = husk.advance(delta, head.global_position, hand_visuals[0].global_position, hand_visuals[1].global_position, probes, contacts)
+		if greater_owned.has(&"ouroboros"):
+			if not is_instance_valid(hunk):
+				hunk = HUNK.new()
+				geometry.add_child(hunk)
+				hunk.setup(self)
+			hunk.advance(delta, self, husk)
+			if hunk.crushing:
+				return
+		if husk_hit and (not is_instance_valid(hunk) or hunk.immunity <= 0.0) and damage_is_lethal(contacts, parts):
 			end_run(&"husk_death")
 			return
 	update_spawn_pad(delta)

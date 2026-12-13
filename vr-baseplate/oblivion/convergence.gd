@@ -172,6 +172,8 @@ func covered(game, point: Vector3) -> bool:
 
 
 func present(game, exposed: bool) -> void:
+	var shift: bool = is_instance_valid(game.hunk) and game.hunk.meter_active()
+	meter_back.position.x = move_toward(meter_back.position.x, 0.13 if shift else -0.13, 2.6 * get_physics_process_delta_time())
 	meter_back.visible = active or meter > 0.0
 	meter_front.visible = meter_back.visible and meter > 0.0
 	var size := METER_FULL.get_size()
