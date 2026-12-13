@@ -14,6 +14,7 @@ var elapsed := 0.0
 var limit := 25.0
 var immunity := 0.0
 var crushing := false
+var shielded_crush := false
 var crush_elapsed := 0.0
 var crush_origin := Vector3.ZERO
 var crush_destination := Vector3.ZERO
@@ -203,22 +204,6 @@ func collect(velocity: Vector3) -> void:
 	rag_velocity = velocity
 
 func begin_crush(game) -> void:
-	if game.shield_blocks_hit():
-		stop_theme()
-		if is_instance_valid(cue):
-			cue.queue_free()
-		var impact_audio := voice(DEATH)
-		impact_audio.play(maxf(0.0, DEATH.get_length() - 8.0))
-		if is_instance_valid(game.grindrails):
-			game.grindrails.detach()
-		game.port.reset_motion()
-		game.rig.velocity = Vector3.UP * 50.0 - game.head.global_basis.z.normalized() * 10.0
-		crushing = false
-		state = State.WAIT
-		hunk.hide()
-		glow.hide()
-		present_meter()
-		return
 	state = State.CRUSH
 	crushing = true
 	crush_elapsed = 0.0
@@ -250,8 +235,13 @@ func begin_crush(game) -> void:
 					crush_destination = crush_origin + hit.position-feet
 	game.port.reset_motion()
 	game.rig.velocity = Vector3.ZERO
-	game.start_death_audio(&"")
-	death_audio = voice(DEATH)
+	shielded_crush = game.shield_blocks_hit()
+	if game.traversal_upgrades.has(&"nano_fiber"):
+		for i in 2:
+			game.shield_blocks_hit(i)
+	if not shielded_crush:
+		game.start_death_audio(&"")
+		death_audio = voice(DEATH)
 
 func advance_crush(delta: float, game) -> void:
 	crush_elapsed += delta
@@ -260,6 +250,19 @@ func advance_crush(delta: float, game) -> void:
 	game.rig.global_position = crush_origin.lerp(crush_destination,progress*progress)
 	hunk.global_position = game.head.global_position
 	glow.global_position = hunk.global_position
+	if shielded_crush:
+		if progress >= 1.0:
+			var impact_audio := voice(DEATH)
+			impact_audio.play(maxf(0.0, DEATH.get_length() - 8.0))
+			game.port.reset_motion()
+			game.rig.velocity = Vector3.UP * 50.0 - game.head.global_basis.z.normalized() * 10.0
+			crushing = false
+			shielded_crush = false
+			state = State.WAIT
+			hunk.hide()
+			glow.hide()
+			present_meter()
+		return
 	var impact := maxf(0.0,DEATH.get_length()-8.0)
 	if crush_elapsed >= impact:
 		game.death_quad.material_override.set_shader_parameter("operator_flash",0.0)
