@@ -629,6 +629,14 @@ func _physics_process(delta: float) -> void :
 	if menu_edge and debug_grid.active():
 		debug_grid.close_group()
 		menu_edge = false
+	# Closing the menu while the first-use warning is pending acts as a
+	# downward scroll instead, ensuring the warning receives focus.
+	if menu_edge and menu_panel.visible and tactile_warning_pending and tactilesensitive_mode == 1 and not debug_grid.active():
+		menu_row = 2
+		classes_open = false
+		menu_axis_held = 0
+		update_player_menu(Vector2(0.0, -1.0), false)
+		menu_edge = false
 	if menu_edge:
 		menu_panel.visible = not menu_panel.visible
 		if menu_panel.visible:
