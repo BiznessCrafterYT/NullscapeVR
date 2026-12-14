@@ -2213,7 +2213,7 @@ func clear_temporary_curses() -> void:
 	update_hoarding_yield()
 
 
-func sync_live_curse_state(old_savory: int) -> void:
+func sync_live_curse_state(old_savory: int, preserve_generation := false) -> void:
 	port.gravity_scale = burnout_gravity()
 	golden_multiplier += savory_yield(savory_since) - savory_yield(old_savory)
 	var fragile := normal_stacks.has(&"fragile_gihs")
@@ -2221,9 +2221,10 @@ func sync_live_curse_state(old_savory: int) -> void:
 	golden_multiplier += (0.75 if fragile else 0.0) + (0.25 if lap else 0.0) \
 		- (0.75 if geometry.fragile_gihs else 0.0) - (0.25 if geometry.lap_two else 0.0)
 	geometry.update_live_collapse_curses(fragile, lap)
-	geometry.set_live_scattered(normal_stacks.has(&"scattered_gihs"))
-	geometry.update_live_trihs((1 << more_trihs) if level_number >= PROGRESSION.TRIPMINES else 0, 1.0 + 0.3 * normal_stacks.get(&"bigger_trihs", 0))
-	geometry.update_live_beacon_mirage(normal_stacks.has(&"beacon_mirage"))
+	if not preserve_generation:
+		geometry.set_live_scattered(normal_stacks.has(&"scattered_gihs"))
+		geometry.update_live_trihs((1 << more_trihs) if level_number >= PROGRESSION.TRIPMINES else 0, 1.0 + 0.3 * normal_stacks.get(&"bigger_trihs", 0))
+		geometry.update_live_beacon_mirage(normal_stacks.has(&"beacon_mirage"))
 	if infection:
 		infection.tile_spread_multiplier = 1.0 + 2.0 * normal_stacks.get(&"bloodier_meat", 0)
 		infection.airborne_flesh = normal_stacks.has(&"airborne_flesh")
@@ -5270,10 +5271,13 @@ func spawn_water_mart(at: Vector3, kind: int) -> void:
 # Debug edits are run-local and applied before generating the next level.
 # This avoids deleting a live Cadence's instruments, collapsing geometry,
 # or invalidating traversal anchors in the middle of a physics update.
-func debug_queue_edit(category: StringName, id: StringName, delta: int) -> void:
-	if delta < 0 and debug_display_count(category, id) <= 0:
+func debug_queue_edit(category: StringName, id: StringName, delta: int, force := false) -> void:
+	var count := debug_display_count(category, id)
+	if delta < 0 and count <= 0:
 		return
-	debug_edits.append({"category": category, "id": id, "delta": delta})
+	if delta > 0 and not force and count >= debug_stack_cap(category, id):
+		return
+	debug_edits.append({"category": category, "id": id, "delta": delta, "force": force})
 
 
 func debug_display_count(category: StringName, id: StringName) -> int:
@@ -5354,24 +5358,32 @@ func debug_apply_edits() -> void:
 			&"enemy":
 				if enemy_counts.has(id):
 					enemy_counts[id] = maxi(0, int(enemy_counts[id]) + delta)
-					if id in [&"operator", &"void_icbm", &"cadence"]:
-						enemy_counts[id] = mini(1, enemy_counts[id])
+					if not edit.get("force", false) and delta > 0:
+						enemy_counts[id] = mini(debug_stack_cap(&"enemy", id), enemy_counts[id])
 			&"curse":
-				debug_edit_curse(id, delta)
+				debug_edit_curse(id, delta, edit.get("force", false))
 			&"greater":
 				debug_edit_greater(id, delta)
 			&"delusion":
 				debug_edit_delusion(id, delta)
 			&"upgrade":
-				debug_edit_upgrade(id, delta)
+				debug_edit_upgrade(id, delta, edit.get("force", false))
 	debug_edits.clear()
 	golden_multiplier = float(INITIAL_GOLDEN_MULTIPLIER) + business_stacks * 0.25
 	apply_jump_upgrades()
 
 
-func debug_edit_curse(id: StringName, delta: int) -> void:
+func debug_edit_curse(id: StringName, delta: int, force := false) -> void:
 	var old := int(permanent_curses.get(id, {}).get("stacks", 0))
 	if delta > 0:
+		if not force and old >= debug_stack_cap(&"curse", id):
+			return
+		if force:
+			var offer: Dictionary = permanent_curses.get(id, {"id": id, "title": String(id).capitalize()})
+			offer.stacks = old + 1
+			permanent_curses[id] = offer
+			debug_apply_curse_stack(id)
+			return
 		# Debug selection bypasses the shop's level/ownership availability.
 		# Keep mutually exclusive normal curse mechanics consistent.
 		if id == &"fragile_gihs" or id == &"lap_two":
@@ -5390,7 +5402,7 @@ func debug_edit_curse(id: StringName, delta: int) -> void:
 			offer.stacks = remaining
 			permanent_curses[id] = offer
 			for i in remaining:
-				apply_curse(id)
+				debug_apply_curse_stack(id)
 
 
 func debug_edit_greater(id: StringName, delta: int) -> void:
@@ -5441,8 +5453,28 @@ func debug_edit_delusion(id: StringName, delta: int) -> void:
 			&"desire": desire_curses_pending = 0
 
 
-func debug_edit_upgrade(id: StringName, delta: int) -> void:
+func debug_edit_upgrade(id: StringName, delta: int, force := false) -> void:
 	var count := debug_owned_count(&"upgrade", id)
+	if delta > 0 and force:
+		if STACKED_UPGRADES.has(id):
+			stacked_upgrades[id] = count + 1
+			return
+		if MOVEMENT_UPGRADES.has(id):
+			movement_upgrade_stacks[id] = count + 1
+			return
+		match id:
+			&"paycheck":
+				paycheck_stacks += 1
+				return
+			&"business":
+				business_stacks += 1
+				return
+			&"gift_magnet":
+				gift_magnet_stacks += 1
+				return
+			&"barrier":
+				barrier_stacks += 1
+				return
 	if delta > 0:
 		if STACKED_UPGRADES.has(id):
 			grant_upgrade(id)
@@ -5523,9 +5555,26 @@ func debug_temporary_curse_count(id: StringName) -> int:
 func debug_add_temporary_curse(id: StringName, duration: int) -> void:
 	if duration <= 0:
 		return
-	# Generation-sensitive curses must be installed before the map is built.
-	var start := level_number + (1 if in_level else 0)
+	var start := level_number
 	debug_temporary_curses.append({"id": id, "start_level": start, "end_level": start + duration})
+	if in_level and not level_starting and death_black_remaining <= 0.0 and is_instance_valid(geometry):
+		save_permanent_curse_state()
+		var old_savory := savory_since
+		var previous_marts: int = normal_stacks.get(&"bigger_marts", 0)
+		debug_apply_curse_stack(id)
+		sync_live_curse_state(old_savory, true)
+		if id == &"bigger_marts" and normal_stacks.get(id, 0) > previous_marts:
+			spawn_enemy(&"mart", spawn_point(randi_range(0, 7)))
+		elif id == &"red_marts":
+			for mart in marts:
+				if mart.water_kind == 0:
+					spawn_red_mart(mart.position)
+		elif id == &"nothing":
+			temporary_enemies(mini(8, floori(level_number / 5.0)))
+		elif id == &"encore" and geometry.golden_phase and not geometry.beacon_open:
+			begin_cadence_encore()
+		update_hoarding_yield()
+		append_altar_curse_notice(PackedStringArray(["Debug %s (%d)" % [String(id).capitalize(), duration]]))
 
 
 func debug_apply_temporary_curses() -> void:
@@ -5536,14 +5585,52 @@ func debug_apply_temporary_curses() -> void:
 			continue
 		save_permanent_curse_state()
 		var id: StringName = entry.id
-		if id in [&"fragile_gihs", &"lap_two"]:
-			normal_stacks.erase(&"lap_two" if id == &"fragile_gihs" else &"fragile_gihs")
-			normal_stacks[id] = 1
-		else:
-			apply_curse(id)
+		debug_apply_curse_stack(id)
 		names.append("%s (%d)" % [String(id).capitalize(), int(entry.end_level) - level_number])
 	if not names.is_empty():
 		if not temporary_curse_bar.text.is_empty():
 			temporary_curse_bar.text += "\n"
 		temporary_curse_bar.text += "Debug   " + "  •  ".join(names)
 		temporary_curse_bar.show()
+
+# Bypass acquisition caps, not the semantics of inherently boolean effects.
+func debug_apply_curse_stack(id: StringName) -> void:
+	var old: int = normal_stacks.get(id, 0)
+	var old_trihs := more_trihs
+	apply_curse(id)
+	if id in [&"fragile_gihs", &"lap_two"]:
+		normal_stacks.erase(&"lap_two" if id == &"fragile_gihs" else &"fragile_gihs")
+	if id == &"more_trihs":
+		more_trihs = old_trihs + 1
+	normal_stacks[id] = old + 1
+
+
+func debug_stack_cap(category: StringName, id: StringName) -> int:
+	match category:
+		&"enemy":
+			if id == &"random":
+				return RANDOM_ENEMY_CAP
+			for row in available_enemies(true, true, true):
+				if row.id == id:
+					return int(row.cap)
+			if id == &"void_guardian":
+				return 3
+			if id in [&"operator", &"cadence", &"void_icbm", &"kolona"]:
+				return 1
+			return 2
+		&"curse":
+			if id == &"bigger_marts":
+				return 2 if &"hoarding" in owned_delusions else 2147483647
+			if id == &"more_trihs":
+				return 2
+			return curse_stack_cap(id, 2 if id in [&"bigger_blast", &"minefield"] else 1)
+		&"upgrade":
+			if STACKED_UPGRADES.has(id):
+				return STACKED_UPGRADES[id].prices.size()
+			if MOVEMENT_UPGRADES.has(id):
+				return int(MOVEMENT_UPGRADES[id].cap)
+			match id:
+				&"paycheck": return 5
+				&"business", &"barrier": return 2
+				&"gift_magnet": return 3
+	return 1

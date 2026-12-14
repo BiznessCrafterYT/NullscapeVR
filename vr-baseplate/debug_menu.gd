@@ -29,6 +29,9 @@ var primary_surface: SubViewport
 var saved_modulate := Color.WHITE
 var saved_outline := Color.BLACK
 var a_latch := false
+var a_hold_started := -1
+var a_hold_cursor := -1
+var a_hold_fired := false
 var b_latch := false
 var x_latch := false
 var y_latch := false
@@ -122,6 +125,9 @@ func active() -> bool:
 	return category >= 0
 
 func open_group(index: int) -> void:
+	a_hold_started = -1
+	a_hold_cursor = -1
+	a_hold_fired = false
 	category = index
 	cursor = 0
 	pending_y = 0
@@ -177,6 +183,7 @@ func step(stick: Vector2, a: bool, b: bool, x: bool, y: bool) -> void:
 	if not active():
 		return
 	var ae := a and not a_latch
+	var ar := not a and a_latch
 	var be := b and not b_latch
 	var xe := x and not x_latch
 	var ye := y and not y_latch
@@ -201,9 +208,23 @@ func step(stick: Vector2, a: bool, b: bool, x: bool, y: bool) -> void:
 	if rows.is_empty():
 		return
 	var id: StringName = rows[cursor].id
-	if ae or xe:
+	if ae:
 		commit_batch()
-		game.debug_queue_edit(StringName(KEYS[category]), id, 1 if ae else -1)
+		a_hold_started = Time.get_ticks_msec()
+		a_hold_cursor = cursor
+		a_hold_fired = false
+	if a_hold_cursor != cursor:
+		a_hold_started = -1
+	if a and a_hold_started >= 0 and not a_hold_fired and Time.get_ticks_msec() - a_hold_started >= 1000:
+		game.debug_queue_edit(StringName(KEYS[category]), id, 1, true)
+		a_hold_fired = true
+	if ar:
+		if a_hold_started >= 0 and not a_hold_fired:
+			game.debug_queue_edit(StringName(KEYS[category]), id, 1)
+		a_hold_started = -1
+	if xe:
+		commit_batch()
+		game.debug_queue_edit(StringName(KEYS[category]), id, -1)
 	if ye and category in [0, 1]:
 		pending_y += 1
 	refresh()
@@ -247,5 +268,5 @@ func refresh() -> void:
 		detail_label.text = rows[cursor].title
 		if pending_y > 0:
 			detail_label.text += "  ·  1 temporary %s for %d level(s)" % ["enemy" if category == 0 else "curse", pending_y]
-	help_label.text = "A +1 permanent   X −1 permanent   B Back\n" + ("Y +1 level to current temporary batch · Move to commit" if category in [0, 1] else "Permanent edits apply when the next level generates")
+	help_label.text = "A +1 / hold 1s force   X −1   B Back\n" + ("Y +1 level to current temporary batch · Move to commit" if category in [0, 1] else "Permanent edits apply when the next level generates")
 	surface.render_target_update_mode = SubViewport.UPDATE_ONCE
