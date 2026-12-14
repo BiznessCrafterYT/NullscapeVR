@@ -4,6 +4,8 @@ const DANCE_RANGE := 3.0
 const BASE_RADIUS := 0.35 * 0.8
 const TURN_RATE := 0.55 * 1.75 * 1.5
 const TURN_BONUS_PER_SIZE := 0.1
+var water_kind := 0
+var water_inside := false
 var bigger_stacks := 0
 var body_scale := 1.0
 var size := 1.0
@@ -20,6 +22,9 @@ var bubble := MeshInstance3D.new()
 var merge_sound := AudioStreamPlayer3D.new()
 
 func _ready() -> void:
+	if water_kind != 0:
+		setup_water()
+		return
 	sprite.sprite_frames = preload("res://mart/animations.tres")
 	sprite.scale = Vector3.ONE * size * size_factor()
 	sprite.pixel_size = BASE_RADIUS * 2.0 / 120.0
@@ -51,9 +56,14 @@ func _ready() -> void:
 	add_child(merge_sound)
 
 func radius() -> float:
+	if water_kind != 0:
+		return 3.0
 	return BASE_RADIUS * size * size_factor()
 
 func advance(delta: float, target: Vector3, grounded: bool, arms_up: bool, just_raised: bool) -> void:
+	if water_kind != 0:
+		global_position = global_position.move_toward(target, 2.5 * delta)
+		return
 	var offset := target - global_position
 	var can_dance := grounded and arms_up and offset.length() <= DANCE_RANGE + radius()
 	var next_dance := can_dance and (dancing or just_raised)
@@ -112,3 +122,35 @@ func update_loop() -> void:
 
 func _process(_delta: float) -> void:
 	preload("res://enemy_facing.gd").update(sprite)
+
+
+func setup_water() -> void:
+	var texture: Texture2D = preload("res://mart/water/blue.png") if water_kind > 0 else preload("res://mart/water/pink.png")
+	var frames := SpriteFrames.new()
+	frames.add_frame(&"default", texture)
+	sprite.sprite_frames = frames
+	sprite.pixel_size = 6.0 / float(texture.get_width())
+	sprite.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+	add_child(sprite)
+	sprite.play(&"default")
+	var sphere := SphereMesh.new()
+	sphere.radius = 9.0
+	sphere.height = 18.0
+	var material := StandardMaterial3D.new()
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	material.albedo_color = Color(0.12, 0.45, 1.0, 0.2) if water_kind > 0 else Color(1.0, 0.15, 0.55, 0.2)
+	sphere.material = material
+	bubble.mesh = sphere
+	bubble.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(bubble)
+	var ambience := AudioStreamPlayer3D.new()
+	var stream := preload("res://mart/water/Water_Planet_Ambience.ogg").duplicate() as AudioStreamOggVorbis
+	stream.loop = true
+	ambience.stream = stream
+	ambience.unit_size = 9.0
+	ambience.max_distance = 36.0
+	ambience.volume_db = -15.0
+	add_child(ambience)
+	ambience.play()

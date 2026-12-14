@@ -335,6 +335,8 @@ var lower_gravity:= false
 var higher_gravity:= false
 var telefraggers: Array[TELEFRAGGER] = []
 var marts: Array[MART] = []
+var water_gravity_remaining := 0.0
+var water_gravity_multiplier := 1.0
 var arms_up:= false
 const FIRE_HAZARDS := preload("res://fire_hazards.gd")
 var fire_hazards: FIRE_HAZARDS
@@ -617,7 +619,10 @@ func _physics_process(delta: float) -> void :
 	port.instrument_pull = Vector3.ZERO
 	for cadence in cadences:
 		port.instrument_pull += cadence.instrument_pull(head.global_position - Vector3.UP * body_depth * 0.5)
-	port.gravity_scale = burnout_gravity() * (0.75 if gravity_coil_active(abilities_enabled) else 1.0)
+	water_gravity_remaining = maxf(0.0, water_gravity_remaining - delta)
+	if water_gravity_remaining <= 0.0:
+		water_gravity_multiplier = 1.0
+	port.gravity_scale = burnout_gravity() * (0.75 if gravity_coil_active(abilities_enabled) else 1.0) * water_gravity_multiplier
 	port.flight_active_this_step = false
 	var flight_requested := not menu_panel.visible and left.get_float(&"trigger") >= 0.65 and hands[1].get_float(&"trigger") >= 0.65
 	if not step_grindrails(delta):
@@ -1157,6 +1162,8 @@ func convert_temporary_curse(id: StringName, live := false) -> void:
 
 func greater_pool(ignore_level := false, defer_enemy_requirement := false) -> Array[Dictionary]:
 	var offers: Array[Dictionary] = []
+	if level_number >= 20 and normal_stacks.has(&"bigger_marts") and not greater_owned.has(&"water_planet") and not greater_owned.has(&"mart_slide") and not normal_stacks.has(&"mart_slide"):
+		offers.append({"id": &"water_planet", "title": "Water Planet", "requires_enemy": &"mart", "detail": "Blue and Pink Marts alter gravity by 40% for 15 seconds", "icon": preload("res://mart/water/blue.png")})
 	if level_number >= 10 and enemy_counts[&"husk"] >= 2 and not greater_owned.has(&"ouroboros"):
 		offers.append({"id": &"ouroboros", "title": "Ouroboros", "detail": "Requires 2 permanent Husks · Punch the Hunk before it enrages", "icon": preload("res://husk/Ouroboros.png")})
 	if not greater_owned.has(&"joined_symphony") and (defer_enemy_requirement or (enemy_counts[&"cadence"] > 0 and enemy_counts[&"bell"] > 0)):
@@ -1528,6 +1535,8 @@ func play_shop_pick(kind: StringName) -> void :
 
 
 func cleanse_booster_debuffs() -> void :
+	water_gravity_remaining = 0.0
+	water_gravity_multiplier = 1.0
 	if cleanse_cooldown > 0.0 or not booster_upgrades.has(&"ninja_belt"):
 		return
 	if infection and infection.severity >= 2:
@@ -1778,6 +1787,11 @@ func enter_level() -> void :
 
 
 func apply_greater(id: StringName) -> void:
+	if id == &"mart_slide" and greater_owned.has(&"water_planet"):
+		return
+	if id == &"water_planet" and level_number >= 20 and normal_stacks.has(&"bigger_marts") and not greater_owned.has(&"mart_slide") and not normal_stacks.has(&"mart_slide"):
+		greater_owned[id] = true
+		return
 	if id == &"ouroboros" and level_number >= 10 and enemy_counts[&"husk"] >= 2:
 		greater_owned[id] = true
 		return
@@ -1808,6 +1822,8 @@ func apply_greater(id: StringName) -> void:
 
 
 func apply_curse(curse: StringName) -> void:
+	if curse == &"mart_slide" and greater_owned.has(&"water_planet"):
+		return
 	if curse in [&"run", &"barotrauma", &"minefield", &"concussive_blast", &"seahorse",
 		&"jumping_instruments", &"resonating_shockwaves", &"alluring_arrangement", &"encore",
 		&"leo", &"sagittarius", &"lost_embers", &"scorched_earth", &"incendiary_shrapnel", &"magic_missile",
@@ -2147,7 +2163,8 @@ func apply_live_curse(id: StringName) -> void:
 				begin_cadence_encore()
 		&"red_marts":
 			for mart in marts:
-				spawn_red_mart(mart.position)
+				if mart.water_kind == 0:
+					spawn_red_mart(mart.position)
 
 
 func clear_temporary_curses() -> void:
@@ -2198,6 +2215,8 @@ func sync_live_curse_state(old_savory: int) -> void:
 		bell.teleport_cooldown = BELL.ACTIVE_SECONDS * (0.75 if more_ringing else 1.0)
 		bell.set_mighty_gong(mighty_gong)
 	for mart in marts:
+		if mart.water_kind != 0:
+			continue
 		mart.bigger_stacks = mart_size_stacks()
 		mart.sprite.scale = Vector3.ONE * mart.size * mart.size_factor()
 		mart.bubble.scale = mart.sprite.scale
@@ -2524,6 +2543,9 @@ func spawn_level_enemies() -> void :
 		spawn_enemy(&"bell", Vector3.ZERO, stagger)
 	for i in mart_count:
 		spawn_enemy(&"mart", starts.pop_front())
+	if greater_owned.has(&"water_planet"):
+		for i in 3:
+			spawn_water_mart(spawn_point(randi_range(0, 7)), 1 if randf() < 0.5 else -1)
 
 
 	if normal_stacks.has(&"nothing"):
@@ -2713,6 +2735,10 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scal
 			bell.overtuned_changed.connect(update_overtuned)
 			bells.append(bell)
 		&"mart":
+			if greater_owned.has(&"water_planet"):
+				spawn_water_mart(at, 1)
+				spawn_water_mart(at + Vector3.RIGHT * 2.0, -1)
+				return
 			var mart:= MART.new()
 			mart.bigger_stacks = mart_size_stacks()
 			mart.position = at
@@ -3480,6 +3506,8 @@ func discard_geometry() -> void :
 	confidence_remaining = 0.0
 	red_marts.clear()
 	marts.clear()
+	water_gravity_remaining = 0.0
+	water_gravity_multiplier = 1.0
 	flesh_enemies.clear()
 	infection = null
 	sync_pickup_buffs()
@@ -3593,7 +3621,7 @@ func replace_mart_with_beacons(mart: MART, count: int) -> void:
 
 func beacon_mart_diameter() -> float:
 	var bigger_bonus := 1.5 if normal_stacks.has(&"bigger_marts") else 0.0
-	var water_bonus := 4.5 if normal_stacks.has(&"water_planet") else 0.0
+	var water_bonus := 4.5 if greater_owned.has(&"water_planet") else 0.0
 	return 3.0 + bigger_bonus + water_bonus
 
 
@@ -4547,6 +4575,13 @@ func update_level(delta: float) -> void :
 	if not marts.is_empty():
 		update_marts(delta, waist)
 		for mart in marts:
+			if mart.water_kind != 0:
+				var inside: bool = waist.distance_squared_to(mart.global_position) <= 81.0
+				if inside and not mart.water_inside and water_gravity_remaining <= 0.0 and not pickup_debuff_immunity() and body_panic_remaining <= 0.0:
+					water_gravity_multiplier = 1.4 if mart.water_kind > 0 else 0.6
+					water_gravity_remaining = 15.0
+				mart.water_inside = inside
+				continue
 			if damage_is_lethal(sphere_probe_hits(probes, mart.global_position, mart.radius()), parts, &"mart"):
 				end_run(&"mart_death")
 				return
@@ -4690,7 +4725,7 @@ func specialty_magnet_range() -> float:
 	if traversal_upgrades.has(&"debuff_magnet"):
 		var count := int(fire_status.active) + int(concussion_remaining > 0.0) + int(overtuned_bells > 0)
 		count += int(port.bonked) + int(infection != null and infection.severity > 0)
-		count += int(insanity != null and insanity.remaining > 0.0)
+		count += int(insanity != null and insanity.remaining > 0.0) + int(water_gravity_remaining > 0.0)
 		return 0.25 * pow(2.0, count - 1) if count > 0 else 0.0
 	return 0.0
 
@@ -4825,6 +4860,8 @@ func sync_pickup_buffs() -> void:
 
 
 func clear_pickup_debuffs() -> void:
+	water_gravity_remaining = 0.0
+	water_gravity_multiplier = 1.0
 	port.bonked = false
 	fire_status.reset()
 	if infection:
@@ -4848,6 +4885,8 @@ func update_marts(delta: float, target: Vector3) -> void:
 		var current:= marts[i]
 		for j in range(i):
 			var other:= marts[j]
+			if current.water_kind != 0 or other.water_kind != 0:
+				continue
 			if current.global_position.distance_to(other.global_position) > current.radius() + other.radius():
 				continue
 			var winner:= current if current.size > other.size else other
@@ -5184,3 +5223,11 @@ func spawn_joined_bell() -> void:
 		return
 	joined_bells_spawned += 1
 	spawn_enemy(&"bell", Vector3.ZERO, 0.0, 1.0, false, false, true)
+
+
+func spawn_water_mart(at: Vector3, kind: int) -> void:
+	var mart := MART.new()
+	mart.water_kind = kind
+	mart.position = at
+	geometry.add_child(mart)
+	marts.append(mart)
