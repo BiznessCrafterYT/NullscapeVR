@@ -219,6 +219,10 @@ var operator_death:= false
 var malfunction:= false
 var photosensitivity_mode:= false
 var tactilesensitive_mode := 0 # 0 Off, 1 On, 2 Super On
+const MODPACKS := preload("res://modpacks/registry.gd")
+var selected_modpacks := {}
+var active_modpacks := {}
+var run_start_pending := true
 var tactile_warning_seen := false
 var tactile_warning_pending := false
 var tactile_warning_selected := false
@@ -1275,7 +1279,7 @@ func greater_pool(ignore_level := false, defer_enemy_requirement := false) -> Ar
 	if level_number >= 20 and not greater_owned.has(&"one_less_choice"):
 		offers.append({"id": &"one_less_choice", "title": "One Less Choice",
 			"detail": "Removes the middle Enemy or Curse option", "icon": GREATER_CURSE_ICONS[&"one_less_choice"]})
-	return offers
+	return MODPACKS.filter_offers(offers, active_modpacks)
 
 
 func chaos_pool(wished: bool) -> Array[Dictionary]:
@@ -1441,7 +1445,7 @@ func normal_pool(chaos := false) -> Array[Dictionary]:
 		curses = curses.filter(func(offer):
 			var active := medal_curses.active_count(offer.id)
 			return (active == 0 or (offer.id == &"more_trihs" and more_trihs + active < 2)) and not altar_reward_reserves(offer))
-	return curses
+	return MODPACKS.filter_offers(curses, active_modpacks)
 
 
 func upgrade_offer(id: StringName) -> Dictionary:
@@ -1685,6 +1689,8 @@ func accept_medal_curse(id: StringName) -> void:
 
 
 func finish_intermission(selections: Dictionary) -> void :
+	if run_start_pending:
+		return
 	if progression_time > 0.0:
 		intermission_waiting_for_notices = selections
 		return
@@ -3440,6 +3446,9 @@ func lose_hand(index: int, cause: StringName, direction: Vector3, springer: SPRI
 
 
 func make_intermission(lobby:= false, game_over:= false) -> void :
+	if run_start_pending:
+		make_run_start(game_over)
+		return
 	medal_curses.expire(level_number)
 	altar_curse_rewards = altar_curse_rewards.filter(func(reward): return level_number < reward.end_level)
 	var stages:= intermission_stages()
@@ -3945,6 +3954,8 @@ func finish_hope_intermission(selections: Dictionary) -> void:
 
 
 func reset_after_death() -> void :
+	run_start_pending = true
+	active_modpacks.clear()
 	pain_haptics.restart_run(self)
 	if is_instance_valid(debug_grid):
 		debug_grid.close_group(false)
@@ -5737,3 +5748,51 @@ func layout_tactile_warning() -> void:
 	tactile_warning_label.text = ("› " if tactile_warning_selected else "") + TACTILE_WARNING
 	var line_height := float(menu_panel.font_size) * menu_panel.pixel_size * 1.2
 	tactile_warning_label.position = menu_panel.position + Vector3(0.0, (float(lines.size() - 1) * 0.5 - float(insertion + 2)) * line_height, 0.015)
+
+
+func make_run_start(game_over: bool) -> void:
+	if game_over:
+		$Music.play_game_over()
+	else:
+		$Music.play_lobby()
+	geometry = Node3D.new()
+	add_child(geometry)
+	make_plate()
+	intermission_shop = INTERMISSION_SHOP.new()
+	geometry.add_child(intermission_shop)
+	intermission_shop.finished.connect(begin_new_run, CONNECT_DEFERRED)
+	var stages: Array[Dictionary] = [{"kind": &"begin_game", "title": "Ready?", "pool": [{"id": &"begin_game", "title": "Begin Game"}]}]
+	intermission_shop.setup(stages, shop_balance(), {}, desktop_preview)
+	intermission_shop.setup_modpacks(MODPACKS.PACKS, selected_modpacks)
+	intermission_shop.modpack_toggled.connect(toggle_run_modpack)
+	if desktop_preview:
+		rig.position = Vector3.ZERO
+		head.position = Vector3(0, 1.65, 3.0)
+		head.rotation_degrees = Vector3(-18, 0, 0)
+	else:
+		place_player(Vector3.ZERO)
+	refresh_wrists()
+
+
+func toggle_run_modpack(id: String) -> void:
+	if not run_start_pending:
+		return
+	var key := MODPACKS.normalize(id)
+	if not MODPACKS.PACKS.has(key):
+		return
+	selected_modpacks[key] = not bool(selected_modpacks.get(key, false))
+	if is_instance_valid(intermission_shop):
+		intermission_shop.refresh_modpacks(selected_modpacks)
+
+
+func begin_new_run(_selections: Dictionary) -> void:
+	if not run_start_pending:
+		return
+	active_modpacks = selected_modpacks.duplicate()
+	run_start_pending = false
+	discard_geometry()
+	make_intermission(true)
+
+
+func modpack_enabled(name: String) -> bool:
+	return bool(active_modpacks.get(MODPACKS.normalize(name), false))

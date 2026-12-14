@@ -7,6 +7,16 @@ signal purification_picked(id: StringName)
 signal rerolled(kind: StringName)
 signal free_reroll_shop_completed
 signal finished(selections: Dictionary)
+signal modpack_toggled(id: String)
+var modpack_ids: Array[String] = []
+var modpack_bounds: Array[AABB] = []
+var modpack_labels: Array[Label3D] = []
+var modpack_materials: Array[StandardMaterial3D] = []
+var modpack_buttons: Array[Button] = []
+var modpack_names := {}
+var modpack_armed := false
+var pedestal_nodes: Array[Array] = []
+var reroll_pad: MeshInstance3D
 
 const BUTTON_SIZE:= Vector3(0.54, 0.045, 0.46)
 const SLOT_SPACING:= 0.82
@@ -42,10 +52,11 @@ func setup(shop_stages: Array[Dictionary], starting_balance: int, starting_rerol
 	stage_label = make_label(Vector3(0, 1.13, PODIUM_Z), 48)
 	for index in 3:
 		var x:= (index - 1) * SLOT_SPACING
-		make_box(Vector3(0.66, 0.53, 0.48), Vector3(x, 0.265, PODIUM_Z), Color("#263847"))
-		make_box(Vector3(0.68, 0.05, 0.5), Vector3(x, 0.55, PODIUM_Z), Color("#577381"))
+		var base := make_box(Vector3(0.66, 0.53, 0.48), Vector3(x, 0.265, PODIUM_Z), Color("#263847"))
+		var top := make_box(Vector3(0.68, 0.05, 0.5), Vector3(x, 0.55, PODIUM_Z), Color("#577381"))
 		var center:= Vector3(x, BUTTON_SIZE.y * 0.5, BUTTON_Z)
 		var pad:= make_box(BUTTON_SIZE, center, Color("#36d8ad"))
+		pedestal_nodes.append([base, top, pad])
 		pad_materials.append(pad.material_override as StandardMaterial3D)
 		button_bounds.append(AABB(center - BUTTON_SIZE * 0.5, BUTTON_SIZE))
 		podium_labels.append(make_label(Vector3(x, 0.77, PODIUM_Z + 0.23), 44))
@@ -55,6 +66,7 @@ func setup(shop_stages: Array[Dictionary], starting_balance: int, starting_rerol
 		add_child(icon)
 	var reroll_center:= Vector3(1.67, BUTTON_SIZE.y * 0.5, BUTTON_Z)
 	var pad:= make_box(BUTTON_SIZE, reroll_center, Color("#36d8ad"))
+	reroll_pad = pad
 	pad_materials.append(pad.material_override as StandardMaterial3D)
 	button_bounds.append(AABB(reroll_center - BUTTON_SIZE * 0.5, BUTTON_SIZE))
 	reroll_label = make_label(Vector3(1.67, 0.42, BUTTON_Z), 38)
@@ -85,6 +97,18 @@ func setup_desktop() -> void :
 
 
 func update_pads(hand_boxes: Array[AABB], feet: Vector3) -> void :
+	if not complete and not confirming and not modpack_ids.is_empty():
+		var touched := -1
+		for i in modpack_bounds.size():
+			var bounds := modpack_bounds[i].grow(0.018)
+			if bounds.has_point(feet) or hand_boxes.any(bounds.intersects):
+				touched = i
+				break
+		if touched < 0:
+			modpack_armed = true
+		elif modpack_armed:
+			modpack_armed = false
+			modpack_toggled.emit(modpack_ids[touched])
 	var pressed:= -1
 	for index in button_bounds.size():
 		var pad:= button_bounds[index].grow(0.018)
@@ -109,6 +133,8 @@ func open_stage() -> void :
 	var stage: Dictionary = stages[stage_index]
 	options.clear()
 	match stage.kind:
+		&"begin_game":
+			options.assign([{}, stage.pool[0], {}])
 		&"hope":
 			options.assign([stage.pool[0], {}, stage.pool[1]])
 		&"empty_intermission":
@@ -340,7 +366,7 @@ func select(index: int) -> void :
 		if option.id != &"skip_delusion":
 			selections[&"delusion"] = option.id
 			option_picked.emit(kind)
-	elif kind not in [&"shop", &"empty_intermission"]:
+	elif kind not in [&"shop", &"empty_intermission", &"begin_game"]:
 		selections[kind] = option if kind == &"chaos" else option.id
 		if kind == &"medal_curse":
 			medal_curse_picked.emit(option.id)
@@ -386,7 +412,12 @@ func refresh() -> void :
 		reroll_button.visible = show_reroll
 		reroll_button.disabled = not enabled_reroll
 		reroll_button.text = reroll_text
-	stage_label.text = "%s  •  %s Golden Gihs" % [stage.title, "∞" if balance < 0 else str(balance)]
+	stage_label.text = stage.title if stage.kind == &"begin_game" else "%s  •  %s Golden Gihs" % [stage.title, "∞" if balance < 0 else str(balance)]
+	if stage.kind == &"begin_game":
+		for index in [0, 2]:
+			for node in pedestal_nodes[index]:
+				node.hide()
+		reroll_pad.hide()
 	if desktop_stage:
 		desktop_stage.text = stage_label.text
 	for index in 3:
@@ -432,3 +463,45 @@ func make_box(size: Vector3, center: Vector3, color: Color) -> MeshInstance3D:
 	instance.material_override = surface
 	add_child(instance)
 	return instance
+
+
+func setup_modpacks(packs: Dictionary, enabled: Dictionary) -> void:
+	make_label(Vector3(0, 1.48, -2.8), 48).text = "Modpacks"
+	make_label(Vector3(0, 1.19, -2.8), 27).text = "Optional content · locked after Begin Game"
+	var desktop_row: HBoxContainer
+	if is_instance_valid(desktop_stage):
+		desktop_row = HBoxContainer.new()
+		desktop_stage.get_parent().add_child(desktop_row)
+	for key in packs:
+		var index := modpack_ids.size()
+		modpack_ids.append(String(key))
+		modpack_names[key] = packs[key]
+		var x := (float(index) - float(packs.size() - 1) * 0.5) * 1.35
+		var center := Vector3(x, 0.025, -2.25)
+		var pad_size := Vector3(1.15, 0.05, 0.55)
+		var pad := make_box(pad_size, center, Color("#41515e"))
+		modpack_materials.append(pad.material_override as StandardMaterial3D)
+		modpack_bounds.append(AABB(center - pad_size * 0.5, pad_size))
+		modpack_labels.append(make_label(Vector3(x, 0.65, -2.8), 36))
+		if is_instance_valid(desktop_row):
+			var button := Button.new()
+			button.pressed.connect(request_modpack_toggle.bind(String(key)))
+			desktop_row.add_child(button)
+			modpack_buttons.append(button)
+	refresh_modpacks(enabled)
+
+
+func request_modpack_toggle(id: String) -> void:
+	if not confirming and not complete:
+		modpack_toggled.emit(id)
+
+
+func refresh_modpacks(enabled: Dictionary) -> void:
+	for i in modpack_ids.size():
+		var key := modpack_ids[i]
+		var active := bool(enabled.get(key, false))
+		var label := "%s\n%s" % [modpack_names[key], "Enabled" if active else "Disabled"]
+		modpack_labels[i].text = label
+		modpack_materials[i].albedo_color = Color("#36d8ad") if active else Color("#41515e")
+		if i < modpack_buttons.size():
+			modpack_buttons[i].text = label
