@@ -204,13 +204,16 @@ func step(stick: Vector2, a: bool, b: bool, x: bool, y: bool) -> void:
 	if ae or xe:
 		commit_batch()
 		game.debug_queue_edit(StringName(KEYS[category]), id, 1 if ae else -1)
-	if ye and category == 0:
+	if ye and category in [0, 1]:
 		pending_y += 1
 	refresh()
 
 func commit_batch() -> void:
-	if pending_y > 0 and category == 0 and not rows.is_empty():
-		game.debug_add_temporary_enemy(rows[cursor].id, pending_y)
+	if pending_y > 0 and not rows.is_empty():
+		if category == 0:
+			game.debug_add_temporary_enemy(rows[cursor].id, pending_y)
+		elif category == 1:
+			game.debug_add_temporary_curse(rows[cursor].id, pending_y)
 	pending_y = 0
 
 func refresh() -> void:
@@ -238,11 +241,11 @@ func refresh() -> void:
 		fallbacks[i].visible = row.icon == null
 		fallbacks[i].text = row.title
 		var owned: int = game.debug_display_count(StringName(KEYS[category]), row.id)
-		var temp: int = game.debug_temporary_count(row.id) if category == 0 else 0
+		var temp: int = game.debug_temporary_count(row.id) if category == 0 else (game.debug_temporary_curse_count(row.id) if category == 1 else 0)
 		counts[i].text = "×%d%s" % [owned, "  T×%d" % temp if temp > 0 else ""]
 	if not rows.is_empty():
 		detail_label.text = rows[cursor].title
 		if pending_y > 0:
-			detail_label.text += "  ·  1 temporary enemy for %d level(s)" % pending_y
-	help_label.text = "A +1 permanent   X −1 permanent   B Back\n" + ("Y +1 level to current temporary batch · Move to commit" if category == 0 else "Permanent edits apply when the next level generates")
+			detail_label.text += "  ·  1 temporary %s for %d level(s)" % ["enemy" if category == 0 else "curse", pending_y]
+	help_label.text = "A +1 permanent   X −1 permanent   B Back\n" + ("Y +1 level to current temporary batch · Move to commit" if category in [0, 1] else "Permanent edits apply when the next level generates")
 	surface.render_target_update_mode = SubViewport.UPDATE_ONCE

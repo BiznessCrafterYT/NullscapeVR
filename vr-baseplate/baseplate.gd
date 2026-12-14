@@ -329,6 +329,7 @@ const DEBUG_GRID := preload("res://debug_menu.gd")
 var debug_grid: DEBUG_GRID
 var debug_edits: Array[Dictionary] = []
 var debug_temporary_enemies: Array[Dictionary] = []
+var debug_temporary_curses: Array[Dictionary] = []
 const GRACE_WINGS_ACCELERATION := 15.0
 const AIR_STRAFE_ACCELERATION := 1.5
 var forced_altar := ""
@@ -1724,6 +1725,7 @@ func enter_level() -> void :
 		if greater_owned.has(&"mania"):
 			roll_mania()
 		temporary_curse_bar.visible = not temporary_curse_bar.text.is_empty()
+	debug_apply_temporary_curses()
 	if &"overconfidence" in owned_delusions:
 		golden_multiplier += 0.3 * overconfidence_conversions
 	update_hoarding_yield()
@@ -3876,6 +3878,7 @@ func reset_after_death() -> void :
 		debug_grid.close_group(false)
 	debug_edits.clear()
 	debug_temporary_enemies.clear()
+	debug_temporary_curses.clear()
 	medal_equipped = false
 	medal_curses = MEDAL_CURSES.new()
 	owned_delusions.clear()
@@ -5507,3 +5510,40 @@ func debug_edit_upgrade(id: StringName, delta: int) -> void:
 			&"shield": shield_upgrade = false
 			&"medal": medal_equipped = false
 			&"fanny_pack": fanny_pack_equipped = false
+
+
+func debug_temporary_curse_count(id: StringName) -> int:
+	var count := 0
+	for entry in debug_temporary_curses:
+		if entry.id == id and level_number < int(entry.end_level):
+			count += 1
+	return count
+
+
+func debug_add_temporary_curse(id: StringName, duration: int) -> void:
+	if duration <= 0:
+		return
+	# Generation-sensitive curses must be installed before the map is built.
+	var start := level_number + (1 if in_level else 0)
+	debug_temporary_curses.append({"id": id, "start_level": start, "end_level": start + duration})
+
+
+func debug_apply_temporary_curses() -> void:
+	debug_temporary_curses = debug_temporary_curses.filter(func(entry): return level_number < int(entry.end_level))
+	var names := PackedStringArray()
+	for entry in debug_temporary_curses:
+		if level_number < int(entry.start_level):
+			continue
+		save_permanent_curse_state()
+		var id: StringName = entry.id
+		if id in [&"fragile_gihs", &"lap_two"]:
+			normal_stacks.erase(&"lap_two" if id == &"fragile_gihs" else &"fragile_gihs")
+			normal_stacks[id] = 1
+		else:
+			apply_curse(id)
+		names.append("%s (%d)" % [String(id).capitalize(), int(entry.end_level) - level_number])
+	if not names.is_empty():
+		if not temporary_curse_bar.text.is_empty():
+			temporary_curse_bar.text += "\n"
+		temporary_curse_bar.text += "Debug   " + "  •  ".join(names)
+		temporary_curse_bar.show()
