@@ -1,5 +1,7 @@
 extends Node3D
 
+const Rules := preload("res://modpacks/registry.gd")
+
 const FACING := preload("res://enemy_facing.gd")
 const IDLE := preload("res://baby/idle.png")
 const LOCK := preload("res://baby/lock.png")
@@ -207,7 +209,7 @@ func replace_trajectory(aim: Vector3, material: StandardMaterial3D) -> void:
 
 func finish_plan(aim: Vector3) -> void:
 	plans.append({"start": start, "finish": finish, "feint": feinting})
-	if plans.size() <= baby_steps:
+	if plans.size() <= baby_steps + int(Rules.extreme):
 		start = finish
 		begin_lock(aim)
 	else:

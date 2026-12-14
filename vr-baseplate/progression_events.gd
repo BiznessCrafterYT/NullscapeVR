@@ -1,5 +1,7 @@
 extends RefCounted
 
+const Rules := preload("res://modpacks/registry.gd")
+
 const TRIPMINES := 5
 const MARTS := [6, 12, 18, 24, 30]
 const ICE := 8
@@ -31,10 +33,23 @@ const NOTICES := [
 ]
 
 
+static func unlock(milestone: int) -> int:
+	if Rules.extreme:
+		match milestone:
+			TRIPMINES, CURSE_SHOPS, ENEMY_SHOPS: return 3
+			ICE: return 5
+			HEAVY_FLESH: return 0
+			STRONGER_FLESH: return 14
+	return milestone
+
+
 static func notices_at(level: int) -> Array[Array]:
 	var notices: Array[Array] = []
 	for notice in NOTICES:
-		if level in notice[0]:
+		var levels: Array = notice[0]
+		if levels.size() == 1:
+			levels = [unlock(levels[0])]
+		if level in levels:
 			notices.append(notice)
 	return notices
 

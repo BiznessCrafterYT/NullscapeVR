@@ -1,5 +1,7 @@
 extends Node3D
 
+const Rules := preload("res://modpacks/registry.gd")
+
 const PROGRESSION := preload("res://progression_events.gd")
 
 const GRID := preload("res://chunk_grid.gd")
@@ -399,7 +401,7 @@ func contact_step(delta: float, probes: PackedVector3Array, boosting: bool, play
 					if contact_probe >= -1:
 						bonk_probe = contact_probe
 				elif not armed.has(object):
-					armed[object] = MINE_FUSE
+					armed[object] = 0.75 if Rules.extreme else MINE_FUSE
 					show_mine_ranges(object)
 					var warning := AudioStreamPlayer3D.new()
 					warning.stream = MINE_ARM

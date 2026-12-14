@@ -477,6 +477,12 @@ func setup_modpacks(packs: Dictionary, enabled: Dictionary) -> void:
 		modpack_ids.append(String(key))
 		modpack_names[key] = packs[key]
 		var x := (float(index) - float(packs.size() - 1) * 0.5) * 1.35
+		if key == "extreme difficulty":
+			var badge := Sprite3D.new()
+			badge.texture = preload("res://modpacks/extreme.png")
+			badge.pixel_size = 0.30 / badge.texture.get_width()
+			badge.position = Vector3(x, 0.95, -2.8)
+			add_child(badge)
 		var center := Vector3(x, 0.025, -2.25)
 		var pad_size := Vector3(1.15, 0.05, 0.55)
 		var pad := make_box(pad_size, center, Color("#41515e"))

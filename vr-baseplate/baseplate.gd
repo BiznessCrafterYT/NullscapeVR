@@ -953,6 +953,11 @@ func intermission_stages() -> Array[Dictionary]:
 			stages.append({"kind": &"chaos", "title": "Chaos Shop · Free Upgrade" if chaos_pending == &"wish" else "Chaos Shop", "pool": pool})
 	var greater := level_number == 10 or (level_number >= 20 and level_number % 5 == 0)
 	var enemy_shop := level_number % 2 == 0 if level_number < PROGRESSION.ENEMY_SHOPS else not greater
+	var curse_shop := not greater and (level_number % 2 == 0 or level_number >= PROGRESSION.CURSE_SHOPS)
+	if MODPACKS.extreme and level_number >= 3:
+		greater = level_number >= 10 and level_number % 5 == 0
+		enemy_shop = true
+		curse_shop = level_number % 10 != 0
 	var void_icbm_shop: bool = level_number == 15 and enemy_counts[&"icbm"] > 0 and enemy_counts[&"void_icbm"] == 0
 	if level_number == 1 or enemy_shop or void_icbm_shop:
 		var enemies:= available_enemies()
@@ -975,7 +980,7 @@ func intermission_stages() -> Array[Dictionary]:
 				{"id": &"curse", "title": "Curses"},
 			]})
 			stages.append({"kind": &"medal_curse", "title": "Choose Medal Curse", "pool": medal_offers})
-	if not greater and (level_number % 2 == 0 or level_number >= PROGRESSION.CURSE_SHOPS):
+	if curse_shop:
 		var curses := normal_pool()
 		if not curses.is_empty():
 			stages.append({"kind": &"curse", "title": "Choose Curse", "pool": curses})
@@ -1456,7 +1461,29 @@ func upgrade_offer(id: StringName) -> Dictionary:
 		offer.cost = roundi(offer.cost * (1.0 - PERFECTION.DISCOUNT))
 	return offer
 
+const PRICES := preload("res://modpacks/prices.gd")
+
+
+func upgrade_limit(id: StringName, standard: int) -> int:
+	if PRICES.ROWS.has(id) and (&"conceit" in owned_delusions or &"arrogance" in owned_delusions):
+		return PRICES.ROWS[id][0].size()
+	return standard
+
+
 func base_offer(id: StringName, ignore_requirements := false) -> Dictionary:
+	if MODPACKS.extreme and id in [&"health_insurance", &"soul_tracers"]:
+		return {}
+	var offer := eligible_upgrade(id, ignore_requirements)
+	if not offer.is_empty() and PRICES.ROWS.has(id):
+		var count := owned_count(&"upgrade", id)
+		var prices: Array = PRICES.ROWS[id][int(MODPACKS.extreme)]
+		if count >= prices.size():
+			return {}
+		offer.cost = prices[count]
+	return offer
+
+
+func eligible_upgrade(id: StringName, ignore_requirements: bool) -> Dictionary:
 	if id == &"war_horse" and (level_number < 23 or not traversal_upgrades.has(&"birthday_pony")):
 		return {}
 	if id == &"drowned_aegis" and (level_number < 20 or not traversal_upgrades.has(&"more_altars")):
@@ -1466,9 +1493,9 @@ func base_offer(id: StringName, ignore_requirements := false) -> Dictionary:
 	if STACKED_UPGRADES.has(id):
 		var upgrade: Dictionary = STACKED_UPGRADES[id]
 		var stacks: int = stacked_upgrades.get(id, 0)
-		if level_number < upgrade.minimum or stacks >= upgrade.prices.size():
+		if level_number < upgrade.minimum or stacks >= upgrade_limit(id, upgrade.prices.size()):
 			return {}
-		return {"id": id, "title": upgrade.title, "detail": upgrade.detail, "cost": upgrade.prices[stacks], "icon": upgrade.icon}
+		return {"id": id, "title": upgrade.title, "detail": upgrade.detail, "cost": upgrade.prices[mini(stacks, upgrade.prices.size() - 1)], "icon": upgrade.icon}
 	if traversal_upgrades.has(SHIELD_BUFF_UPGRADES.get(id, &"")):
 		return {}
 	if id in SPECIALTY_MAGNETS and (level_number < 15 or gift_magnet_stacks == 0
@@ -1482,7 +1509,7 @@ func base_offer(id: StringName, ignore_requirements := false) -> Dictionary:
 		if id == &"larger_grapple_points" and not traversal_upgrades.has(&"grapple_point"):
 			return {}
 		var minimum: int = TRAVERSAL_UPGRADES[id].get("minimum", 5)
-		if (ignore_requirements or level_number >= minimum) and not traversal_upgrades.has(id):
+		if (ignore_requirements or level_number >= minimum) and owned_count(&"upgrade", id) < upgrade_limit(id, 1):
 			var upgrade: Dictionary = TRAVERSAL_UPGRADES[id].duplicate()
 			upgrade.id = id
 			upgrade.cost = upgrade.get("cost", 100)
@@ -1497,7 +1524,7 @@ func base_offer(id: StringName, ignore_requirements := false) -> Dictionary:
 			"icon": preload("res://icons/Fanny_Pack.png")}
 	if id == &"shield" and &"dependance" not in owned_delusions and (ignore_requirements or level_number >= 15) and not shield_upgrade:
 		return {"id":id,"title":"Shield","cost":2000}
-	if id == &"barrier" and (ignore_requirements or level_number >= 10) and barrier_stacks < 2 \
+	if id == &"barrier" and (ignore_requirements or level_number >= 10) and barrier_stacks < upgrade_limit(id, 2) \
 			and stacked_upgrades.get(&"defuse_kit", 0) >= DEFUSE_KIT_MAX_STACKS:
 		return {"id":id,"title":"Subspacial Barrier","icon":preload("res://icons/Subspacial_Barrier.png"),"cost":500 if barrier_stacks == 0 else 1250}
 
@@ -1516,7 +1543,7 @@ func base_offer(id: StringName, ignore_requirements := false) -> Dictionary:
 		return {}
 	if MOVEMENT_UPGRADES.has(id):
 		var upgrade: Dictionary = MOVEMENT_UPGRADES[id]
-		if (ignore_requirements or level_number >= upgrade.level) and movement_upgrade_stacks.get(id, 0) < upgrade.cap:
+		if (ignore_requirements or level_number >= upgrade.level) and movement_upgrade_stacks.get(id, 0) < upgrade_limit(id, upgrade.cap):
 			return {"id": id, "title": upgrade.title, "cost": upgrade.cost, 
 				"detail": "+%d%% Movement Strength" % upgrade.bonus}
 		return {}
@@ -1529,7 +1556,7 @@ func base_offer(id: StringName, ignore_requirements := false) -> Dictionary:
 				return {"id": id, "title": "Business License", "detail": "+0.25× Golden Gihs", 
 					"cost": 75 * (business_stacks + 1)}
 		&"gift_magnet":
-			if (ignore_requirements or level_number >= 15) and gift_magnet_stacks < 3:
+			if (ignore_requirements or level_number >= 15) and gift_magnet_stacks < upgrade_limit(id, 3):
 				return {"id": id, "title": "Gih Magnet", "detail": "+0.5× base pull range",
 					"cost": 1250 + 500 * gift_magnet_stacks}
 	return {}
@@ -1567,10 +1594,13 @@ func buy_upgrade(id: StringName) -> void :
 
 func grant_upgrade(id: StringName) -> void:
 	if STACKED_UPGRADES.has(id):
-		stacked_upgrades[id] = mini(stacked_upgrades.get(id, 0) + 1, STACKED_UPGRADES[id].prices.size())
+		stacked_upgrades[id] = mini(stacked_upgrades.get(id, 0) + 1, upgrade_limit(id, STACKED_UPGRADES[id].prices.size()))
 		return
 	if TRAVERSAL_UPGRADES.has(id):
 		if id == &"war_horse" and (level_number < 23 or not traversal_upgrades.has(&"birthday_pony")):
+			return
+		if id == &"altar_boons":
+			traversal_upgrades[id] = int(traversal_upgrades.get(id, 0)) + 1
 			return
 		traversal_upgrades[id] = true
 		if id == &"propeller_hat":
@@ -1818,7 +1848,7 @@ func enter_level() -> void :
 	geometry.gih_idol_pity = gih_idol_pity
 	geometry.fanny_pack_equipped = fanny_pack_equipped
 	geometry.corrosion = &"corrosion" in owned_delusions
-	geometry.trih_multiplier = (1 << more_trihs) if level_number >= PROGRESSION.TRIPMINES else 0
+	geometry.trih_multiplier = (1 << more_trihs) if level_number >= PROGRESSION.unlock(PROGRESSION.TRIPMINES) else 0
 	geometry.trih_scale = 1.0 + 0.3 * normal_stacks.get(&"bigger_trihs", 0)
 	add_child(geometry)
 	generated_route_tile_count = geometry.route_tiles.size()
@@ -2293,7 +2323,7 @@ func sync_live_curse_state(old_savory: int, preserve_generation := false) -> voi
 	geometry.update_live_collapse_curses(fragile, lap)
 	if not preserve_generation:
 		geometry.set_live_scattered(normal_stacks.has(&"scattered_gihs"))
-		geometry.update_live_trihs((1 << more_trihs) if level_number >= PROGRESSION.TRIPMINES else 0, 1.0 + 0.3 * normal_stacks.get(&"bigger_trihs", 0))
+		geometry.update_live_trihs((1 << more_trihs) if level_number >= PROGRESSION.unlock(PROGRESSION.TRIPMINES) else 0, 1.0 + 0.3 * normal_stacks.get(&"bigger_trihs", 0))
 		geometry.update_live_beacon_mirage(normal_stacks.has(&"beacon_mirage"))
 	if infection:
 		infection.tile_spread_multiplier = 1.0 + 2.0 * normal_stacks.get(&"bloodier_meat", 0)
@@ -2838,7 +2868,7 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scal
 			var mart:= MART.new()
 			mart.bigger_stacks = mart_size_stacks()
 			mart.position = at
-			mart.speed_multiplier = mart_altar_speed
+			mart.speed_multiplier = mart_altar_speed * (2.0 if MODPACKS.extreme else 1.0)
 			mart.body_scale = mart_body_scale
 			mart.progression_growth = 0.5 * PROGRESSION.milestones_reached(level_number, PROGRESSION.MARTS)
 			mart.size += mart.progression_growth
@@ -3284,7 +3314,7 @@ func apply_chance_effect(effect: StringName, origin: Vector3, source_tile: Node3
 			if source_tile != null:
 				tiles.push_front(source_tile)
 			for i in ceili(tiles.size() * 0.5):
-				infection.infect_tile(tiles[i], 1, 1.5 if level_number >= PROGRESSION.STRONGER_FLESH else 1.0)
+				infection.infect_tile(tiles[i], 1, 1.5 if level_number >= PROGRESSION.unlock(PROGRESSION.STRONGER_FLESH) else 1.0)
 			var count := 4 if high else 1
 			for i in count:
 				var offset := Vector3.ZERO if i == 0 else Vector3.FORWARD.rotated(Vector3.UP, TAU * (i - 1) / 3.0) * 1.5
@@ -3319,7 +3349,7 @@ func apply_chance_effect(effect: StringName, origin: Vector3, source_tile: Node3
 				springer.idle_multiplier = springer_idle_multiplier
 			mart_altar_speed = 3.0 if high else 2.0
 			for mart in marts:
-				mart.speed_multiplier = mart_altar_speed
+				mart.speed_multiplier = mart_altar_speed * (2.0 if MODPACKS.extreme else 1.0)
 
 			return "Mart and Springer"
 	return ""
@@ -3771,7 +3801,7 @@ func try_beacon(player_position: Vector3) -> void :
 
 
 func paycheck_reward() -> int:
-	var altar_bonus := 10 * altars_used_this_level if traversal_upgrades.has(&"altar_boons") else 0
+	var altar_bonus := 10 * altars_used_this_level * int(traversal_upgrades.get(&"altar_boons", 0))
 	return (50 + altar_bonus) * paycheck_stacks
 
 
@@ -3956,6 +3986,7 @@ func finish_hope_intermission(selections: Dictionary) -> void:
 func reset_after_death() -> void :
 	run_start_pending = true
 	active_modpacks.clear()
+	MODPACKS.extreme = false
 	pain_haptics.restart_run(self)
 	if is_instance_valid(debug_grid):
 		debug_grid.close_group(false)
@@ -4474,7 +4505,7 @@ func replenish_propeller_hat() -> void:
 
 
 func update_springers(delta: float, probes: PackedVector3Array, waist: Vector3, parts: PackedInt32Array) -> bool:
-	var duration := 1.5 if level_number >= PROGRESSION.STRONGER_FLESH else 1.0
+	var duration := 1.5 if level_number >= PROGRESSION.unlock(PROGRESSION.STRONGER_FLESH) else 1.0
 	for springer in springers:
 		var landed := springer.advance(delta)
 		if landed:
@@ -4577,8 +4608,9 @@ func update_level(delta: float) -> void :
 		if damage_is_lethal(contacts, parts, &"baby"):
 			end_run(&"")
 			return
+	var lead := Vector3(rig.velocity.x, 0.0, rig.velocity.z) * ICBM.FALL_SECONDS if MODPACKS.extreme else Vector3.ZERO
 	for enemy in icbms:
-		if not enemy.advance(delta, feet + Vector3.UP * 0.04, normal_stacks.get(&"bigger_blast", 0)):
+		if not enemy.advance(delta, feet + Vector3.UP * 0.04 + lead, normal_stacks.get(&"bigger_blast", 0)):
 			continue
 		var impact := enemy.target.global_position
 		if greater_owned.has(&"hollow_tiles"):
@@ -4717,8 +4749,8 @@ func update_level(delta: float) -> void :
 		var protects_contact := pickup_debuff_immunity()
 		if has_local_panic():
 			protects_contact = protects_contact or not debuff_contact_matches(probes, parts, bell.gift_bounds().grow(0.055).has_point)
-		var chained := bell.is_joined()
-		var contact := bell.player_contact(probes, overtuned_bells > 0, protects_contact)
+		var chained: bool = bell.is_joined()
+		var contact: int = bell.player_contact(probes, overtuned_bells > 0, protects_contact)
 		if infection and contact != BELL.Contact.NONE:
 			infection.cleanse(bell.global_position + Vector3.UP * bell.sprite_height(), BELL.GONG_RADIUS)
 		match contact:
@@ -5363,14 +5395,14 @@ func debug_queue_edit(category: StringName, id: StringName, delta: int, force :=
 
 
 func debug_display_count(category: StringName, id: StringName) -> int:
-	var count := debug_owned_count(category, id)
+	var count := owned_count(category, id)
 	for edit in debug_edits:
 		if edit.category == category and edit.id == id:
 			count = maxi(0, count + int(edit.delta))
 	return count
 
 
-func debug_owned_count(category: StringName, id: StringName) -> int:
+func owned_count(category: StringName, id: StringName) -> int:
 	match category:
 		&"enemy": return int(enemy_counts.get(id, 0))
 		&"curse": return int(permanent_curses.get(id, {}).get("stacks", 0))
@@ -5380,7 +5412,7 @@ func debug_owned_count(category: StringName, id: StringName) -> int:
 			if STACKED_UPGRADES.has(id):
 				return int(stacked_upgrades.get(id, 0))
 			if TRAVERSAL_UPGRADES.has(id):
-				return int(traversal_upgrades.has(id))
+				return int(traversal_upgrades.get(id, 0))
 			if BOOSTER_UPGRADES.has(id):
 				return int(booster_upgrades.has(id))
 			if MOVEMENT_UPGRADES.has(id):
@@ -5536,7 +5568,7 @@ func debug_edit_delusion(id: StringName, delta: int) -> void:
 
 
 func debug_edit_upgrade(id: StringName, delta: int, force := false) -> void:
-	var count := debug_owned_count(&"upgrade", id)
+	var count := owned_count(&"upgrade", id)
 	if delta > 0 and force:
 		if STACKED_UPGRADES.has(id):
 			stacked_upgrades[id] = count + 1
@@ -5561,7 +5593,7 @@ func debug_edit_upgrade(id: StringName, delta: int, force := false) -> void:
 		if STACKED_UPGRADES.has(id):
 			grant_upgrade(id)
 		elif TRAVERSAL_UPGRADES.has(id):
-			if count == 0:
+			if count < upgrade_limit(id, 1):
 				if id == &"war_horse":
 					traversal_upgrades[id] = true
 				else:
@@ -5570,16 +5602,16 @@ func debug_edit_upgrade(id: StringName, delta: int, force := false) -> void:
 			if count == 0:
 				grant_upgrade(id)
 		elif MOVEMENT_UPGRADES.has(id):
-			if count < int(MOVEMENT_UPGRADES[id].cap):
+			if count < upgrade_limit(id, MOVEMENT_UPGRADES[id].cap):
 				grant_upgrade(id)
 		elif id == &"barrier":
-			barrier_stacks = mini(2, barrier_stacks + 1)
+			barrier_stacks = mini(upgrade_limit(id, 2), barrier_stacks + 1)
 		elif id == &"paycheck":
 			paycheck_stacks = mini(5, paycheck_stacks + 1)
 		elif id == &"business":
 			business_stacks = mini(2, business_stacks + 1)
 		elif id == &"gift_magnet":
-			gift_magnet_stacks = mini(3, gift_magnet_stacks + 1)
+			gift_magnet_stacks = mini(upgrade_limit(id, 3), gift_magnet_stacks + 1)
 		elif count == 0:
 			grant_upgrade(id)
 		return
@@ -5590,6 +5622,8 @@ func debug_edit_upgrade(id: StringName, delta: int, force := false) -> void:
 			stacked_upgrades.erase(id)
 		else:
 			stacked_upgrades[id] = count - 1
+	elif id == &"altar_boons" and count > 1:
+		traversal_upgrades[id] = count - 1
 	elif TRAVERSAL_UPGRADES.has(id):
 		traversal_upgrades.erase(id)
 		match id:
@@ -5708,13 +5742,15 @@ func debug_stack_cap(category: StringName, id: StringName) -> int:
 			return curse_stack_cap(id, 2 if id in [&"bigger_blast", &"minefield"] else 1)
 		&"upgrade":
 			if STACKED_UPGRADES.has(id):
-				return STACKED_UPGRADES[id].prices.size()
+				return upgrade_limit(id, STACKED_UPGRADES[id].prices.size())
 			if MOVEMENT_UPGRADES.has(id):
-				return int(MOVEMENT_UPGRADES[id].cap)
+				return upgrade_limit(id, MOVEMENT_UPGRADES[id].cap)
 			match id:
 				&"paycheck": return 5
-				&"business", &"barrier": return 2
-				&"gift_magnet": return 3
+				&"business": return 2
+				&"barrier": return upgrade_limit(id, 2)
+				&"altar_boons": return upgrade_limit(id, 1)
+				&"gift_magnet": return upgrade_limit(id, 3)
 	return 1
 
 
@@ -5789,6 +5825,10 @@ func begin_new_run(_selections: Dictionary) -> void:
 	if not run_start_pending:
 		return
 	active_modpacks = selected_modpacks.duplicate()
+	MODPACKS.extreme = modpack_enabled("extreme difficulty")
+	if MODPACKS.extreme:
+		rerolls[&"enemy"] = 4
+		rerolls[&"curse"] = 5
 	run_start_pending = false
 	discard_geometry()
 	make_intermission(true)

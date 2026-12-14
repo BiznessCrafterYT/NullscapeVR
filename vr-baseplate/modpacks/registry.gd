@@ -2,7 +2,9 @@ extends RefCounted
 
 # Stable, case-insensitive pack keys. New content is vanilla unless explicitly
 # registered here or its offer declares a modpack.
-const PACKS := {"vanilla+ curses": "Vanilla+ Curses"}
+const PACKS := {"extreme difficulty": "Extreme Difficulty"}
+# One active solo run. Set only at Begin Game and cleared on run reset.
+static var extreme := false
 const CONTENT := {}
 
 static func normalize(name: String) -> String:

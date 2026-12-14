@@ -1,5 +1,7 @@
 extends Node3D
 
+const Rules := preload("res://modpacks/registry.gd")
+
 const BELL := preload("res://bell_enemy.gd")
 const BABY := preload("res://baby/enemy.gd")
 const AMBUSH_AUDIO := preload("res://telefragger/Telefragger_Ambush.ogg")
@@ -59,7 +61,7 @@ func advance(delta: float, target: Vector3, forward: Vector3, player_velocity: V
 		cue.play()
 	contact_start = global_position
 	if remaining <= 0.0:
-		teleport(target, player_velocity, ambush and randf() < 0.2, accurate and randf() < 0.6)
+		teleport(target, player_velocity, Rules.extreme or (ambush and randf() < 0.2), accurate and randf() < 0.6)
 		remaining += PERIOD
 	elif ambush_elapsed >= 0.0:
 		advance_ambush(delta)

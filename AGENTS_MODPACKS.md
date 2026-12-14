@@ -1,3 +1,9 @@
 # Modpack content convention
 
-A user message prefaced `MODPACK: [name]` assigns that requested content to the named modpack (case insensitive). Register its stable ID in `vr-baseplate/modpacks/registry.gd` CONTENT and gate all acquisition paths and debug catalog entries using the active run pack set. Unprefixed content stays vanilla. Vanilla+ Curses is initially empty and disabled by default. The selection is locked once Begin Game is chosen. Do not move existing vanilla content into a pack without explicit instruction.
+A user message prefaced `MODPACK: [name]` assigns that requested content to the named modpack (case insensitive). Register its stable ID in `vr-baseplate/modpacks/registry.gd` CONTENT and gate all acquisition paths and debug catalog entries using the active run pack set. Unprefixed content stays vanilla. Extreme Difficulty is disabled by default. The selection is locked once Begin Game is chosen. Do not move existing vanilla content into a pack without explicit instruction.
+
+When these enemies are introduced, apply the following only on Extreme Difficulty.
+
+- Razorbloom kills in 10 seconds instead of 15.
+- Voidbreaker materializes an extra volley like Blade Bombardment.
+- Scrapmaw targets the player with an extra laser as it dashes away.

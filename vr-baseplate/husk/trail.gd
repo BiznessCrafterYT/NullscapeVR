@@ -1,5 +1,7 @@
 extends Node3D
 
+const Rules := preload("res://modpacks/registry.gd")
+
 const RADIUS:= 0.3
 const WARNING_FRAMES:= [preload("res://husk/warning0.png"), preload("res://husk/warning1.png")]
 var spacing:= 1.2
@@ -94,12 +96,17 @@ func oval_body(visual: MeshInstance3D, a: Vector3, b: Vector3, probes: PackedVec
 	return hit
 
 
+var partners: Array[MeshInstance3D] = []
+
+
 func add_husk() -> void :
 	var start:= 3.5 + spacing * (bodies.size() + 1)
 	if not starts.is_empty():
 		start = maxf(start, starts.back() + spacing)
 	starts.append(maxf(start, clock + spacing))
 	bodies.append(oval())
+	if Rules.extreme:
+		partners.append(oval())
 	if express and bodies.size() > 1:
 		links.append(capsule())
 	var sign:= Sprite3D.new()
@@ -179,6 +186,13 @@ func advance(delta: float, head: Vector3, left: Vector3, right: Vector3, probes:
 			warning.hide()
 			sound(body, loop_stream, true)
 		hit = oval_body(body, pair[0], pair[1], probes, contacts) or hit
+		if i < partners.size():
+			var span := pair[1] - pair[0]
+			var side := Vector3(span.x, 0, span.z).normalized()
+			if side.is_zero_approx():
+				side = Vector3.RIGHT
+			var offset := side * span.length() * 0.85
+			hit = oval_body(partners[i], pair[0] + offset, pair[1] + offset, probes, contacts) or hit
 		if express and i > 0:
 			hit = segment(links[i - 1], previous, midpoint, probes, contacts) or hit
 		previous = midpoint

@@ -1,5 +1,7 @@
 extends Node3D
 
+const Rules := preload("res://modpacks/registry.gd")
+
 signal joined_collected
 
 const FIRST_LEVEL := 15
@@ -78,7 +80,7 @@ func advance(delta: float, target: Vector3, probes: PackedVector3Array, contacts
 				play_at(level, COLLECT[instrument.get_meta(&"kind")], false, point)
 				collect_instrument(instrument)
 				break
-	timer = clampf(timer + (-delta if instruments.size() >= 2 else delta), 0.0, TIMER_CAP)
+	timer = clampf(timer + (-delta if instruments.size() >= (1 if Rules.extreme else 2) else delta), 0.0, TIMER_CAP)
 	if enraged and timer > 0.0:
 		set_enraged(false)
 	if not enraged:
@@ -100,7 +102,7 @@ func advance(delta: float, target: Vector3, probes: PackedVector3Array, contacts
 		return false
 	set_figure(EYE, 2.6)
 	figure.scale = Vector3.ONE
-	global_position = previous.move_toward(target, 40.0 * delta)
+	global_position = previous.move_toward(target, (60.0 if Rules.extreme else 40.0) * delta)
 	for i in probes.size():
 		var probe := probes[i]
 		if Geometry3D.get_closest_point_to_segment(probe, previous, global_position).distance_squared_to(probe) <= 0.8 ** 2:

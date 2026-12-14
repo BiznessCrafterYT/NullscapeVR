@@ -1,5 +1,7 @@
 extends AnimatableBody3D
 
+const Rules := preload("res://modpacks/registry.gd")
+
 const LAND_ONE := preload("res://springer/Springer_-_JumpLand1.ogg")
 const LAND_TWO := preload("res://springer/Springer_-_Jumpland2.ogg")
 const FLASH := preload("res://springer/Springer_-_Flash.ogg")
@@ -236,7 +238,7 @@ func apply_flesh() -> void:
 func emit_wave(point: Vector3, charged: bool) -> void:
 	if not charged:
 		play_at(get_parent(), SHOCKWAVE, point)
-	var maximum := WAVE_RADIUS * body_scale * (2.0 if charged else 1.0)
+	var maximum := WAVE_RADIUS * (1.25 if Rules.extreme else 1.0) * body_scale * (2.0 if charged else 1.0)
 	var mesh := TorusMesh.new()
 	mesh.outer_radius = maximum
 	mesh.inner_radius = maximum * 0.86
@@ -253,7 +255,7 @@ func emit_wave(point: Vector3, charged: bool) -> void:
 	wave_mesh.global_position = point + Vector3.UP * WAVE_HEIGHT * 0.5
 	wave_mesh.scale = Vector3(0.01, WAVE_HEIGHT / (maximum * 0.14), 0.01)
 	waves.append({"point": point, "radius": maximum, "age": 0.0, "hit": false, "infected": infected,
-		"strength": body_scale * (2.5 if charged else 1.0), "wave_mesh": wave_mesh})
+		"strength": (2.0 if Rules.extreme else 1.0) * body_scale * (2.5 if charged else 1.0), "wave_mesh": wave_mesh})
 
 
 func advance_waves(delta: float, probes: PackedVector3Array) -> Array[Dictionary]:

@@ -1,5 +1,7 @@
 extends Node3D
 
+const Rules := preload("res://modpacks/registry.gd")
+
 const IDLE := preload("res://guardian/idle.png")
 const FIRE := preload("res://guardian/fire.png")
 const RAGE := preload("res://guardian/rage.png")
@@ -151,11 +153,12 @@ func advance(delta: float, player: Vector3, velocity: Vector3, probes: PackedVec
 
 
 func volley_size() -> int:
-	return SHOTS_PER_VOLLEY + int(voidbound)
+	return SHOTS_PER_VOLLEY + int(voidbound or Rules.extreme)
 
 
 func shot_interval() -> float:
-	return ENRAGED_SHOT_INTERVAL if enraged else SHOT_INTERVAL
+	var interval := ENRAGED_SHOT_INTERVAL if enraged else SHOT_INTERVAL
+	return interval * (2.0 / 3.0) if Rules.extreme and not voidbound else interval
 
 
 func update_camouflage(target: float, delta: float) -> void:
@@ -203,7 +206,7 @@ func shoot(player: Vector3, velocity: Vector3, first_shot: bool) -> void:
 	var spread_shot := shotgun and first_shot
 	var cue: AudioStream = SHOTGUN_SHOT if spread_shot else (VOID_SHOTS.pick_random() if voidbound else NORMAL_SHOT)
 	play_cue(cue, global_position)
-	var speed := BULLET_SPEED * speed_factor() * (1.5 if voidbound else 1.0) * (1.5 if camouflage else 1.0)
+	var speed := BULLET_SPEED * speed_factor() * (1.5 if voidbound or Rules.extreme else 1.0) * (1.5 if camouflage else 1.0)
 	var travel := global_position.distance_to(player) / speed
 	var direction := global_position.direction_to(player + velocity * minf(travel, 0.65))
 	if direction.is_zero_approx():
@@ -299,11 +302,12 @@ func spawn_beam(point: Vector3, normal: Vector3) -> void:
 	material.albedo_color = Color(BEAM_COLOR, 0.35)
 	var beam_mesh := BoxMesh.new()
 	beam_mesh.size = Vector3(BEAM_LENGTH * 2.0, 0.025, BEAM_HALF_WIDTH * 2.0)
-	for i in 4:
+	var axes := 6 if Rules.extreme else 4
+	for i in axes:
 		var bar := MeshInstance3D.new()
 		bar.mesh = beam_mesh
 		bar.material_override = material
-		bar.rotation.y = i * PI / 4.0
+		bar.rotation.y = i * PI / axes
 		bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		star.add_child(bar)
 	beams.append({"node": star, "material": material, "age": 0.0})
@@ -335,8 +339,9 @@ func advance_beams(delta: float, probes: PackedVector3Array) -> void:
 static func beam_contains(point: Vector3) -> bool:
 	if absf(point.y) > BEAM_HALF_HEIGHT:
 		return false
-	for i in 4:
-		var rotated := point.rotated(Vector3.UP, i * PI / 4.0)
+	var axes := 6 if Rules.extreme else 4
+	for i in axes:
+		var rotated := point.rotated(Vector3.UP, i * PI / axes)
 		if absf(rotated.x) <= BEAM_LENGTH and absf(rotated.z) <= BEAM_HALF_WIDTH:
 			return true
 	return false

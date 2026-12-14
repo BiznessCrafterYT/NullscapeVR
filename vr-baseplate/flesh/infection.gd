@@ -136,7 +136,7 @@ func clear_player() -> bool:
 
 func advance(delta: float, level: int, enemies: Array, probes: PackedVector3Array, traversal: Node3D = null, local_immunity := false) -> void:
 	clock += delta
-	var duration := 1.5 if level >= PROGRESSION.STRONGER_FLESH else 1.0
+	var duration := 1.5 if level >= PROGRESSION.unlock(PROGRESSION.STRONGER_FLESH) else 1.0
 	if severity > 0:
 		remaining -= delta
 		if remaining <= 0:
@@ -166,7 +166,7 @@ func advance(delta: float, level: int, enemies: Array, probes: PackedVector3Arra
 			var distances := nearby(enemy.global_position, tile_spread_radius(level), true)
 			for tile in distances:
 				exposed[tile] = minf(exposed.get(tile, INF), distances[tile])
-				if level >= PROGRESSION.HEAVY_FLESH and distances[tile] <= enemy.RADIUS ** 2:
+				if level >= PROGRESSION.unlock(PROGRESSION.HEAVY_FLESH) and distances[tile] <= enemy.RADIUS ** 2:
 					heavy[tile] = true
 		for tile in pending.keys():
 			if not exposed.has(tile):
@@ -211,7 +211,7 @@ func advance(delta: float, level: int, enemies: Array, probes: PackedVector3Arra
 				infect_tile(tile, severity, duration)
 
 func tile_spread_radius(level: int) -> float:
-	return GRID.CHUNK_SIZE.x * (3.0 if level >= PROGRESSION.STRONGER_FLESH else 1.5) * tile_spread_multiplier
+	return GRID.CHUNK_SIZE.x * (3.0 if level >= PROGRESSION.unlock(PROGRESSION.STRONGER_FLESH) else 1.5) * tile_spread_multiplier
 
 
 func infect_airborne_contacts(point: Vector3, radius: float, traversal: Node3D, duration: float) -> void:

@@ -476,7 +476,7 @@ func build_routes(plan: Array[bool], junction_count: int, spread_out: bool) -> b
 		frontiers.append(make_frontier(direction * 6.0, direction, sizes[i], junctions[i]))
 
 	ice_remaining = 0
-	if level_number >= PROGRESSION.ICE:
+	if level_number >= PROGRESSION.unlock(PROGRESSION.ICE):
 		var candidates: Array[int] = []
 		for i in sizes.size():
 			if sizes[i] >= 5:
@@ -506,8 +506,8 @@ func build_routes(plan: Array[bool], junction_count: int, spread_out: bool) -> b
 		var choices := (GIH_TILES if has_gihs else EMPTY_TILES).duplicate()
 		if level_number >= 8 and has_gihs:
 			choices.append_array(LATE_TILES)
-			if route.icy:
-				choices.append_array(ICE_TILES)
+		if route.icy and has_gihs:
+			choices.append_array(ICE_TILES)
 		if first_level and has_gihs and rich_remaining > 0:
 			choices = ["ceiling"]
 			rich_remaining -= 1
