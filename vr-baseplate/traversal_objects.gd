@@ -152,7 +152,7 @@ func populate() -> void:
 					placed = place_one(tile, kind) or placed
 		if not placed:
 			spare_tiles.append(tile)
-		if level_number >= PROGRESSION.SEAMINES and randf() < 0.1 * (1.0 + 0.5 * minefield_stacks):
+		if level_number >= PROGRESSION.unlock(PROGRESSION.SEAMINES) and randf() < 0.1 * (1.0 + 0.5 * minefield_stacks):
 			place_one(tile, &"seamine")
 	if not entries.values().has(&"jump_pad"):
 		for tile in spare_tiles if better else order:
@@ -186,6 +186,8 @@ func points_for(kind: StringName) -> PackedVector3Array:
 
 
 func place_one(tile: Node3D, kind: StringName) -> bool:
+	if kind == &"seamine" and level_number < PROGRESSION.unlock(PROGRESSION.SEAMINES):
+		return false
 	if not is_instance_valid(tile) or not tile.visible or tile.has_meta(&"collapsed"):
 		return false
 	var radius: float = object_size(kind) * 0.5
@@ -374,6 +376,12 @@ func collect_mine_contacts(probes: PackedVector3Array, player_collider: Collisio
 	return contacts
 
 
+static func mine_fuse() -> float:
+	if Rules.casual:
+		return 1.5
+	return 0.75 if Rules.extreme else MINE_FUSE
+
+
 func contact_step(delta: float, probes: PackedVector3Array, boosting: bool, player_collider: CollisionShape3D = null,
 		guarded := PackedByteArray()) -> Dictionary:
 	var next_touching := {}
@@ -401,7 +409,7 @@ func contact_step(delta: float, probes: PackedVector3Array, boosting: bool, play
 					if contact_probe >= -1:
 						bonk_probe = contact_probe
 				elif not armed.has(object):
-					armed[object] = 0.75 if Rules.extreme else MINE_FUSE
+					armed[object] = mine_fuse()
 					show_mine_ranges(object)
 					var warning := AudioStreamPlayer3D.new()
 					warning.stream = MINE_ARM

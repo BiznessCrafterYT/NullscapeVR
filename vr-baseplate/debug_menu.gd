@@ -177,7 +177,7 @@ func get_catalog(key: String) -> Array[Dictionary]:
 				result.append({"id": id, "title": info.title, "icon": info.get("icon")})
 		for info in [[&"paycheck", "Paycheck", null], [&"business", "Business License", null], [&"gift_magnet", "Gih Magnet", null], [&"shield", "Shield", null], [&"barrier", "Subspacial Barrier", preload("res://icons/Subspacial_Barrier.png")], [&"medal", "Medal", game.MEDAL_ICON], [&"fanny_pack", "Fanny Pack", preload("res://icons/Fanny_Pack.png")]]:
 			result.append({"id": info[0], "title": info[1], "icon": info[2]})
-	return result
+	return result.filter(func(row): return not game.MODPACKS.excluded(row.id))
 
 func step(stick: Vector2, a: bool, b: bool, x: bool, y: bool) -> void:
 	if not active():

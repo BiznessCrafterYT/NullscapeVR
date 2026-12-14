@@ -1,4 +1,5 @@
 extends Node3D
+const Rules := preload("res://modpacks/registry.gd")
 
 const PROGRESSION := preload("res://progression_events.gd")
 
@@ -195,6 +196,8 @@ func _ready() -> void:
 		scatter_pickups()
 	var candidates := pickups.duplicate()
 	candidates.shuffle()
+	if Rules.casual:
+		trih_multiplier = 0
 	for index in roundi(candidates.size() * 0.05) * trih_multiplier:
 		var gem: Node3D = candidates[index]
 		pickups.erase(gem)
@@ -1661,6 +1664,8 @@ func set_live_scattered(enabled: bool) -> void:
 
 
 func update_live_trihs(multiplier: int, size_multiplier: float) -> void:
+	if Rules.casual:
+		return
 	var difference := multiplier - trih_multiplier
 	trih_multiplier = multiplier
 	trih_scale = size_multiplier

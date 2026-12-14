@@ -7,3 +7,7 @@ When these enemies are introduced, apply the following only on Extreme Difficult
 - Razorbloom kills in 10 seconds instead of 15.
 - Voidbreaker materializes an extra volley like Blade Bombardment.
 - Scrapmaw targets the player with an extra laser as it dashes away.
+
+Casual Mode and Extreme Difficulty are mutually exclusive. Both default to off.
+When implementing Voidbreaker, Casual materializes one sword instead of two.
+When implementing Scrapmaw, Casual delays its spawn to roughly 40 seconds instead of 30.

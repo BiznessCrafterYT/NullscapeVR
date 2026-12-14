@@ -57,6 +57,7 @@ const DELUSIONS := {
 	&"hoarding": ["Hoarding", "More enemies and curse stacks · Yield for cursed enemies", preload("res://delusions/hoarding.png")],
 }
 var hope_lives := 0
+var casual_life_milestones := 0
 var conceit_pending := false
 var temporary_enemy_counts := {}
 var assurance_milestones := 0
@@ -864,6 +865,7 @@ func run_debug_action() -> void :
 					for upcoming in range(level_number + 1, target + 1):
 						if upcoming % 5 == 0: rerolls[&"enemy"] += reroll_gain()
 						if upcoming % 7 == 0: rerolls[&"curse"] += reroll_gain()
+				award_casual_lives(target)
 				level_number = target
 				next_tile_budget = float(first_level_tiles)
 				generated_route_tile_count = 0
@@ -957,7 +959,10 @@ func intermission_stages() -> Array[Dictionary]:
 	if MODPACKS.extreme and level_number >= 3:
 		greater = level_number >= 10 and level_number % 5 == 0
 		enemy_shop = true
-		curse_shop = level_number % 10 != 0
+		curse_shop = not greater
+	elif MODPACKS.casual:
+		greater = level_number == 15 or (level_number >= 25 and level_number % 5 == 0)
+		curse_shop = not greater and level_number % 3 == 0
 	var void_icbm_shop: bool = level_number == 15 and enemy_counts[&"icbm"] > 0 and enemy_counts[&"void_icbm"] == 0
 	if level_number == 1 or enemy_shop or void_icbm_shop:
 		var enemies:= available_enemies()
@@ -1471,10 +1476,20 @@ func upgrade_limit(id: StringName, standard: int) -> int:
 
 
 func base_offer(id: StringName, ignore_requirements := false) -> Dictionary:
+	if MODPACKS.excluded(id):
+		return {}
 	if MODPACKS.extreme and id in [&"health_insurance", &"soul_tracers"]:
 		return {}
 	var offer := eligible_upgrade(id, ignore_requirements)
-	if not offer.is_empty() and PRICES.ROWS.has(id):
+	if offer.is_empty():
+		return {}
+	if MODPACKS.casual and PRICES.CASUAL.has(id):
+		var row: Array = PRICES.CASUAL[id]
+		var index := 0 if id == &"paycheck" else owned_count(&"upgrade", id)
+		if index >= row.size():
+			return {}
+		offer.cost = row[index]
+	elif PRICES.ROWS.has(id):
 		var count := owned_count(&"upgrade", id)
 		var prices: Array = PRICES.ROWS[id][int(MODPACKS.extreme)]
 		if count >= prices.size():
@@ -1525,7 +1540,7 @@ func eligible_upgrade(id: StringName, ignore_requirements: bool) -> Dictionary:
 	if id == &"shield" and &"dependance" not in owned_delusions and (ignore_requirements or level_number >= 15) and not shield_upgrade:
 		return {"id":id,"title":"Shield","cost":2000}
 	if id == &"barrier" and (ignore_requirements or level_number >= 10) and barrier_stacks < upgrade_limit(id, 2) \
-			and stacked_upgrades.get(&"defuse_kit", 0) >= DEFUSE_KIT_MAX_STACKS:
+			and (MODPACKS.casual or stacked_upgrades.get(&"defuse_kit", 0) >= DEFUSE_KIT_MAX_STACKS):
 		return {"id":id,"title":"Subspacial Barrier","icon":preload("res://icons/Subspacial_Barrier.png"),"cost":500 if barrier_stacks == 0 else 1250}
 
 	if BOOSTER_UPGRADES.has(id):
@@ -1552,7 +1567,7 @@ func eligible_upgrade(id: StringName, ignore_requirements: bool) -> Dictionary:
 			if paycheck_stacks < 5:
 				return {"id": id, "title": "Paycheck", "detail": "+50 Gihs per clear", "cost": 55}
 		&"business":
-			if business_stacks < 2:
+			if business_stacks < upgrade_limit(id, 2):
 				return {"id": id, "title": "Business License", "detail": "+0.25× Golden Gihs", 
 					"cost": 75 * (business_stacks + 1)}
 		&"gift_magnet":
@@ -1593,6 +1608,8 @@ func buy_upgrade(id: StringName) -> void :
 
 
 func grant_upgrade(id: StringName) -> void:
+	if MODPACKS.excluded(id):
+		return
 	if STACKED_UPGRADES.has(id):
 		stacked_upgrades[id] = mini(stacked_upgrades.get(id, 0) + 1, upgrade_limit(id, STACKED_UPGRADES[id].prices.size()))
 		return
@@ -1619,7 +1636,7 @@ func grant_upgrade(id: StringName) -> void:
 		&"fanny_pack": fanny_pack_equipped = true
 		&"shield": shield_upgrade = true
 		&"barrier":
-			if stacked_upgrades.get(&"defuse_kit", 0) >= DEFUSE_KIT_MAX_STACKS:
+			if MODPACKS.casual or stacked_upgrades.get(&"defuse_kit", 0) >= DEFUSE_KIT_MAX_STACKS:
 				barrier_stacks += 1
 		&"quixotic_wing", &"transient_pennon":
 			if not booster_upgrades.has(id):
@@ -1947,6 +1964,8 @@ func apply_greater(id: StringName) -> void:
 
 
 func apply_curse(curse: StringName) -> void:
+	if MODPACKS.excluded(curse):
+		return
 	if curse == &"mart_slide" and greater_owned.has(&"water_planet"):
 		return
 	if curse in [&"run", &"barotrauma", &"minefield", &"concussive_blast", &"seahorse",
@@ -2417,6 +2436,8 @@ func purification_offers() -> Array[Dictionary]:
 
 
 func add_permanent_curse(id: StringName) -> void:
+	if MODPACKS.excluded(id):
+		return
 	if id == &"":
 		return
 	if not permanent_curses.has(id):
@@ -3622,7 +3643,7 @@ func discard_geometry() -> void :
 	progression_notices.clear()
 	intermission_waiting_for_notices = null
 	clear_progression_notice()
-	golden_multiplier = float(INITIAL_GOLDEN_MULTIPLIER) + business_stacks * 0.25
+	golden_multiplier = base_golden_multiplier()
 	mart_altar_speed = 1.0
 	shields = 0
 	hand_shields.fill(0)
@@ -3800,9 +3821,22 @@ func try_beacon(player_position: Vector3) -> void :
 	advance_level()
 
 
+func base_golden_multiplier() -> float:
+	return float(INITIAL_GOLDEN_MULTIPLIER) + business_stacks * 0.25 + (0.5 if MODPACKS.casual else 0.0)
+
+
 func paycheck_reward() -> int:
 	var altar_bonus := 10 * altars_used_this_level * int(traversal_upgrades.get(&"altar_boons", 0))
 	return (50 + altar_bonus) * paycheck_stacks
+
+
+func award_casual_lives(destination: int) -> void:
+	if not MODPACKS.casual:
+		return
+	var reached := floori(destination / 25.0)
+	if reached > casual_life_milestones:
+		hope_lives += reached - casual_life_milestones
+		casual_life_milestones = reached
 
 
 func advance_level() -> void :
@@ -3823,6 +3857,7 @@ func advance_level() -> void :
 		next_tile_budget = next_tile_count(next_tile_budget, upcoming, actual)
 		if upcoming < destination:
 			skipped_progression_notices.append_array(PROGRESSION.notices_at(upcoming))
+	award_casual_lives(destination)
 	level_number = destination
 	return_to_intermission()
 
@@ -3987,6 +4022,8 @@ func reset_after_death() -> void :
 	run_start_pending = true
 	active_modpacks.clear()
 	MODPACKS.extreme = false
+	MODPACKS.casual = false
+	casual_life_milestones = 0
 	pain_haptics.restart_run(self)
 	if is_instance_valid(debug_grid):
 		debug_grid.close_group(false)
@@ -5483,11 +5520,13 @@ func debug_apply_edits() -> void:
 			&"upgrade":
 				debug_edit_upgrade(id, delta, edit.get("force", false))
 	debug_edits.clear()
-	golden_multiplier = float(INITIAL_GOLDEN_MULTIPLIER) + business_stacks * 0.25
+	golden_multiplier = base_golden_multiplier()
 	apply_jump_upgrades()
 
 
 func debug_edit_curse(id: StringName, delta: int, force := false) -> void:
+	if MODPACKS.excluded(id):
+		return
 	var old := int(permanent_curses.get(id, {}).get("stacks", 0))
 	if delta > 0:
 		if not force and old >= debug_stack_cap(&"curse", id):
@@ -5568,6 +5607,8 @@ func debug_edit_delusion(id: StringName, delta: int) -> void:
 
 
 func debug_edit_upgrade(id: StringName, delta: int, force := false) -> void:
+	if MODPACKS.excluded(id):
+		return
 	var count := owned_count(&"upgrade", id)
 	if delta > 0 and force:
 		if STACKED_UPGRADES.has(id):
@@ -5609,7 +5650,7 @@ func debug_edit_upgrade(id: StringName, delta: int, force := false) -> void:
 		elif id == &"paycheck":
 			paycheck_stacks = mini(5, paycheck_stacks + 1)
 		elif id == &"business":
-			business_stacks = mini(2, business_stacks + 1)
+			business_stacks = mini(upgrade_limit(id, 2), business_stacks + 1)
 		elif id == &"gift_magnet":
 			gift_magnet_stacks = mini(upgrade_limit(id, 3), gift_magnet_stacks + 1)
 		elif count == 0:
@@ -5669,6 +5710,8 @@ func debug_temporary_curse_count(id: StringName) -> int:
 
 
 func debug_add_temporary_curse(id: StringName, duration: int) -> void:
+	if MODPACKS.excluded(id):
+		return
 	if duration <= 0:
 		return
 	var start := level_number
@@ -5711,6 +5754,8 @@ func debug_apply_temporary_curses() -> void:
 
 # Bypass acquisition caps, not the semantics of inherently boolean effects.
 func debug_apply_curse_stack(id: StringName) -> void:
+	if MODPACKS.excluded(id):
+		return
 	var old: int = normal_stacks.get(id, 0)
 	var old_trihs := more_trihs
 	apply_curse(id)
@@ -5747,7 +5792,7 @@ func debug_stack_cap(category: StringName, id: StringName) -> int:
 				return upgrade_limit(id, MOVEMENT_UPGRADES[id].cap)
 			match id:
 				&"paycheck": return 5
-				&"business": return 2
+				&"business": return upgrade_limit(id, 2)
 				&"barrier": return upgrade_limit(id, 2)
 				&"altar_boons": return upgrade_limit(id, 1)
 				&"gift_magnet": return upgrade_limit(id, 3)
@@ -5817,6 +5862,8 @@ func toggle_run_modpack(id: String) -> void:
 	if not MODPACKS.PACKS.has(key):
 		return
 	selected_modpacks[key] = not bool(selected_modpacks.get(key, false))
+	if selected_modpacks[key] and key in ["casual mode", "extreme difficulty"]:
+		selected_modpacks["extreme difficulty" if key == "casual mode" else "casual mode"] = false
 	if is_instance_valid(intermission_shop):
 		intermission_shop.refresh_modpacks(selected_modpacks)
 
@@ -5826,6 +5873,11 @@ func begin_new_run(_selections: Dictionary) -> void:
 		return
 	active_modpacks = selected_modpacks.duplicate()
 	MODPACKS.extreme = modpack_enabled("extreme difficulty")
+	MODPACKS.casual = modpack_enabled("casual mode") and not MODPACKS.extreme
+	if MODPACKS.casual:
+		grant_upgrade(&"grace_wings")
+		grant_upgrade(&"miniature_hourglass")
+		hope_lives = 1
 	if MODPACKS.extreme:
 		rerolls[&"enemy"] = 4
 		rerolls[&"curse"] = 5

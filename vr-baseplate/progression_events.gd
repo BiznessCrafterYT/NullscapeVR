@@ -34,6 +34,8 @@ const NOTICES := [
 
 
 static func unlock(milestone: int) -> int:
+	if Rules.casual and milestone == SEAMINES:
+		return 15
 	if Rules.extreme:
 		match milestone:
 			TRIPMINES, CURSE_SHOPS, ENEMY_SHOPS: return 3
@@ -48,6 +50,8 @@ static func notices_at(level: int) -> Array[Array]:
 	for notice in NOTICES:
 		var levels: Array = notice[0]
 		if levels.size() == 1:
+			if Rules.casual and levels[0] in [TRIPMINES, CURSE_SHOPS]:
+				continue
 			levels = [unlock(levels[0])]
 		if level in levels:
 			notices.append(notice)

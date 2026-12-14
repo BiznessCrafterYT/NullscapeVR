@@ -1,5 +1,7 @@
 extends Node3D
 
+const Rules := preload("res://modpacks/registry.gd")
+
 signal warning
 signal counting_started
 signal attack_started
@@ -144,7 +146,7 @@ func advance(delta: float, can_appear: bool, heavy_fleshed: bool, ability_active
 func begin_warning() -> void:
 	phase = Phase.WARNING
 	remaining = roll_interval()
-	target = randi_range(5, 15)
+	target = randi_range(8, 10) if Rules.casual else randi_range(5, 15)
 	number = 0
 	elapsed = 0.0
 	count_time = 0.0

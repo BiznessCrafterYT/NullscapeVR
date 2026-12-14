@@ -2,15 +2,24 @@ extends RefCounted
 
 # Stable, case-insensitive pack keys. New content is vanilla unless explicitly
 # registered here or its offer declares a modpack.
-const PACKS := {"extreme difficulty": "Extreme Difficulty"}
+const PACKS := {"casual mode": "Casual Mode", "extreme difficulty": "Extreme Difficulty"}
 # One active solo run. Set only at Begin Game and cleared on run reset.
 static var extreme := false
+static var casual := false
+const CASUAL_EXCLUDED := [&"more_trihs", &"bigger_trihs", &"barotrauma", &"minefield",
+	&"defuse_kit", &"radar_tripmines", &"war_horse"]
 const CONTENT := {}
+
+static func excluded(id: StringName) -> bool:
+	return casual and id in CASUAL_EXCLUDED
+
 
 static func normalize(name: String) -> String:
 	return name.strip_edges().to_lower()
 
 static func allows(id: StringName, enabled: Dictionary, declared: String = "") -> bool:
+	if excluded(id):
+		return false
 	var pack := normalize(declared if not declared.is_empty() else String(CONTENT.get(id, "")))
 	return pack.is_empty() or bool(enabled.get(pack, false))
 

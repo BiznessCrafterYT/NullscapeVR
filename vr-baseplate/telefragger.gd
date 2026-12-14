@@ -91,7 +91,7 @@ func teleport(target: Vector3, player_velocity: Vector3, do_ambush: bool, predic
 	var offset := -facing * BELL.FRONT_OFFSET if do_ambush else facing * forward_spawn_distance(facing, player_velocity)
 	if predict_vertical:
 		offset.y += player_velocity.y * BELL.VERTICAL_PREDICTION_SECONDS
-	global_position = target + offset
+	global_position = target + offset * (1.25 if Rules.casual else 1.0)
 	contact_start = global_position
 	velocity = Vector3.ZERO
 	if do_ambush:

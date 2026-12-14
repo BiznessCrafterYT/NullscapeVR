@@ -23,7 +23,7 @@ func run():
 		game.level_number = n
 		var kinds = game.intermission_stages().map(func(stage): return stage.kind)
 		assert(&"enemy" in kinds, str(n))
-		assert((&"curse" in kinds) == (n % 10 != 0), str(n))
+		assert((&"curse" in kinds) == (not (n >= 10 and n % 5 == 0)), str(n))
 		assert((&"greater" in kinds) == (n >= 10 and n % 5 == 0), str(n))
 	assert(Events.notices_at(3).size() == 3)
 	assert(Events.notices_at(5)[0][3].begins_with("Ice"))
@@ -50,7 +50,7 @@ func run():
 	springer.emit_wave(Vector3.ZERO, false)
 	assert(springer.waves[0].strength == 2 and springer.waves[0].radius == springer.WAVE_RADIUS * 1.25)
 	var trail = preload("res://husk/trail.gd").new()
-	root.add_child(trail)
+	game.add_child(trail)
 	trail.add_husk()
 	assert(trail.partners.size() == 1)
 	trail.moving = true
@@ -59,7 +59,7 @@ func run():
 	assert(trail.advance(5.0, Vector3.UP, Vector3.LEFT, Vector3.RIGHT, probes))
 	assert(trail.partners[0].visible)
 	var tele = preload("res://telefragger.gd").new()
-	root.add_child(tele)
+	game.add_child(tele)
 	tele.advance(tele.remaining + 0.01, Vector3.ZERO, Vector3.FORWARD, Vector3.ZERO)
 	assert(tele.ambush_elapsed == 0.0)
 	game.level_number = 40
@@ -78,6 +78,7 @@ func run():
 			var row = Prices.ROWS[id][int(extreme)]
 			for i in row.size():
 				match id:
+					&"business": game.business_stacks = i
 					&"weight_band": game.movement_upgrade_stacks[id] = i
 					&"barrier": game.barrier_stacks = i
 					&"gift_magnet": game.gift_magnet_stacks = i
@@ -97,5 +98,8 @@ func run():
 	game.begin_new_run({})
 	assert(not Rules.extreme and game.rerolls.enemy == 2 and game.rerolls.curse == 3)
 	assert(not Guardian.beam_contains(10.0 * Vector3.RIGHT.rotated(Vector3.UP, PI / 6)))
+	game.queue_free()
+	await process_frame
+	await create_timer(0.25).timeout
 	print("Extreme Difficulty checks passed")
 	quit()

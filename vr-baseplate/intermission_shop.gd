@@ -477,9 +477,9 @@ func setup_modpacks(packs: Dictionary, enabled: Dictionary) -> void:
 		modpack_ids.append(String(key))
 		modpack_names[key] = packs[key]
 		var x := (float(index) - float(packs.size() - 1) * 0.5) * 1.35
-		if key == "extreme difficulty":
+		if key in ["extreme difficulty", "casual mode"]:
 			var badge := Sprite3D.new()
-			badge.texture = preload("res://modpacks/extreme.png")
+			badge.texture = preload("res://modpacks/casual.png") if key == "casual mode" else preload("res://modpacks/extreme.png")
 			badge.pixel_size = 0.30 / badge.texture.get_width()
 			badge.position = Vector3(x, 0.95, -2.8)
 			add_child(badge)
