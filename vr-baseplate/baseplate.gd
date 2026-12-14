@@ -325,6 +325,10 @@ var infinite_gihconomy := false
 const DEBUG_ALTARS := ["None", "Chance", "Purgatory", "Echo", "Chaos", "Protection", "Duality", "Passage", "Curses", "Purification", "Reroll", "Wishes"]
 var debug_altar := 0
 var debug_level := 1
+const DEBUG_GRID := preload("res://debug_menu.gd")
+var debug_grid: DEBUG_GRID
+var debug_edits: Array[Dictionary] = []
+var debug_temporary_enemies: Array[Dictionary] = []
 const GRACE_WINGS_ACCELERATION := 15.0
 const AIR_STRAFE_ACCELERATION := 1.5
 var forced_altar := ""
@@ -428,6 +432,9 @@ func _ready() -> void :
 	menu_panel.render_priority = 120
 	menu_panel.position = Vector3(0, 0.03, -1.0)
 	head.add_child(menu_panel)
+	debug_grid = DEBUG_GRID.new()
+	head.add_child(debug_grid)
+	debug_grid.setup(self)
 	temporary_curse_bar.position = Vector3(0,0.34,-1.1)
 	temporary_curse_bar.pixel_size = 0.0007
 	temporary_curse_bar.font_size = 38
@@ -595,6 +602,9 @@ func _physics_process(delta: float) -> void :
 		update_prompt.handle_choice(left.get_vector2(&"primary"), quick_drop, save_player_settings)
 		quick_drop = false
 		menu_edge = false
+	if menu_edge and debug_grid.active():
+		debug_grid.close_group()
+		menu_edge = false
 	if menu_edge:
 		menu_panel.visible = not menu_panel.visible
 		if menu_panel.visible:
@@ -603,9 +613,16 @@ func _physics_process(delta: float) -> void :
 			menu_axis_held = 0
 			debug_level = level_number
 			refresh_menu()
+	if debug_grid.active() and not menu_panel.visible:
+		debug_grid.close_group()
 	if menu_panel.visible:
-		update_player_menu(left.get_vector2(&"primary"), quick_drop)
+		if debug_grid.active():
+			debug_grid.step(left.get_vector2(&"primary"), a_pressed, b_pressed, x_pressed, left.is_button_pressed(&"by_button"))
+		else:
+			update_player_menu(left.get_vector2(&"primary"), quick_drop)
 		quick_drop = false
+		forward_boost = false
+		aimed_boost = false
 	update_tracking(delta, medal_blocks_abilities)
 	var abilities_enabled := not medal_blocks_abilities and (not infection or infection.severity < 2)
 	cleanse_cooldown = maxf(0.0, cleanse_cooldown - delta)
@@ -669,7 +686,7 @@ func update_player_menu(stick: Vector2, confirm: bool) -> void :
 			if classes_open:
 				class_cursor = clampi(class_cursor + (-1 if axis > 0 else 1), 0, MENU_CLASSES.size() - 1)
 			else:
-				menu_row = clampi(menu_row + (-1 if axis > 0 else 1), 0, 5)
+				menu_row = clampi(menu_row + (-1 if axis > 0 else 1), 0, 10)
 		elif absi(axis) == 1 and not classes_open:
 			if menu_row == 0:
 				set_alternate_colors(axis > 0)
@@ -710,6 +727,7 @@ func refresh_menu() -> void :
 		"Infinite Gihconomy   " + ("On" if infinite_gihconomy else "Off"),
 		"Force an Altar   ‹ %s ›" % DEBUG_ALTARS[debug_altar],
 		"Skip to Level   ‹ %d ›" % debug_level,
+		"Enemies  ›", "Curses  ›", "Greater Curses  ›", "Delusions  ›", "Upgrades  ›",
 	]
 	for index in debug_options.size():
 		menu_panel.text += "\n%s%s" % ["› " if menu_row == index + 3 else "", debug_options[index]]
@@ -752,6 +770,9 @@ func set_alternate_colors(enabled: bool) -> void :
 
 
 func run_debug_action() -> void :
+	if menu_row >= 6 and menu_row <= 10:
+		debug_grid.open_group(menu_row - 6)
+		return
 	match menu_row:
 		3:
 			infinite_gihconomy = not infinite_gihconomy
@@ -1633,6 +1654,7 @@ func enter_level() -> void :
 	menu_panel.hide()
 	$Music.stop()
 	discard_geometry()
+	debug_apply_edits()
 
 	await get_tree().process_frame
 	await get_tree().process_frame
@@ -1767,6 +1789,7 @@ func enter_level() -> void :
 	await get_tree().create_timer(1.0, false).timeout
 	setup_traversal()
 	spawn_level_enemies()
+	debug_spawn_temporary_enemies()
 	if traversal_upgrades.has(&"star_marts"):
 		spawn_star_mart()
 	if &"hoarding" in owned_delusions:
@@ -2554,7 +2577,7 @@ func spawn_level_enemies() -> void :
 
 func cache_cadence_locations() -> void:
 	cadence_locations.clear()
-	if level_number < CADENCE.FIRST_LEVEL and &"hoarding" not in owned_delusions and &"greed" not in owned_delusions:
+	if level_number < CADENCE.FIRST_LEVEL and &"hoarding" not in owned_delusions and &"greed" not in owned_delusions and enemy_counts[&"cadence"] <= 0 and debug_temporary_count(&"cadence") <= 0:
 		return
 	for gem in geometry.pickups:
 		cadence_locations[gem.global_position] = gem.get_parent()
@@ -3428,6 +3451,8 @@ func update_progression_notice(delta: float) -> void:
 
 
 func discard_geometry() -> void :
+	if is_instance_valid(debug_grid):
+		debug_grid.close_group()
 	if is_instance_valid(hunk):
 		hunk.queue_free()
 		hunk = null
@@ -3779,6 +3804,8 @@ func step_bell_death(delta: float) -> void :
 
 
 func end_run(death_cue: StringName, bell_death:= false, operator_flash:= false) -> void :
+	if is_instance_valid(debug_grid):
+		debug_grid.close_group()
 	if death_black_remaining > 0.0:
 		return
 	if is_instance_valid(oblivion):
@@ -3845,6 +3872,10 @@ func finish_hope_intermission(selections: Dictionary) -> void:
 
 
 func reset_after_death() -> void :
+	if is_instance_valid(debug_grid):
+		debug_grid.close_group(false)
+	debug_edits.clear()
+	debug_temporary_enemies.clear()
 	medal_equipped = false
 	medal_curses = MEDAL_CURSES.new()
 	owned_delusions.clear()
@@ -5231,3 +5262,248 @@ func spawn_water_mart(at: Vector3, kind: int) -> void:
 	mart.position = at
 	geometry.add_child(mart)
 	marts.append(mart)
+
+
+# Debug edits are run-local and applied before generating the next level.
+# This avoids deleting a live Cadence's instruments, collapsing geometry,
+# or invalidating traversal anchors in the middle of a physics update.
+func debug_queue_edit(category: StringName, id: StringName, delta: int) -> void:
+	if delta < 0 and debug_display_count(category, id) <= 0:
+		return
+	debug_edits.append({"category": category, "id": id, "delta": delta})
+
+
+func debug_display_count(category: StringName, id: StringName) -> int:
+	var count := debug_owned_count(category, id)
+	for edit in debug_edits:
+		if edit.category == category and edit.id == id:
+			count = maxi(0, count + int(edit.delta))
+	return count
+
+
+func debug_owned_count(category: StringName, id: StringName) -> int:
+	match category:
+		&"enemy": return int(enemy_counts.get(id, 0))
+		&"curse": return int(permanent_curses.get(id, {}).get("stacks", 0))
+		&"greater": return int(malfunction if id == &"malfunction" else greater_owned.has(id))
+		&"delusion": return int(owned_delusions.has(id))
+		&"upgrade":
+			if STACKED_UPGRADES.has(id):
+				return int(stacked_upgrades.get(id, 0))
+			if TRAVERSAL_UPGRADES.has(id):
+				return int(traversal_upgrades.has(id))
+			if BOOSTER_UPGRADES.has(id):
+				return int(booster_upgrades.has(id))
+			if MOVEMENT_UPGRADES.has(id):
+				return int(movement_upgrade_stacks.get(id, 0))
+			match id:
+				&"paycheck": return paycheck_stacks
+				&"business": return business_stacks
+				&"gift_magnet": return gift_magnet_stacks
+				&"shield": return int(shield_upgrade)
+				&"barrier": return barrier_stacks
+				&"medal": return int(medal_equipped)
+				&"fanny_pack": return int(fanny_pack_equipped)
+	return 0
+
+
+func debug_temporary_count(id: StringName) -> int:
+	var count := 0
+	for entry in debug_temporary_enemies:
+		if entry.id == id and level_number < int(entry.end_level):
+			count += 1
+	return count
+
+
+func debug_add_temporary_enemy(id: StringName, duration: int) -> void:
+	if duration <= 0 or not enemy_counts.has(id):
+		return
+	debug_temporary_enemies.append({"id": id, "start_level": level_number, "end_level": level_number + duration})
+	if in_level and not level_starting and death_black_remaining <= 0.0 and is_instance_valid(geometry):
+		debug_spawn_one(id)
+
+
+func debug_spawn_one(id: StringName) -> void:
+	if id == &"random":
+		var choices := available_enemies(true, true, true).filter(func(offer): return encounter_can_spawn(offer.id, true))
+		if choices.is_empty():
+			return
+		id = choices.pick_random().id
+	if not encounter_can_spawn(id, true):
+		return
+	if id == &"cadence" and cadence_locations.is_empty():
+		cache_cadence_locations()
+	spawn_enemy(id, spawn_point(randi_range(0, 7)), 0.0, 1.0, false, true, false)
+
+
+func debug_spawn_temporary_enemies() -> void:
+	debug_temporary_enemies = debug_temporary_enemies.filter(func(entry): return level_number < int(entry.end_level))
+	for entry in debug_temporary_enemies:
+		if level_number >= int(entry.start_level):
+			debug_spawn_one(entry.id)
+
+
+func debug_apply_edits() -> void:
+	for edit in debug_edits:
+		var id: StringName = edit.id
+		var delta: int = edit.delta
+		match edit.category:
+			&"enemy":
+				if enemy_counts.has(id):
+					enemy_counts[id] = maxi(0, int(enemy_counts[id]) + delta)
+					if id in [&"operator", &"void_icbm", &"cadence"]:
+						enemy_counts[id] = mini(1, enemy_counts[id])
+			&"curse":
+				debug_edit_curse(id, delta)
+			&"greater":
+				debug_edit_greater(id, delta)
+			&"delusion":
+				debug_edit_delusion(id, delta)
+			&"upgrade":
+				debug_edit_upgrade(id, delta)
+	debug_edits.clear()
+	golden_multiplier = float(INITIAL_GOLDEN_MULTIPLIER) + business_stacks * 0.25
+	apply_jump_upgrades()
+
+
+func debug_edit_curse(id: StringName, delta: int) -> void:
+	var old := int(permanent_curses.get(id, {}).get("stacks", 0))
+	if delta > 0:
+		# Debug selection bypasses the shop's level/ownership availability.
+		# Keep mutually exclusive normal curse mechanics consistent.
+		if id == &"fragile_gihs" or id == &"lap_two":
+			remove_permanent_curse(&"lap_two" if id == &"fragile_gihs" else &"fragile_gihs")
+			normal_stacks[id] = 1
+			permanent_curses[id] = {"id": id, "title": String(id).capitalize(), "stacks": 1}
+		else:
+			add_permanent_curse(id)
+	else:
+		if old <= 0:
+			return
+		var remaining := old - 1
+		var offer: Dictionary = permanent_curses[id].duplicate()
+		remove_permanent_curse(id)
+		if remaining > 0:
+			offer.stacks = remaining
+			permanent_curses[id] = offer
+			for i in remaining:
+				apply_curse(id)
+
+
+func debug_edit_greater(id: StringName, delta: int) -> void:
+	if id == &"malfunction":
+		malfunction = delta > 0
+		return
+	if delta > 0 and not greater_owned.has(id):
+		if id == &"water_planet":
+			greater_owned.erase(&"mart_slide")
+			normal_stacks.erase(&"mart_slide")
+		greater_owned[id] = true
+		if id == &"trap_card":
+			enemy_counts[&"random"] += 3
+	elif delta < 0 and greater_owned.has(id):
+		greater_owned.erase(id)
+		if id == &"trap_card":
+			enemy_counts[&"random"] = maxi(0, enemy_counts[&"random"] - 3)
+
+
+func debug_edit_delusion(id: StringName, delta: int) -> void:
+	if not DELUSIONS.has(id):
+		return
+	if delta > 0 and id not in owned_delusions:
+		owned_delusions.append(id)
+		match id:
+			&"hope": hope_lives += 1
+			&"conceit", &"arrogance":
+				grant_stackable_upgrade_bonus()
+				conceit_pending = id == &"conceit"
+			&"assurance":
+				rerolls[&"enemy"] += 4
+				rerolls[&"curse"] += 4
+				rerolls[&"greater"] += 1
+				apply_assurance_milestone(level_number)
+			&"overconfidence": convert_existing_temporary_curses()
+			&"desire":
+				var choices := desire_upgrades()
+				if not choices.is_empty():
+					var chosen: Dictionary = choices.pick_random()
+					grant_upgrade(chosen.id)
+					desire_curses_pending = desire_curse_count(chosen.id)
+	elif delta < 0 and id in owned_delusions:
+		owned_delusions.erase(id)
+		match id:
+			&"hope": hope_lives = maxi(0, hope_lives - 1)
+			&"conceit": conceit_pending = false
+			&"overconfidence": overconfidence_conversions = 0
+			&"desire": desire_curses_pending = 0
+
+
+func debug_edit_upgrade(id: StringName, delta: int) -> void:
+	var count := debug_owned_count(&"upgrade", id)
+	if delta > 0:
+		if STACKED_UPGRADES.has(id):
+			grant_upgrade(id)
+		elif TRAVERSAL_UPGRADES.has(id):
+			if count == 0:
+				if id == &"war_horse":
+					traversal_upgrades[id] = true
+				else:
+					grant_upgrade(id)
+		elif BOOSTER_UPGRADES.has(id):
+			if count == 0:
+				grant_upgrade(id)
+		elif MOVEMENT_UPGRADES.has(id):
+			if count < int(MOVEMENT_UPGRADES[id].cap):
+				grant_upgrade(id)
+		elif id == &"barrier":
+			barrier_stacks = mini(2, barrier_stacks + 1)
+		elif id == &"paycheck":
+			paycheck_stacks = mini(5, paycheck_stacks + 1)
+		elif id == &"business":
+			business_stacks = mini(2, business_stacks + 1)
+		elif id == &"gift_magnet":
+			gift_magnet_stacks = mini(3, gift_magnet_stacks + 1)
+		elif count == 0:
+			grant_upgrade(id)
+		return
+	if count <= 0:
+		return
+	if STACKED_UPGRADES.has(id):
+		if count == 1:
+			stacked_upgrades.erase(id)
+		else:
+			stacked_upgrades[id] = count - 1
+	elif TRAVERSAL_UPGRADES.has(id):
+		traversal_upgrades.erase(id)
+		match id:
+			&"propeller_hat": port.propeller_hat_equipped = false
+			&"helmet": port.helmet_equipped = false
+			&"ice_skates": port.ice_skates_equipped = false
+			&"jet_boosters": port.jet_boosters_equipped = false
+			&"spring_step": port.spring_step_equipped = false
+	elif BOOSTER_UPGRADES.has(id):
+		booster_upgrades.erase(id)
+		if id in [&"double_jump", &"pocket_bell"]:
+			port.max_air_jumps = maxi(0, port.max_air_jumps - 1)
+			port.air_jumps = mini(port.air_jumps, port.max_air_jumps)
+		if id == &"double_jump":
+			double_jump_purchase_level = -1
+		if id == &"miniature_hourglass":
+			port.hourglass_equipped = false
+		if id in [&"quixotic_wing", &"transient_pennon"]:
+			port.flight_capacity = maxf(0.0, port.flight_capacity - 1.5)
+			port.flight_remaining = minf(port.flight_remaining, port.flight_capacity)
+	elif MOVEMENT_UPGRADES.has(id):
+		if count == 1:
+			movement_upgrade_stacks.erase(id)
+		else:
+			movement_upgrade_stacks[id] = count - 1
+	else:
+		match id:
+			&"paycheck": paycheck_stacks = maxi(0, paycheck_stacks - 1)
+			&"business": business_stacks = maxi(0, business_stacks - 1)
+			&"gift_magnet": gift_magnet_stacks = maxi(0, gift_magnet_stacks - 1)
+			&"barrier": barrier_stacks = maxi(0, barrier_stacks - 1)
+			&"shield": shield_upgrade = false
+			&"medal": medal_equipped = false
+			&"fanny_pack": fanny_pack_equipped = false
