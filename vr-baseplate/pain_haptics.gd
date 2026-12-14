@@ -48,7 +48,7 @@ func amplitude(index: int, level: int) -> float:
 func advance(delta: float, game) -> void:
 	for i in 2:
 		ages[i] += delta
-	if game.tactilesensitive_mode or not game.in_level or game.level_starting or game.death_black_remaining > 0.0:
+	if game.tactilesensitive_mode == 2 or not game.in_level or game.level_starting or game.death_black_remaining > 0.0:
 		stop_outputs(game)
 		return
 	if not game.get_viewport().use_xr:
@@ -57,10 +57,15 @@ func advance(delta: float, game) -> void:
 	if pulse_clock < UPDATE_INTERVAL:
 		return
 	pulse_clock = 0.0
-	var damping := 0.5 if game.traversal_upgrades.has(&"nano_fiber") else 1.0
+	var mode: int = game.tactilesensitive_mode
+	var damping := 0.5 if game.shield_upgrade or game.traversal_upgrades.has(&"nano_fiber") else 1.0
 	for i in 2:
-		var recovery := 0.2 if hunk_recovery_levels[i] == game.level_number else 0.0
-		var strength := maxf(pin, maxf(recovery, amplitude(i, game.level_number))) * damping
+		var injury := amplitude(i, game.level_number)
+		var hunk_injury := injury if causes[i] == &"hunk" else 0.0
+		var ordinary := injury if causes[i] != &"hunk" and mode == 0 else 0.0
+		var recovery := 0.2 if mode == 0 and hunk_recovery_levels[i] == game.level_number else 0.0
+		var hunk_strength := maxf(pin, hunk_injury) * (damping if mode == 1 else 1.0)
+		var strength := maxf(ordinary * damping, maxf(hunk_strength, recovery))
 		var controller: XRController3D = game.hands[i]
 		if controller.get_is_active():
 			if strength > 0.0 or last[i] > 0.0:

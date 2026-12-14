@@ -218,7 +218,7 @@ var operator_encounter: OPERATOR
 var operator_death:= false
 var malfunction:= false
 var photosensitivity_mode:= false
-var tactilesensitive_mode := false
+var tactilesensitive_mode := 0 # 0 Off, 1 On, 2 Super On
 const PAIN_HAPTICS := preload("res://pain_haptics.gd")
 var pain_haptics := PAIN_HAPTICS.new()
 var operator_transition_seconds:= OPERATOR_DEATH_SECONDS
@@ -701,7 +701,7 @@ func update_player_menu(stick: Vector2, confirm: bool) -> void :
 				if in_level and is_instance_valid(geometry):
 					apply_bell_visuals()
 			elif menu_row == 2:
-				tactilesensitive_mode = axis > 0
+				tactilesensitive_mode = clampi(tactilesensitive_mode + axis, 0, 2)
 				pain_haptics.stop_outputs(self)
 				save_player_settings()
 			elif menu_row == 5:
@@ -724,7 +724,7 @@ func refresh_menu() -> void :
 	var colors:= "Alternate Colors   ‹ %s ›" % ("On" if alternate_colors else "Off")
 	var classes:= "Classes   " + ("▴" if classes_open else "▾")
 	var photosensitivity:= "Photosensitivity Mode   ‹ %s ›" % ("On" if photosensitivity_mode else "Off")
-	var tactile := "Tactilesensitive Mode   ‹ %s ›" % ("On" if tactilesensitive_mode else "Off")
+	var tactile := "Tactilesensitive Mode   ‹ %s ›" % ["Off", "On", "Super On"][tactilesensitive_mode]
 	menu_panel.text = "Options\n\n%s%s\n%s%s\n%s%s\n%s%s" % [
 		"› " if menu_row == 0 else "", colors, "› " if menu_row == 1 else "", photosensitivity,
 		"› " if menu_row == 2 else "", tactile, "› " if menu_row == 3 else "", classes]
@@ -751,7 +751,7 @@ func load_player_settings() -> void:
 		return
 	alternate_colors = bool(settings.get_value("player", "alternate_colors", false))
 	photosensitivity_mode = bool(settings.get_value("player", "photosensitivity_mode", false))
-	tactilesensitive_mode = bool(settings.get_value("player", "tactilesensitive_mode", false))
+	tactilesensitive_mode = clampi(int(settings.get_value("player", "tactilesensitive_mode", 0)), 0, 2)
 	var saved_class := str(settings.get_value("player", "selected_class", selected_class))
 	if saved_class in MENU_CLASSES:
 		selected_class = saved_class
