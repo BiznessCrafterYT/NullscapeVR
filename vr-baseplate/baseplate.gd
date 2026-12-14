@@ -156,7 +156,7 @@ const TRAVERSAL_UPGRADES := {
 	&"advanced_gravity_coil": {"title": "Advanced Gravity Coil", "detail": "Hold a trigger with its hand above your head for 25% less gravity", "minimum": 8, "cost": 600, "icon": preload("res://icons/AdvancedGravityCoil.png")},
 	&"star_marts": {"title": "Star Marts", "detail": "Touch a Star Mart for +25% movement strength, +2 m Gih range and debuff immunity for 25 s", "minimum": 8, "cost": 300, "icon": preload("res://icons/StarMarts.png")},
 	&"high_pain_tolerance": {"title": "High Pain Tolerance", "detail": "Survive certain hand hits by losing the hand for the level", "minimum": 8, "cost": 225},
-	&"nano_fiber": {"title": "Nano-Fiber", "detail": "Each shield protects your body and each hand separately", "minimum": 28, "cost": 11000},
+	&"nano_fiber": {"title": "Nano-Fiber", "detail": "Each shield protects your body and each hand separately · Pain haptics reduced by 50%", "minimum": 28, "cost": 11000},
 	&"radar": {"title": "Radar", "detail": "Highlights Gihs within 8 m", "cost": 125},
 	&"radar_enemies": {"title": "Radar Module: Enemies", "detail": "Marks trackable enemies", "cost": 150},
 	&"radar_altars": {"title": "Radar Module: Altars", "detail": "Pulses available Altars every 12 s", "cost": 250},
@@ -218,6 +218,9 @@ var operator_encounter: OPERATOR
 var operator_death:= false
 var malfunction:= false
 var photosensitivity_mode:= false
+var tactilesensitive_mode := false
+const PAIN_HAPTICS := preload("res://pain_haptics.gd")
+var pain_haptics := PAIN_HAPTICS.new()
 var operator_transition_seconds:= OPERATOR_DEATH_SECONDS
 
 const FLESH:= preload("res://flesh/enemy.gd")
@@ -513,6 +516,7 @@ func apply_headset_rate(rate: float) -> void :
 
 
 func _physics_process(delta: float) -> void :
+	pain_haptics.advance(delta, self)
 	if death_black_remaining > 0.0:
 		death_fade_in_elapsed += delta
 		var screen:= death_quad.material_override as ShaderMaterial
@@ -687,7 +691,7 @@ func update_player_menu(stick: Vector2, confirm: bool) -> void :
 			if classes_open:
 				class_cursor = clampi(class_cursor + (-1 if axis > 0 else 1), 0, MENU_CLASSES.size() - 1)
 			else:
-				menu_row = clampi(menu_row + (-1 if axis > 0 else 1), 0, 10)
+				menu_row = clampi(menu_row + (-1 if axis > 0 else 1), 0, 11)
 		elif absi(axis) == 1 and not classes_open:
 			if menu_row == 0:
 				set_alternate_colors(axis > 0)
@@ -696,18 +700,22 @@ func update_player_menu(stick: Vector2, confirm: bool) -> void :
 				stop_bell_ring_flash()
 				if in_level and is_instance_valid(geometry):
 					apply_bell_visuals()
-			elif menu_row == 4:
-				debug_altar = posmod(debug_altar + axis, DEBUG_ALTARS.size())
+			elif menu_row == 2:
+				tactilesensitive_mode = axis > 0
+				pain_haptics.stop_outputs(self)
+				save_player_settings()
 			elif menu_row == 5:
+				debug_altar = posmod(debug_altar + axis, DEBUG_ALTARS.size())
+			elif menu_row == 6:
 				debug_level = clampi(debug_level + axis, 1, maxi(level_number, 60))
 		menu_axis_held = axis
-	if confirm and menu_row == 2:
+	if confirm and menu_row == 3:
 		if classes_open:
 			selected_class = MENU_CLASSES[class_cursor]
 		else:
 			class_cursor = MENU_CLASSES.find(selected_class)
 		classes_open = not classes_open
-	if confirm and menu_row >= 3:
+	if confirm and menu_row >= 4:
 		run_debug_action()
 	refresh_menu()
 
@@ -716,9 +724,10 @@ func refresh_menu() -> void :
 	var colors:= "Alternate Colors   ‹ %s ›" % ("On" if alternate_colors else "Off")
 	var classes:= "Classes   " + ("▴" if classes_open else "▾")
 	var photosensitivity:= "Photosensitivity Mode   ‹ %s ›" % ("On" if photosensitivity_mode else "Off")
-	menu_panel.text = "Options\n\n%s%s\n%s%s\n%s%s" % [
-		"› " if menu_row == 0 else "", colors, "› " if menu_row == 1 else "", photosensitivity, 
-		"› " if menu_row == 2 else "", classes]
+	var tactile := "Tactilesensitive Mode   ‹ %s ›" % ("On" if tactilesensitive_mode else "Off")
+	menu_panel.text = "Options\n\n%s%s\n%s%s\n%s%s\n%s%s" % [
+		"› " if menu_row == 0 else "", colors, "› " if menu_row == 1 else "", photosensitivity,
+		"› " if menu_row == 2 else "", tactile, "› " if menu_row == 3 else "", classes]
 	if classes_open:
 		for i in MENU_CLASSES.size():
 			menu_panel.text += "\n    %s%s%s" % [
@@ -731,8 +740,8 @@ func refresh_menu() -> void :
 		"Enemies  ›", "Curses  ›", "Greater Curses  ›", "Delusions  ›", "Upgrades  ›",
 	]
 	for index in debug_options.size():
-		menu_panel.text += "\n%s%s" % ["› " if menu_row == index + 3 else "", debug_options[index]]
-	if menu_row == 4 and not forced_altar.is_empty():
+		menu_panel.text += "\n%s%s" % ["› " if menu_row == index + 4 else "", debug_options[index]]
+	if menu_row == 5 and not forced_altar.is_empty():
 		menu_panel.text += "\nQueued altar: " + forced_altar
 
 
@@ -742,6 +751,7 @@ func load_player_settings() -> void:
 		return
 	alternate_colors = bool(settings.get_value("player", "alternate_colors", false))
 	photosensitivity_mode = bool(settings.get_value("player", "photosensitivity_mode", false))
+	tactilesensitive_mode = bool(settings.get_value("player", "tactilesensitive_mode", false))
 	var saved_class := str(settings.get_value("player", "selected_class", selected_class))
 	if saved_class in MENU_CLASSES:
 		selected_class = saved_class
@@ -752,6 +762,7 @@ func save_player_settings() -> Error:
 	settings.load(PLAYER_SETTINGS)
 	settings.set_value("player", "alternate_colors", alternate_colors)
 	settings.set_value("player", "photosensitivity_mode", photosensitivity_mode)
+	settings.set_value("player", "tactilesensitive_mode", tactilesensitive_mode)
 	settings.set_value("player", "selected_class", selected_class)
 	var temporary := PLAYER_SETTINGS + ".tmp"
 	var result := settings.save(temporary)
@@ -771,18 +782,18 @@ func set_alternate_colors(enabled: bool) -> void :
 
 
 func run_debug_action() -> void :
-	if menu_row >= 6 and menu_row <= 10:
-		debug_grid.open_group(menu_row - 6)
+	if menu_row >= 7 and menu_row <= 11:
+		debug_grid.open_group(menu_row - 7)
 		return
 	match menu_row:
-		3:
+		4:
 			infinite_gihconomy = not infinite_gihconomy
 			if is_instance_valid(intermission_shop):
 				intermission_shop.set_balance(shop_balance())
 			refresh_wrists()
-		4:
-			forced_altar = "" if debug_altar == 0 else DEBUG_ALTARS[debug_altar]
 		5:
+			forced_altar = "" if debug_altar == 0 else DEBUG_ALTARS[debug_altar]
+		6:
 			menu_panel.hide()
 			var target := debug_level
 			if target != level_number:
@@ -3335,6 +3346,9 @@ func damage_is_lethal(contacts: Dictionary, parts: PackedInt32Array, cause: Stri
 
 
 func lose_hand(index: int, cause: StringName, direction: Vector3, springer: SPRINGER) -> void:
+	if port.lost_hands[index]:
+		return
+	pain_haptics.hand_lost(index, cause, level_number)
 	var hand := hand_visuals[index]
 	if cause in [&"springer", &"mart", &"baby", &"guardian"]:
 		var effect := HAND_LOSS_FX.new()
@@ -3454,6 +3468,7 @@ func update_progression_notice(delta: float) -> void:
 
 
 func discard_geometry() -> void :
+	pain_haptics.leave_level(self)
 	if is_instance_valid(debug_grid):
 		debug_grid.close_group()
 	if is_instance_valid(hunk):
@@ -3807,6 +3822,7 @@ func step_bell_death(delta: float) -> void :
 
 
 func end_run(death_cue: StringName, bell_death:= false, operator_flash:= false) -> void :
+	pain_haptics.reset(self)
 	if is_instance_valid(debug_grid):
 		debug_grid.close_group()
 	if death_black_remaining > 0.0:
@@ -3875,6 +3891,7 @@ func finish_hope_intermission(selections: Dictionary) -> void:
 
 
 func reset_after_death() -> void :
+	pain_haptics.reset(self)
 	if is_instance_valid(debug_grid):
 		debug_grid.close_group(false)
 	debug_edits.clear()
@@ -4479,7 +4496,7 @@ func update_level(delta: float) -> void :
 	for guardian in guardians:
 		var contacts := {}
 		guardian.advance(delta, waist, rig.velocity, probes, contacts)
-		if damage_is_lethal(contacts, parts, &"guardian") or damage_is_lethal(guardian.beam_contacts, parts, &"guardian_beam"):
+		if damage_is_lethal(contacts, parts, &"guardian_beam" if guardian.voidbound else &"guardian") or damage_is_lethal(guardian.beam_contacts, parts, &"guardian_beam"):
 			end_run(&"")
 			return
 	for sigil in sigils:

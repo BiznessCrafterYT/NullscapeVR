@@ -213,6 +213,7 @@ func begin_crush(game) -> void:
 	state = State.CRUSH
 	crushing = true
 	crush_elapsed = 0.0
+	game.pain_haptics.pin_started()
 	stop_theme()
 	if game.grindrails:
 		game.grindrails.detach()
@@ -260,6 +261,7 @@ func begin_crush(game) -> void:
 
 func advance_crush(delta: float, game) -> void:
 	crush_elapsed += delta
+	game.pain_haptics.pin_progress(clampf(crush_elapsed / PIN_SECONDS, 0.0, 1.0))
 	game.rig.velocity = Vector3.ZERO
 	var progress := clampf(crush_elapsed/PIN_SECONDS,0.0,1.0)
 	game.rig.global_position = crush_origin.lerp(crush_destination,progress*progress)

@@ -1,0 +1,89 @@
+extends RefCounted
+
+const UPDATE_INTERVAL := 0.05
+var causes: Array[StringName] = [&"", &""]
+var ages := PackedFloat32Array([0.0, 0.0])
+var injury_levels := PackedInt32Array([-1, -1])
+var pin := 0.0
+var pulse_clock := 0.0
+var last := PackedFloat32Array([0.0, 0.0])
+
+func hand_lost(index: int, cause: StringName, level: int) -> void:
+	causes[index] = cause
+	ages[index] = 0.0
+	injury_levels[index] = level
+	pulse_clock = UPDATE_INTERVAL
+
+func pin_started() -> void:
+	pin = 0.25
+	pulse_clock = UPDATE_INTERVAL
+
+func pin_progress(progress: float) -> void:
+	pin = lerpf(0.25, 0.5, progress) if progress < 1.0 else 0.0
+
+func amplitude(index: int, level: int) -> float:
+	var t := ages[index]
+	var elapsed_levels := level - injury_levels[index]
+	if causes[index] == &"hunk" and elapsed_levels == 1:
+		return 0.2
+	if elapsed_levels != 0:
+		return 0.0
+	match causes[index]:
+		&"mart": return lerpf(0.5, 0.1, clampf(t / 0.75, 0.0, 1.0))
+		&"baby": return lerpf(0.3, 0.75, t / 0.2) if t < 0.2 else lerpf(0.75, 0.0, clampf((t - 0.2) / 0.3, 0.0, 1.0))
+		&"springer": return 1.0 if t < 0.25 else 0.0
+		&"guardian": return 0.8 * (1.0 - clampf(t, 0.0, 1.0))
+		&"guardian_beam", &"sigil": return 0.8 * (1.0 - clampf(t / 10.0, 0.0, 1.0))
+		&"trih": return lerpf(1.0, 0.2, clampf(t / 10.0, 0.0, 1.0))
+		&"hunk":
+			if t < 1.0:
+				return lerpf(0.6, 0.85, t)
+			if t < 2.0:
+				return 1.0
+			return lerpf(1.0, 0.4, clampf((t - 2.0) / 4.0, 0.0, 1.0))
+	return 0.0
+
+func advance(delta: float, game) -> void:
+	for i in 2:
+		ages[i] += delta
+	if game.tactilesensitive_mode or not game.in_level or game.level_starting or game.death_black_remaining > 0.0:
+		stop_outputs(game)
+		return
+	if not game.get_viewport().use_xr:
+		return
+	pulse_clock += delta
+	if pulse_clock < UPDATE_INTERVAL:
+		return
+	pulse_clock = 0.0
+	var damping := 0.5 if game.traversal_upgrades.has(&"nano_fiber") else 1.0
+	for i in 2:
+		var strength := maxf(pin, amplitude(i, game.level_number)) * damping
+		var controller: XRController3D = game.hands[i]
+		if controller.get_is_active():
+			if strength > 0.0 or last[i] > 0.0:
+				controller.trigger_haptic_pulse("haptic", 0.0, strength, UPDATE_INTERVAL * 1.2, 0.0)
+			last[i] = strength
+		else:
+			last[i] = 0.0
+
+func stop_outputs(game) -> void:
+	for i in 2:
+		if last[i] > 0.0 and game.hands[i].get_is_active():
+			game.hands[i].trigger_haptic_pulse("haptic", 0.0, 0.0, 0.01, 0.0)
+		last[i] = 0.0
+
+func leave_level(game) -> void:
+	stop_outputs(game)
+	pin = 0.0
+	for i in 2:
+		if causes[i] != &"hunk" or game.level_number > injury_levels[i] + 1:
+			causes[i] = &""
+			injury_levels[i] = -1
+			ages[i] = 0.0
+
+func reset(game) -> void:
+	stop_outputs(game)
+	pin = 0.0
+	causes = [&"", &""]
+	injury_levels.fill(-1)
+	ages.fill(0.0)
