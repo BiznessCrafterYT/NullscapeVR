@@ -3822,7 +3822,7 @@ func step_bell_death(delta: float) -> void :
 
 
 func end_run(death_cue: StringName, bell_death:= false, operator_flash:= false) -> void :
-	pain_haptics.reset(self)
+	pain_haptics.on_death(self)
 	if is_instance_valid(debug_grid):
 		debug_grid.close_group()
 	if death_black_remaining > 0.0:
@@ -3883,6 +3883,7 @@ func open_hope_intermission() -> void:
 
 func finish_hope_intermission(selections: Dictionary) -> void:
 	if selections.get(&"hope") == &"use_life":
+		pain_haptics.retry_with_hope(self)
 		hope_lives -= 1
 		golden_gihs = floori(golden_gihs * 0.5)
 		enter_level()
@@ -3891,7 +3892,7 @@ func finish_hope_intermission(selections: Dictionary) -> void:
 
 
 func reset_after_death() -> void :
-	pain_haptics.reset(self)
+	pain_haptics.restart_run(self)
 	if is_instance_valid(debug_grid):
 		debug_grid.close_group(false)
 	debug_edits.clear()

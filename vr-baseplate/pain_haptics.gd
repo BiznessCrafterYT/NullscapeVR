@@ -4,6 +4,8 @@ const UPDATE_INTERVAL := 0.05
 var causes: Array[StringName] = [&"", &""]
 var ages := PackedFloat32Array([0.0, 0.0])
 var injury_levels := PackedInt32Array([-1, -1])
+var hunk_recovery_levels := PackedInt32Array([-1, -1])
+var carry_to_restart := PackedByteArray([0, 0])
 var pin := 0.0
 var pulse_clock := 0.0
 var last := PackedFloat32Array([0.0, 0.0])
@@ -12,6 +14,8 @@ func hand_lost(index: int, cause: StringName, level: int) -> void:
 	causes[index] = cause
 	ages[index] = 0.0
 	injury_levels[index] = level
+	if cause == &"hunk":
+		hunk_recovery_levels[index] = level + 1
 	pulse_clock = UPDATE_INTERVAL
 
 func pin_started() -> void:
@@ -24,8 +28,6 @@ func pin_progress(progress: float) -> void:
 func amplitude(index: int, level: int) -> float:
 	var t := ages[index]
 	var elapsed_levels := level - injury_levels[index]
-	if causes[index] == &"hunk" and elapsed_levels == 1:
-		return 0.2
 	if elapsed_levels != 0:
 		return 0.0
 	match causes[index]:
@@ -57,7 +59,8 @@ func advance(delta: float, game) -> void:
 	pulse_clock = 0.0
 	var damping := 0.5 if game.traversal_upgrades.has(&"nano_fiber") else 1.0
 	for i in 2:
-		var strength := maxf(pin, amplitude(i, game.level_number)) * damping
+		var recovery := 0.2 if hunk_recovery_levels[i] == game.level_number else 0.0
+		var strength := maxf(pin, maxf(recovery, amplitude(i, game.level_number))) * damping
 		var controller: XRController3D = game.hands[i]
 		if controller.get_is_active():
 			if strength > 0.0 or last[i] > 0.0:
@@ -76,7 +79,9 @@ func leave_level(game) -> void:
 	stop_outputs(game)
 	pin = 0.0
 	for i in 2:
-		if causes[i] != &"hunk" or game.level_number > injury_levels[i] + 1:
+		if game.level_number > hunk_recovery_levels[i]:
+			hunk_recovery_levels[i] = -1
+		if causes[i] != &"hunk" or game.level_number != injury_levels[i]:
 			causes[i] = &""
 			injury_levels[i] = -1
 			ages[i] = 0.0
@@ -86,4 +91,34 @@ func reset(game) -> void:
 	pin = 0.0
 	causes = [&"", &""]
 	injury_levels.fill(-1)
+	hunk_recovery_levels.fill(-1)
 	ages.fill(0.0)
+
+
+# Death during the injury level transfers the pending recovery to the
+# first level of the next run, independently for each affected controller.
+func on_death(game) -> void:
+	stop_outputs(game)
+	pin = 0.0
+	for i in 2:
+		if hunk_recovery_levels[i] == game.level_number + 1:
+			carry_to_restart[i] = 1
+		causes[i] = &""
+		injury_levels[i] = -1
+		ages[i] = 0.0
+		hunk_recovery_levels[i] = -1
+
+
+func restart_run(game) -> void:
+	reset(game)
+	for i in 2:
+		if carry_to_restart[i] != 0:
+			hunk_recovery_levels[i] = 1
+		carry_to_restart[i] = 0
+
+
+func retry_with_hope(game) -> void:
+	for i in 2:
+		if carry_to_restart[i] != 0:
+			hunk_recovery_levels[i] = game.level_number
+		carry_to_restart[i] = 0
