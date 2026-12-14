@@ -219,6 +219,13 @@ var operator_death:= false
 var malfunction:= false
 var photosensitivity_mode:= false
 var tactilesensitive_mode := 0 # 0 Off, 1 On, 2 Super On
+var tactile_warning_seen := false
+var tactile_warning_pending := false
+var tactile_warning_selected := false
+var tactile_warning_remaining := 0.0
+var tactile_warning_direction := 1
+var tactile_warning_label: Label3D
+const TACTILE_WARNING := "Warning: The Hunk will still have haptic feedback, as it’s an extremely powerful entity. You can turn Tactilesensitive Mode \"Super On\" to disable even The Hunk, however this is not recommended as The Hunk is supposed to be STRONG BUFF ANGY DUDE."
 const PAIN_HAPTICS := preload("res://pain_haptics.gd")
 var pain_haptics := PAIN_HAPTICS.new()
 var operator_transition_seconds:= OPERATOR_DEATH_SECONDS
@@ -436,6 +443,17 @@ func _ready() -> void :
 	menu_panel.render_priority = 120
 	menu_panel.position = Vector3(0, 0.03, -1.0)
 	head.add_child(menu_panel)
+	tactile_warning_label = Label3D.new()
+	tactile_warning_label.font_size = 28
+	tactile_warning_label.pixel_size = menu_panel.pixel_size
+	tactile_warning_label.outline_size = 6
+	tactile_warning_label.no_depth_test = true
+	tactile_warning_label.render_priority = 121
+	tactile_warning_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	tactile_warning_label.width = 650
+	tactile_warning_label.modulate = Color(1.0, 0.86, 0.56)
+	head.add_child(tactile_warning_label)
+	tactile_warning_label.hide()
 	debug_grid = DEBUG_GRID.new()
 	head.add_child(debug_grid)
 	debug_grid.setup(self)
@@ -517,6 +535,7 @@ func apply_headset_rate(rate: float) -> void :
 
 func _physics_process(delta: float) -> void :
 	pain_haptics.advance(delta, self)
+	update_tactile_warning(delta)
 	if death_black_remaining > 0.0:
 		death_fade_in_elapsed += delta
 		var screen:= death_quad.material_override as ShaderMaterial
@@ -691,8 +710,26 @@ func update_player_menu(stick: Vector2, confirm: bool) -> void :
 			if classes_open:
 				class_cursor = clampi(class_cursor + (-1 if axis > 0 else 1), 0, MENU_CLASSES.size() - 1)
 			else:
-				menu_row = clampi(menu_row + (-1 if axis > 0 else 1), 0, 11)
-		elif absi(axis) == 1 and not classes_open:
+				var direction := -1 if axis > 0 else 1
+				if tactile_warning_selected:
+					tactile_warning_selected = false
+					if direction == tactile_warning_direction:
+						menu_row = clampi(2 + direction, 0, 11)
+					else:
+						menu_row = 2
+				elif menu_row == 2 and tactile_warning_pending and tactilesensitive_mode == 1:
+					tactile_warning_pending = false
+					tactile_warning_seen = true
+					tactile_warning_direction = direction
+					tactile_warning_selected = true
+					tactile_warning_remaining = 12.0
+					save_player_settings()
+				elif tactile_warning_remaining > 0.0 and ((menu_row == 2 and direction == tactile_warning_direction) or (menu_row == 2 + tactile_warning_direction and direction == -tactile_warning_direction)):
+					menu_row = 2
+					tactile_warning_selected = true
+				else:
+					menu_row = clampi(menu_row + direction, 0, 11)
+		elif absi(axis) == 1 and not classes_open and not tactile_warning_selected:
 			if menu_row == 0:
 				set_alternate_colors(axis > 0)
 			elif menu_row == 1:
@@ -702,6 +739,10 @@ func update_player_menu(stick: Vector2, confirm: bool) -> void :
 					apply_bell_visuals()
 			elif menu_row == 2:
 				tactilesensitive_mode = clampi(tactilesensitive_mode + axis, 0, 2)
+				tactile_warning_pending = tactilesensitive_mode == 1 and not tactile_warning_seen
+				if tactilesensitive_mode != 1:
+					tactile_warning_remaining = 0.0
+					tactile_warning_selected = false
 				pain_haptics.stop_outputs(self)
 				save_player_settings()
 			elif menu_row == 5:
@@ -709,13 +750,13 @@ func update_player_menu(stick: Vector2, confirm: bool) -> void :
 			elif menu_row == 6:
 				debug_level = clampi(debug_level + axis, 1, maxi(level_number, 60))
 		menu_axis_held = axis
-	if confirm and menu_row == 3:
+	if confirm and menu_row == 3 and not tactile_warning_selected:
 		if classes_open:
 			selected_class = MENU_CLASSES[class_cursor]
 		else:
 			class_cursor = MENU_CLASSES.find(selected_class)
 		classes_open = not classes_open
-	if confirm and menu_row >= 4:
+	if confirm and menu_row >= 4 and not tactile_warning_selected:
 		run_debug_action()
 	refresh_menu()
 
@@ -727,7 +768,7 @@ func refresh_menu() -> void :
 	var tactile := "Tactilesensitive Mode   ‹ %s ›" % ["Off", "On", "Super On"][tactilesensitive_mode]
 	menu_panel.text = "Options\n\n%s%s\n%s%s\n%s%s\n%s%s" % [
 		"› " if menu_row == 0 else "", colors, "› " if menu_row == 1 else "", photosensitivity,
-		"› " if menu_row == 2 else "", tactile, "› " if menu_row == 3 else "", classes]
+		"› " if menu_row == 2 and not tactile_warning_selected else "", tactile, "› " if menu_row == 3 else "", classes]
 	if classes_open:
 		for i in MENU_CLASSES.size():
 			menu_panel.text += "\n    %s%s%s" % [
@@ -743,6 +784,7 @@ func refresh_menu() -> void :
 		menu_panel.text += "\n%s%s" % ["› " if menu_row == index + 4 else "", debug_options[index]]
 	if menu_row == 5 and not forced_altar.is_empty():
 		menu_panel.text += "\nQueued altar: " + forced_altar
+	layout_tactile_warning()
 
 
 func load_player_settings() -> void:
@@ -752,6 +794,8 @@ func load_player_settings() -> void:
 	alternate_colors = bool(settings.get_value("player", "alternate_colors", false))
 	photosensitivity_mode = bool(settings.get_value("player", "photosensitivity_mode", false))
 	tactilesensitive_mode = clampi(int(settings.get_value("player", "tactilesensitive_mode", 0)), 0, 2)
+	tactile_warning_seen = bool(settings.get_value("player", "tactile_warning_seen", false))
+	tactile_warning_pending = tactilesensitive_mode == 1 and not tactile_warning_seen
 	var saved_class := str(settings.get_value("player", "selected_class", selected_class))
 	if saved_class in MENU_CLASSES:
 		selected_class = saved_class
@@ -763,6 +807,7 @@ func save_player_settings() -> Error:
 	settings.set_value("player", "alternate_colors", alternate_colors)
 	settings.set_value("player", "photosensitivity_mode", photosensitivity_mode)
 	settings.set_value("player", "tactilesensitive_mode", tactilesensitive_mode)
+	settings.set_value("player", "tactile_warning_seen", tactile_warning_seen)
 	settings.set_value("player", "selected_class", selected_class)
 	var temporary := PLAYER_SETTINGS + ".tmp"
 	var result := settings.save(temporary)
@@ -5652,3 +5697,35 @@ func debug_stack_cap(category: StringName, id: StringName) -> int:
 				&"business", &"barrier": return 2
 				&"gift_magnet": return 3
 	return 1
+
+
+func update_tactile_warning(delta: float) -> void:
+	if not is_instance_valid(tactile_warning_label):
+		return
+	if not menu_panel.visible or (is_instance_valid(debug_grid) and debug_grid.active()):
+		tactile_warning_selected = false
+		tactile_warning_label.hide()
+	if tactile_warning_remaining > 0.0:
+		tactile_warning_remaining = maxf(0.0, tactile_warning_remaining - delta * (1.0 if tactile_warning_selected else 1.5))
+		if tactile_warning_remaining == 0.0 and not tactile_warning_selected and menu_panel.visible:
+			refresh_menu()
+	elif not tactile_warning_selected:
+		tactile_warning_label.hide()
+
+
+func layout_tactile_warning() -> void:
+	if not is_instance_valid(tactile_warning_label):
+		return
+	var visible_warning := tactilesensitive_mode == 1 and (tactile_warning_remaining > 0.0 or tactile_warning_selected) and menu_panel.visible and not debug_grid.active()
+	tactile_warning_label.visible = visible_warning
+	if not visible_warning:
+		return
+	# Reserve five blank lines in the primary label for the separate small-text label.
+	var lines := menu_panel.text.split("\n")
+	var insertion := 4 if tactile_warning_direction < 0 else 5
+	for i in 5:
+		lines.insert(insertion, "")
+	menu_panel.text = "\n".join(lines)
+	tactile_warning_label.text = ("› " if tactile_warning_selected else "") + TACTILE_WARNING
+	var line_height := float(menu_panel.font_size) * menu_panel.pixel_size * 1.2
+	tactile_warning_label.position = menu_panel.position + Vector3(0.0, (float(lines.size() - 1) * 0.5 - float(insertion + 2)) * line_height, 0.015)
