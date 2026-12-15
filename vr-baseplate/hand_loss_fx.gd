@@ -70,3 +70,31 @@ func splash() -> void:
 	dry.tween_property(self, "scale", Vector3(2.7, 0.08, 2.7), 0.65)
 	dry.tween_property(water, "albedo_color:a", 0.0, 0.65)
 	dry.chain().tween_callback(queue_free)
+
+
+static func red_mist(world: Node3D, point: Vector3) -> void:
+	var cloud := Node3D.new()
+	world.add_child(cloud)
+	cloud.global_position = point
+	var puff := SphereMesh.new()
+	puff.radius = 0.024
+	puff.height = 0.048
+	puff.radial_segments = 8
+	puff.rings = 4
+	var red := StandardMaterial3D.new()
+	red.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	red.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	red.albedo_color = Color(0.92, 0.015, 0.025, 0.6)
+	puff.material = red
+	var fade := cloud.create_tween().set_parallel()
+	for i in 32:
+		var mist := MeshInstance3D.new()
+		mist.mesh = puff
+		mist.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		cloud.add_child(mist)
+		var drift := Vector3(randf_range(-1,1), randf_range(-1,1), randf_range(-1,1))
+		mist.position = drift * 0.055
+		fade.tween_property(mist, "position", drift * 0.26 + Vector3.UP * 0.22, 2.0).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+		fade.tween_property(mist, "scale", Vector3.ONE * randf_range(1.5, 3.0), 2.0)
+	fade.tween_property(red, "albedo_color:a", 0.0, 2.0)
+	fade.chain().tween_callback(cloud.queue_free)

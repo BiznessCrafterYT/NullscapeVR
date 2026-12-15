@@ -1,0 +1,217 @@
+extends Node3D
+
+const Rules := preload("res://modpacks/registry.gd")
+const MODEL := preload("res://scrapmaw/Scrapmaw.glb")
+const SPAWN := preload("res://scrapmaw/Scrapmaw_Spawn.ogg")
+const PORTAL := preload("res://scrapmaw/Scrapmaw_Portal.ogg")
+const DRILLS := preload("res://scrapmaw/Scrapmaw_Drills.ogg")
+const CHARGE := preload("res://scrapmaw/ScrapmawLazerCharging.ogg")
+const FIRE := preload("res://scrapmaw/ScrapmawLazerFire.ogg")
+const DEPART := preload("res://scrapmaw/Scrapmaw_PortalLeave.ogg")
+const LEAVE := preload("res://scrapmaw/Scrapmaw_Leave.ogg")
+const FIRST_LEVEL := 25
+const LENGTH := 80.0
+const DISTANCE := 100.0
+const DASH := 0.5
+const NOTICE := 3.0
+const COUNT := 50
+const GAP := 8.0
+const RADIUS := 0.75
+const REACH := 600.0
+const FLASH := 0.1
+const WINDUP := 3.0
+const EXTRA := 1.0
+# Linear emissive RGB from the GLB Eyes material.
+const ORANGE := Color(0.9473015666, 0.0382043086, 0.0)
+
+var cooldown := interval()
+var elapsed := -1.0
+var hull := Node3D.new()
+var bounds: AABB
+var marker := MeshInstance3D.new()
+var beams := MultiMeshInstance3D.new()
+var material := StandardMaterial3D.new()
+var landing := Vector3.ZERO
+var heading := Vector3.FORWARD
+var drills: AudioStreamPlayer3D
+var fire_started := false
+var previous := {}
+var struck := {}
+
+static func interval() -> float:
+	return randf_range(30.0, 40.0) if Rules.casual else randf_range(20.0, 30.0)
+
+func _ready() -> void:
+	add_child(hull)
+	var model := MODEL.instantiate() as Node3D
+	hull.add_child(model)
+	var mesh := model.get_node("Scrapmaw") as MeshInstance3D
+	var raw := mesh.transform * mesh.get_aabb()
+	var factor := LENGTH / raw.size.z
+	model.scale = Vector3.ONE * factor
+	model.position = -raw.get_center() * factor
+	bounds = AABB(-raw.size * factor * 0.5, raw.size * factor)
+	hull.hide()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.albedo_color = ORANGE.linear_to_srgb()
+	var box := BoxMesh.new()
+	box.size = bounds.size
+	marker.mesh = box
+	marker.material_override = material
+	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(marker)
+	marker.hide()
+	var bar := CylinderMesh.new()
+	bar.top_radius = RADIUS
+	bar.bottom_radius = RADIUS
+	bar.height = 2.0 * REACH
+	bar.radial_segments = 12
+	bar.rings = 0
+	bar.material = material
+	var batch := MultiMesh.new()
+	batch.transform_format = MultiMesh.TRANSFORM_3D
+	batch.mesh = bar
+	batch.instance_count = COUNT
+	beams.multimesh = batch
+	beams.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(beams)
+	beams.hide()
+
+func global_sound(clip: AudioStream, offset := 0.0) -> void:
+	var voice := AudioStreamPlayer.new()
+	voice.stream = clip
+	add_child(voice)
+	voice.finished.connect(voice.queue_free)
+	voice.play(offset)
+
+func local_sound(clip: AudioStream, anchor: Node3D) -> AudioStreamPlayer3D:
+	var voice := AudioStreamPlayer3D.new()
+	voice.unit_size = 80.0
+	voice.max_distance = 500.0
+	voice.stream = clip
+	anchor.add_child(voice)
+	voice.finished.connect(voice.queue_free)
+	voice.play()
+	return voice
+
+func begin(player: Vector3) -> void:
+	elapsed = 0.0
+	cooldown = interval()
+	var side := Vector3.FORWARD.rotated(Vector3.UP, randi_range(0, 3) * PI / 2.0)
+	landing = player + side * DISTANCE
+	heading = side.cross(Vector3.UP)
+	marker.global_transform = Transform3D(Basis.looking_at(heading), landing)
+	marker.show()
+	global_sound(SPAWN)
+
+func warn(player: Vector3, look: Vector3, extra: bool) -> void:
+	var axis := look.normalized() if extra else Vector3.FORWARD.rotated(Vector3.UP, randf() * TAU)
+	if axis.is_zero_approx():
+		axis = Vector3.FORWARD
+	var count := 1 if extra else COUNT
+	var up := Vector3.RIGHT if absf(axis.y) > 0.99 else Vector3.UP
+	beams.global_transform = Transform3D(Basis.looking_at(axis, up), player)
+	beams.multimesh.visible_instance_count = count
+	for i in count:
+		var offset := (i - (count - 1) * 0.5) * GAP
+		beams.multimesh.set_instance_transform(i, Transform3D(Basis(Vector3.RIGHT, PI / 2), Vector3.RIGHT * offset))
+	beams.show()
+	previous.clear()
+	struck.clear()
+	fire_started = false
+	global_sound(CHARGE, WINDUP - EXTRA if extra else 0.0)
+
+# The even row leaves a safe gap at the original center. Only test the nearest
+# lanes spanned by a moving probe, using the same local frame as the mesh.
+func crosses(a: Vector3, b: Vector3) -> bool:
+	var count := beams.multimesh.visible_instance_count
+	var middle := (count - 1) * 0.5
+	var first := maxi(0, ceili((minf(a.x,b.x) - RADIUS) / GAP + middle))
+	var last := mini(count - 1, floori((maxf(a.x,b.x) + RADIUS) / GAP + middle))
+	for i in range(first, last + 1):
+		var center := Vector3.RIGHT * ((i - middle) * GAP)
+		var near := Geometry3D.get_closest_point_to_segment(center, Vector3(a.x,a.y,0), Vector3(b.x,b.y,0))
+		if near.distance_squared_to(center) <= RADIUS * RADIUS and minf(a.z,b.z) <= REACH and maxf(a.z,b.z) >= -REACH:
+			return true
+	return false
+
+func active() -> bool:
+	return elapsed >= 0.0
+
+func advance(delta: float, player: Vector3, look: Vector3, probes: PackedVector3Array,
+		parts: PackedInt32Array, blocked: bool) -> Dictionary:
+	var hits := {}
+	cooldown -= delta
+	if not active():
+		if cooldown <= 0.0 and not blocked:
+			begin(player)
+		return hits
+	var old := elapsed
+	elapsed += delta
+	var arrival := NOTICE + DASH
+	var departure := arrival + WINDUP + FLASH
+	if old < NOTICE and elapsed >= NOTICE:
+		hull.global_transform = marker.global_transform
+		hull.show()
+		global_sound(PORTAL)
+	if elapsed < NOTICE:
+		return hits
+	if elapsed < arrival:
+		hull.global_position = landing - heading * DISTANCE * ((arrival - elapsed) / DASH)
+		return hits
+	if old < arrival:
+		hull.global_position = landing
+		marker.hide()
+		drills = local_sound(DRILLS, hull)
+		warn(player, look, false)
+	if elapsed < departure:
+		for i in probes.size():
+			if bounds.has_point(hull.to_local(probes[i])):
+				hits[i] = Vector3.ZERO
+	if old < departure:
+		advance_beams(old, minf(elapsed, departure), elapsed, arrival + WINDUP, player, probes, parts, hits)
+	if old < departure and elapsed >= departure:
+		if is_instance_valid(drills):
+			drills.queue_free()
+		global_sound(DEPART)
+		local_sound(LEAVE, marker)
+		beams.hide()
+		material.albedo_color = ORANGE.linear_to_srgb()
+		if Rules.extreme:
+			warn(player, look, true)
+	if elapsed >= departure:
+		hull.global_position = landing + heading * DISTANCE * minf(1.0, (elapsed - departure) / DASH)
+		if elapsed >= departure + DASH:
+			hull.hide()
+	if Rules.extreme and elapsed >= departure:
+		advance_beams(maxf(old, departure), minf(elapsed, departure + EXTRA + FLASH), elapsed,
+			departure + EXTRA, player, probes, parts, hits)
+	if elapsed >= departure + (EXTRA + FLASH if Rules.extreme else DASH):
+		elapsed = -1.0
+	return hits
+
+func advance_beams(old: float, now: float, frame_end: float, fire_at: float, player: Vector3,
+		probes: PackedVector3Array, parts: PackedInt32Array, hits: Dictionary) -> void:
+	beams.global_position.y = player.y
+	var offset := FIRE.get_length() - 3.80 + now - fire_at
+	if not fire_started and offset >= 0.0:
+		fire_started = true
+		global_sound(FIRE, offset)
+	if now >= fire_at:
+		material.albedo_color = ORANGE.linear_to_srgb().lightened(0.68)
+	# Clip probe motion to the flash even if a long frame straddles either edge.
+	var duration := maxf(frame_end - old, 0.000001)
+	for i in probes.size():
+		var point := beams.to_local(probes[i])
+		var key := i - 3 if i < 3 else parts[i]
+		if now >= fire_at and old < fire_at + FLASH and not struck.has(parts[i]):
+			var start: Vector3 = previous.get(key, point)
+			var a := start.lerp(point, clampf((fire_at - old) / duration, 0.0, 1.0))
+			var b := start.lerp(point, clampf((now - old) / duration, 0.0, 1.0))
+			if crosses(a, b):
+				hits[i] = Vector3.ZERO
+				struck[parts[i]] = true
+		previous[key] = point
+	if now >= fire_at + FLASH:
+		beams.hide()
+		material.albedo_color = ORANGE.linear_to_srgb()

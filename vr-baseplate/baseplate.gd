@@ -257,6 +257,8 @@ const GUARDIAN := preload("res://guardian/enemy.gd")
 var guardians: Array[GUARDIAN] = []
 var guardian_enraged := false
 var enhanced_greed_used := false
+const SCRAPMAW := preload("res://scrapmaw/encounter.gd")
+var scrapmaw: SCRAPMAW
 const SIGIL := preload("res://sigil/enemy.gd")
 var sigils: Array[SIGIL] = []
 const BABY := preload("res://baby/enemy.gd")
@@ -325,7 +327,7 @@ var husk: HUSK
 const HUNK := preload("res://husk/hunk.gd")
 var hunk: HUNK
 var husk_curses:= {}
-var enemy_counts:= {&"bell": 0, &"mart": 0, &"telefragger": 0, &"flesh": 0, &"husk": 0, &"operator": 0, &"kolona": 0, &"cadence": 0, &"springer": 0, &"icbm": 0, &"baby": 0, &"guardian": 0, &"void_baby": 0, &"void_icbm": 0, &"void_guardian": 0, &"sigil": 0, &"random": 0}
+var enemy_counts:= {&"bell": 0, &"mart": 0, &"telefragger": 0, &"flesh": 0, &"husk": 0, &"operator": 0, &"kolona": 0, &"cadence": 0, &"springer": 0, &"icbm": 0, &"baby": 0, &"guardian": 0, &"void_baby": 0, &"void_icbm": 0, &"void_guardian": 0, &"sigil": 0, &"scrapmaw": 0, &"random": 0}
 var more_ringing:= false
 var mighty_gong:= false
 const CONCUSSION_SECONDS:= 7.0
@@ -918,6 +920,8 @@ func available_enemies(ignore_caps := false, ignore_level := false, bypass_unloc
 		{"id": &"cadence", "title": "Cadence", "detail": "Collect instruments before the clock runs out",
 			"icon": preload("res://cadence/icon.png"), "min_level": CADENCE.FIRST_LEVEL, "cap": 1},
 		{"id": &"guardian", "title": "Guardian", "detail": "Dashes in and fires predicted shots", "icon": preload("res://guardian/Guardian.png"), "min_level": 8, "cap": ENEMY_CAP},
+		{"id": &"scrapmaw", "title": "Scrapmaw", "detail": "Listen for the horn. Dodge between the orange beams.",
+			"icon": preload("res://scrapmaw/600px-Scrapmaw.png"), "min_level": SCRAPMAW.FIRST_LEVEL, "cap": 1},
 		{"id": &"sigil", "title": "Sigil", "detail": "Dashes to your flank and sweeps a tracking beam",
 			"icon": preload("res://sigil/icon.png"), "min_level": SIGIL.FIRST_LEVEL, "cap": SIGIL.SHOP_CAP},
 		{"id": &"void_baby", "title": "Voidbound Baby", "detail": "Requires two Babies · faster, longer dashes", "icon": preload("res://voidbound/baby/VoidboundBaby.webp"), "min_level": 10, "cap": 2, "base_enemy": &"baby", "base_count": 2},
@@ -931,6 +935,8 @@ func available_enemies(ignore_caps := false, ignore_level := false, bypass_unloc
 			"icon": preload("res://mart/Mart.png"), "min_level": 1, "cap": ENEMY_CAP}, 
 	]:
 		if enemy.has("base_enemy") and ((not bypass_unlock and level_number < enemy.min_level) or enemy_counts[enemy.base_enemy] < enemy.get("base_count", 1)):
+			continue
+		if enemy.id == &"scrapmaw" and (level_number < SCRAPMAW.FIRST_LEVEL or enemy_counts[enemy.id] > 0 or is_instance_valid(scrapmaw) or debug_temporary_count(enemy.id) > 0):
 			continue
 		if enemy.id == &"void_icbm" and (enemy_counts[&"void_icbm"] > 0 or is_instance_valid(void_icbm)):
 			continue
@@ -1758,7 +1764,9 @@ func finish_intermission(selections: Dictionary) -> void :
 
 
 func record_enemy_selection(id: StringName) -> void:
-	if id == &"void_icbm":
+	if id == &"scrapmaw" and level_number < SCRAPMAW.FIRST_LEVEL:
+		return
+	if id in [&"void_icbm", &"scrapmaw"]:
 		enemy_counts[id] = 1
 	else:
 		enemy_counts[id] += 1
@@ -2591,6 +2599,7 @@ func spawn_level_enemies() -> void :
 	var springer_count: int = enemy_counts[&"springer"]
 	var cadence_count: int = enemy_counts[&"cadence"]
 	var has_operator: bool = malfunction or enemy_counts[&"operator"] > 0
+	var has_scrapmaw: bool = enemy_counts[&"scrapmaw"] > 0
 	var has_kolona: bool = enemy_counts[&"kolona"] > 0
 	# ??? is the post-cap remix of the roster; respect unlocks and class rules.
 	var random_enemies := available_enemies(true).map(func(enemy): return enemy.id)
@@ -2604,6 +2613,9 @@ func spawn_level_enemies() -> void :
 		random_enemies.erase(&"kolona")
 	for i in enemy_counts[&"random"]:
 		match random_enemies.pick_random():
+			&"scrapmaw":
+				has_scrapmaw = true
+				random_enemies.erase(&"scrapmaw")
 			&"bell": bell_count += 1
 			&"mart": mart_count += 1
 			&"telefragger": tele_count += 1
@@ -2653,6 +2665,8 @@ func spawn_level_enemies() -> void :
 		spawn_enemy(&"void_baby", spawn_point((i + 1) % 8))
 	for i in void_guardian_count:
 		spawn_enemy(&"void_guardian", spawn_point((i + 1) % 8))
+	if has_scrapmaw:
+		spawn_enemy(&"scrapmaw", Vector3.ZERO)
 	if void_icbm_selected:
 		spawn_enemy(&"void_icbm", Vector3.ZERO)
 	for i in guardian_count:
@@ -2760,6 +2774,7 @@ func begin_cadence_encore() -> void:
 
 func encounter_can_spawn(kind: StringName, bypass_level := false) -> bool:
 	match kind:
+		&"scrapmaw": return level_number >= SCRAPMAW.FIRST_LEVEL and not is_instance_valid(scrapmaw)
 		&"void_icbm": return not is_instance_valid(void_icbm)
 		&"sigil": return (bypass_level or level_number >= SIGIL.FIRST_LEVEL) and sigils.size() < SIGIL.STACK_CAP
 		&"cadence": return (bypass_level or level_number >= CADENCE.FIRST_LEVEL) and cadences.is_empty()
@@ -2777,6 +2792,9 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scal
 			temporary_enemy_counts[kind] -= 2
 			record_enemy_selection(kind)
 	match kind:
+		&"scrapmaw":
+			scrapmaw = SCRAPMAW.new()
+			geometry.add_child(scrapmaw)
 		&"guardian", &"void_guardian":
 			var enemy := GUARDIAN.new()
 			enemy.voidbound = kind == &"void_guardian"
@@ -3460,6 +3478,8 @@ func lose_hand(index: int, cause: StringName, direction: Vector3, springer: SPRI
 		return
 	pain_haptics.hand_lost(index, cause, level_number)
 	var hand := hand_visuals[index]
+	if cause == &"scrapmaw":
+		HAND_LOSS_FX.red_mist(geometry, hand.global_position)
 	if cause in [&"springer", &"mart", &"baby", &"guardian"]:
 		var effect := HAND_LOSS_FX.new()
 		effect.cause = cause
@@ -3611,6 +3631,7 @@ func discard_geometry() -> void :
 	grindrails = null
 	guardians.clear()
 	sigils.clear()
+	scrapmaw = null
 	guardian_enraged = false
 	enhanced_greed_used = false
 	babies.clear()
@@ -4590,6 +4611,18 @@ func update_springers(delta: float, probes: PackedVector3Array, waist: Vector3, 
 	return false
 
 
+# Voidbreaker must participate in both sides of this lock when introduced.
+func scrapmaw_blocked() -> bool:
+	if is_instance_valid(void_icbm) and void_icbm.phase != ICBM.Phase.WAIT:
+		return true
+	if is_instance_valid(fire_hazards) and not fire_hazards.heat_waves.is_empty():
+		return true
+	for sigil in sigils:
+		if sigil.phase != SIGIL.Phase.IDLE:
+			return true
+	return false
+
+
 func update_level(delta: float) -> void :
 	if greater_owned.has(&"oblivion"):
 		if not is_instance_valid(oblivion):
@@ -4632,7 +4665,17 @@ func update_level(delta: float) -> void :
 		if damage_is_lethal(contacts, parts, &"guardian_beam" if guardian.voidbound else &"guardian") or damage_is_lethal(guardian.beam_contacts, parts, &"guardian_beam"):
 			end_run(&"")
 			return
+	var hold_attacks := false
+	if is_instance_valid(scrapmaw):
+		var hits := scrapmaw.advance(delta, waist, -head.global_basis.z, probes, parts, scrapmaw_blocked())
+		if damage_is_lethal(hits, parts, &"scrapmaw"):
+			end_run(&"scrapmaw_kill")
+			return
+		# Let running attacks finish, but prevent another from jumping the queue.
+		hold_attacks = scrapmaw.active() or scrapmaw.cooldown <= 0.0
 	for sigil in sigils:
+		if hold_attacks and sigil.phase == SIGIL.Phase.IDLE:
+			continue
 		var contacts := {}
 		sigil.advance(delta, waist, head.global_basis.x, probes, contacts)
 		if damage_is_lethal(contacts, parts, &"sigil"):
@@ -4668,7 +4711,7 @@ func update_level(delta: float) -> void :
 				if is_instance_valid(pool_hit):
 					pool_hit.play()
 				return
-	if is_instance_valid(void_icbm) and void_icbm.advance_pattern(delta, feet + Vector3.UP * 0.04,
+	if is_instance_valid(void_icbm) and (not hold_attacks or void_icbm.phase != ICBM.Phase.WAIT) and void_icbm.advance_pattern(delta, feet + Vector3.UP * 0.04,
 			rig.velocity.length(), -head.global_basis.z, body_probes) and not panic_invulnerable():
 		var voice := void_icbm.strike_audio
 		end_run(&"")
@@ -4918,6 +4961,7 @@ func specialty_magnet_range() -> float:
 
 func targeting_enemy_count() -> int:
 	var count := marts.size() + flesh_enemies.size() + telefraggers.size()
+	count += int(is_instance_valid(scrapmaw) and scrapmaw.active())
 	for mart in red_marts:
 		count += int(mart.phase != RED_MART.Phase.RESPAWN)
 	for guardian in guardians:
@@ -5424,6 +5468,8 @@ func spawn_water_mart(at: Vector3, kind: int) -> void:
 # or invalidating traversal anchors in the middle of a physics update.
 func debug_queue_edit(category: StringName, id: StringName, delta: int, force := false) -> void:
 	var count := debug_display_count(category, id)
+	if id == &"scrapmaw" and delta > 0 and (level_number < SCRAPMAW.FIRST_LEVEL or count + debug_temporary_count(id) >= 1):
+		return
 	if delta < 0 and count <= 0:
 		return
 	if delta > 0 and not force and count >= debug_stack_cap(category, id):
@@ -5474,6 +5520,8 @@ func debug_temporary_count(id: StringName) -> int:
 
 
 func debug_add_temporary_enemy(id: StringName, duration: int) -> void:
+	if id == &"scrapmaw" and (level_number < SCRAPMAW.FIRST_LEVEL or debug_display_count(&"enemy", id) + debug_temporary_count(id) >= 1 or is_instance_valid(scrapmaw)):
+		return
 	if duration <= 0 or not enemy_counts.has(id):
 		return
 	debug_temporary_enemies.append({"id": id, "start_level": level_number, "end_level": level_number + duration})
@@ -5509,7 +5557,7 @@ func debug_apply_edits() -> void:
 			&"enemy":
 				if enemy_counts.has(id):
 					enemy_counts[id] = maxi(0, int(enemy_counts[id]) + delta)
-					if not edit.get("force", false) and delta > 0:
+					if (id == &"scrapmaw" or not edit.get("force", false)) and delta > 0:
 						enemy_counts[id] = mini(debug_stack_cap(&"enemy", id), enemy_counts[id])
 			&"curse":
 				debug_edit_curse(id, delta, edit.get("force", false))
@@ -5776,7 +5824,7 @@ func debug_stack_cap(category: StringName, id: StringName) -> int:
 					return int(row.cap)
 			if id == &"void_guardian":
 				return 3
-			if id in [&"operator", &"cadence", &"void_icbm", &"kolona"]:
+			if id in [&"operator", &"cadence", &"void_icbm", &"kolona", &"scrapmaw"]:
 				return 1
 			return 2
 		&"curse":
