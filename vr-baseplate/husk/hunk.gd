@@ -130,7 +130,7 @@ func pose(pair: PackedVector3Array) -> void:
 	hunk.global_transform = Transform3D(Basis(Quaternion(Vector3.UP, axis)) * Basis.from_scale(Vector3(d*0.25,d*0.5,d*0.25)), (pair[0]+pair[1])*0.5)
 	glow.global_position = hunk.global_position
 
-func advance(delta: float, game, trail) -> void:
+func advance(delta: float, game, trail, force_spawn := false) -> void:
 	immunity = maxf(0.0, immunity-delta)
 	next_spawn -= delta
 	var current := PackedVector3Array([game.hands[0].position, game.hands[1].position])
@@ -142,11 +142,13 @@ func advance(delta: float, game, trail) -> void:
 	previous_hands = current
 	hand_ready = true
 	if state == State.WAIT:
-		if next_spawn <= 0.0 and not trail.timestamps.is_empty():
+		if (force_spawn or next_spawn <= 0.0) and not trail.timestamps.is_empty():
 			var count := 0
 			for body in trail.bodies:
 				if body.visible:
 					count += 1
+			if force_spawn:
+				count = maxi(1, count)
 			if count > 0:
 				next_spawn = 102.0
 				limit = 25.0 + maxf(0.0, count-5)

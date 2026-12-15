@@ -144,18 +144,18 @@ const TRAVERSAL_UPGRADES := {
 	&"propeller_hat": {"title": "Propeller Hat", "detail": "Double jump while Bonked · Uses all jumps · Bell and Springer waves restore jumps and Booster boosts", "minimum": 15, "cost": 650, "icon": preload("res://icons/PropellerHat.png")},
 	&"war_horse": {"title": "War Horse", "detail": "Springers target and detonate nearby Tripmines every second jump · Requires Birthday Pony", "minimum": 23, "cost": 10000, "icon": preload("res://icons/WarHorse.png")},
 	&"soul_tracers": {"title": "Soul Tracers", "detail": "+0.3× Golden Gift yield for the level each time you lose a Shield", "minimum": 12, "cost": 800, "icon": preload("res://icons/SoulTracers.png")},
-	&"spring_step": {"title": "Spring Step", "detail": "Grip + trigger redirects jumps at 1 m · Ground pushes give that hand +1 m downward Gih reach until landing", "minimum": 8, "cost": 799, "icon": preload("res://icons/SpringStep.png")},
+	&"spring_step": {"title": "Spring Step", "detail": "Grip + trigger redirects jumps at 1 m · Ground pushes give that hand +0.28 m downward Gih reach until landing", "minimum": 8, "cost": 799, "icon": preload("res://icons/SpringStep.png")},
 	&"drowned_aegis": {"title": "Drowned Ægis", "detail": "Guarantees Protection · Its bubble also grants a Void Shield", "minimum": 20, "cost": 5499, "icon": preload("res://icons/DrownedAegis.png")},
 	&"jet_boosters": {"title": "Jet Boosters", "detail": "Stops horizontal momentum before a double jump", "minimum": 25, "cost": 6000, "icon": preload("res://icons/JetBoosters.png")},
 	&"panic_necklace": {"title": "Panic Necklace", "detail": "Last shield break grants Panic for 40 s and 4 s of invincibility", "minimum": 15, "cost": 2250, "icon": preload("res://icons/PanicNecklace.png")},
 	&"fleeting_fate": {"title": "Fleeting Fate", "detail": "Collapse grants Confidence for 40 s", "minimum": 18, "cost": 2250, "icon": preload("res://icons/FleetingFate.png")},
-	&"aggro_magnet": {"title": "Aggro Magnet", "detail": "+0.1 m Gih range per enemy targeting you · up to +1 m", "minimum": 15, "cost": 2500, "icon": preload("res://icons/AggroMagnet.png")},
-	&"debuff_magnet": {"title": "Debuff Magnet", "detail": "+0.25 m Gih range with a debuff · doubles per extra debuff", "minimum": 15, "cost": 2500, "icon": preload("res://icons/DebuffMagnet.png")},
+	&"aggro_magnet": {"title": "Aggro Magnet", "detail": "+0.028 m Gih range per enemy targeting you · up to +0.28 m", "minimum": 15, "cost": 2500, "icon": preload("res://icons/AggroMagnet.png")},
+	&"debuff_magnet": {"title": "Debuff Magnet", "detail": "+0.07 m Gih range with a debuff · doubles per extra debuff", "minimum": 15, "cost": 2500, "icon": preload("res://icons/DebuffMagnet.png")},
 	&"birthday_pony": {"title": "Birthday Pony", "detail": "Springers collect Gihs they land on", "minimum": 10, "cost": 300, "icon": preload("res://icons/BirthdayPony.png")},
 	&"more_altars": {"title": "More Altars", "detail": "+1 Altar slot per level", "minimum": 10, "cost": 450, "icon": preload("res://icons/MoreAltars.png")},
 	&"altar_boons": {"title": "Altar Boons", "detail": "Paycheck pays +20% per Altar used this level", "minimum": 8, "cost": 525, "icon": preload("res://icons/AltarBoons.png")},
 	&"advanced_gravity_coil": {"title": "Advanced Gravity Coil", "detail": "Hold a trigger with its hand above your head for 25% less gravity", "minimum": 8, "cost": 600, "icon": preload("res://icons/AdvancedGravityCoil.png")},
-	&"star_marts": {"title": "Star Marts", "detail": "Touch a Star Mart for +25% movement strength, +2 m Gih range and debuff immunity for 25 s", "minimum": 8, "cost": 300, "icon": preload("res://icons/StarMarts.png")},
+	&"star_marts": {"title": "Star Marts", "detail": "Touch a Star Mart for +25% movement strength, +0.56 m Gih range and debuff immunity for 25 s", "minimum": 8, "cost": 300, "icon": preload("res://icons/StarMarts.png")},
 	&"high_pain_tolerance": {"title": "High Pain Tolerance", "detail": "Survive certain hand hits by losing the hand for the level", "minimum": 8, "cost": 225},
 	&"nano_fiber": {"title": "Nano-Fiber", "detail": "Each shield protects your body and each hand separately · Pain haptics reduced by 50%", "minimum": 28, "cost": 11000},
 	&"radar": {"title": "Radar", "detail": "Highlights Gihs within 8 m", "cost": 125},
@@ -164,7 +164,7 @@ const TRAVERSAL_UPGRADES := {
 	&"radar_tripmines": {"title": "Radar Module: Tripmines", "detail": "Marks Trihs through walls", "cost": 300},
 	&"radar_instruments": {"title": "Radar Module: Instruments", "detail": "Marks Cadence’s instruments every 12 s", "minimum": 15, "cost": 750},
 	&"helmet": {"title": "Helmet", "detail": "Redirects Bonk upward · Quick Drop clears Bonk", "minimum": 8, "cost": 325, "icon": preload("res://icons/Helmet.png")},
-	&"ice_skates": {"title": "Ice Skates", "detail": "90% jump height on ice · push against the floor to skate", "minimum": 8, "cost": 325},
+	&"ice_skates": {"title": "Ice Skates", "detail": "Full pushes on ice · slide to a stop in 1 second", "minimum": 8, "cost": 325},
 	&"larger_grapple_points": {"title": "Larger Grapple Points", "detail": "Grapple Points are 25% bigger", "minimum": 13, "cost": 300, "icon": preload("res://icons/LargerGrapplePoints.png")},
 	&"grapple_point": {"title": "Grapple Points", "detail": "Touch to launch 12 m up · steer up to 30°", "icon": preload("res://icons/GrapplePoints.png")},
 	&"tria_orb": {"title": "Tria Orbs", "detail": "Grip inside an orb to make temporary solid ground", "icon": preload("res://icons/TriaOrbs.png")},
@@ -345,6 +345,10 @@ var debug_level := 1
 const DEBUG_GRID := preload("res://debug_menu.gd")
 var debug_grid: DEBUG_GRID
 var debug_edits: Array[Dictionary] = []
+var queued_events := {}
+var level_events := {}
+var event_delay := 0.0
+var debug_maw_only := false
 var debug_temporary_enemies: Array[Dictionary] = []
 var debug_temporary_curses: Array[Dictionary] = []
 const GRACE_WINGS_ACCELERATION := 15.0
@@ -754,7 +758,7 @@ func update_player_menu(stick: Vector2, confirm: bool) -> void :
 				if tactile_warning_selected:
 					tactile_warning_selected = false
 					if direction == tactile_warning_direction:
-						menu_row = clampi(2 + direction, 0, 11)
+						menu_row = clampi(2 + direction, 0, 12)
 					else:
 						menu_row = 2
 				elif menu_row == 2 and tactile_warning_pending and tactilesensitive_mode == 1:
@@ -768,7 +772,7 @@ func update_player_menu(stick: Vector2, confirm: bool) -> void :
 					menu_row = 2
 					tactile_warning_selected = true
 				else:
-					menu_row = clampi(menu_row + direction, 0, 11)
+					menu_row = clampi(menu_row + direction, 0, 12)
 		elif absi(axis) == 1 and not classes_open and not tactile_warning_selected:
 			if menu_row == 0:
 				set_alternate_colors(axis > 0)
@@ -822,7 +826,7 @@ func refresh_menu() -> void :
 		"Infinite Gihconomy   " + ("On" if infinite_gihconomy else "Off"),
 		"Force an Altar   ‹ %s ›" % DEBUG_ALTARS[debug_altar],
 		"Skip to Level   ‹ %d ›" % debug_level,
-		"Enemies  ›", "Curses  ›", "Greater Curses  ›", "Delusions  ›", "Upgrades  ›",
+		"Enemies  ›", "Curses  ›", "Greater Curses  ›", "Delusions  ›", "Upgrades  ›", "Events  ›",
 	]
 	for index in debug_options.size():
 		menu_panel.text += "\n%s%s" % ["› " if menu_row == index + 4 else "", debug_options[index]]
@@ -871,7 +875,7 @@ func set_alternate_colors(enabled: bool) -> void :
 
 
 func run_debug_action() -> void :
-	if menu_row >= 7 and menu_row <= 11:
+	if menu_row >= 7 and menu_row <= 12:
 		debug_grid.open_group(menu_row - 7)
 		return
 	match menu_row:
@@ -1536,7 +1540,7 @@ func base_offer(id: StringName, ignore_requirements := false) -> Dictionary:
 			offer.detail = PRISONER_DESCRIPTIONS[id]
 			offer.red_detail = "There is..." if id == &"propeller_hat" else ""
 		elif id == &"ice_skates":
-			offer.detail = "90% jump height on ice · You still slip."
+			offer.detail = "Full vertical pushes · You still slip for 4 seconds."
 	return offer
 
 
@@ -1614,7 +1618,7 @@ func eligible_upgrade(id: StringName, ignore_requirements: bool) -> Dictionary:
 					"cost": 75 * (business_stacks + 1)}
 		&"gift_magnet":
 			if (ignore_requirements or level_number >= 15) and gift_magnet_stacks < upgrade_limit(id, 3):
-				return {"id": id, "title": "Gih Magnet", "detail": "+0.5× base pull range",
+				return {"id": id, "title": "Gih Magnet", "detail": "+0.14× base pull range",
 					"cost": 1250 + 500 * gift_magnet_stacks}
 	return {}
 
@@ -1830,6 +1834,7 @@ func enter_level() -> void :
 		return
 	in_level = true
 	level_starting = true
+	ring_roster_size = 0
 	menu_panel.hide()
 	$Music.stop()
 	discard_geometry()
@@ -1984,6 +1989,15 @@ func enter_level() -> void :
 		roll_chance("Jackpot", spawn.global_position, null, false, maxi(1, normal_stacks.get(&"jackpot", 0)))
 	$Music.play_level(level_number)
 	$SoundEffects.play_cue(&"level_start")
+	level_events = queued_events
+	queued_events = {}
+	event_delay = 5.0
+	debug_maw_only = false
+	if level_events.has(&"hunk") and not is_instance_valid(husk):
+		# Record a trail without adding a damaging Husk or changing ownership.
+		husk = HUSK.new()
+		husk.moving = true
+		geometry.add_child(husk)
 	level_starting = false
 
 
@@ -2094,8 +2108,19 @@ func spend_barrier() -> bool:
 	barrier_hits -= 1
 	return true
 
+var ring_roster_size := 0
+
+
+func spawn_radius() -> float:
+	var count := 0
+	for amount in enemy_counts.values():
+		count += int(amount)
+	var milestones := maxi(0, floori(level_number / 5.0) - 1)
+	return 12.0 + maxi(0, maxi(count, ring_roster_size) - 1) + 8.0 * milestones
+
+
 func spawn_point(slot: int) -> Vector3:
-	var dist := 12.0
+	var dist := spawn_radius()
 	if normal_stacks.has(&"random_spawn"):
 		dist *= randf_range(0.8,2.5)
 	return geometry.to_local(spawn_center) + Vector3.UP * 2 + Vector3.FORWARD.rotated(Vector3.UP,spawn_angle + TAU*slot/8.0)*dist
@@ -2712,6 +2737,16 @@ func spawn_level_enemies() -> void :
 		guardian_count = counts[8]
 		void_baby_count = counts[9]
 		void_guardian_count = counts[10]
+	# Freeze a common radius before the first placement, including GC copies.
+	ring_roster_size = (bell_count + mart_count + flesh_count + tele_count + husk_count
+		+ springer_count + icbm_count + baby_count + guardian_count + void_baby_count
+		+ void_guardian_count + sigil_count + cadence_count + int(has_operator)
+		+ int(has_kolona) + int(has_scrapmaw) + int(void_icbm_selected)
+		+ int(normal_stacks.get(&"bigger_marts", 0)) + 3 * int(greater_owned.has(&"water_planet"))
+		+ perfection_extra_enemies)
+	for entry in debug_temporary_enemies:
+		if level_number < entry.end_level:
+			ring_roster_size += 1
 	for i in void_baby_count:
 		spawn_enemy(&"void_baby", spawn_point((i + 1) % 8))
 	for i in void_guardian_count:
@@ -3067,7 +3102,7 @@ func ensure_infection() -> void :
 func altar_enemy_position(index: int, count: int) -> Vector3:
 	if normal_stacks.has(&"random_spawn"): return spawn_point(index%8)
 	var spawn: Vector3 = geometry.get_node("Spawn").position
-	return spawn + Vector3.UP * 2.0 + Vector3.FORWARD.rotated(Vector3.UP, TAU * index / count) * 12.0
+	return spawn + Vector3.UP * 2.0 + Vector3.FORWARD.rotated(Vector3.UP, TAU * index / count) * spawn_radius()
 
 
 func altar_enemy_pool() -> Array[Dictionary]:
@@ -4101,6 +4136,7 @@ func reset_after_death() -> void :
 		debug_grid.close_group(false)
 	debug_edits.clear()
 	debug_temporary_enemies.clear()
+	queued_events.clear()
 	debug_temporary_curses.clear()
 	medal_equipped = false
 	medal_curses = MEDAL_CURSES.new()
@@ -4667,13 +4703,25 @@ func scrapmaw_blocked() -> bool:
 
 
 func update_level(delta: float) -> void :
-	if greater_owned.has(&"oblivion"):
+	var trigger := event_delay > 0.0 and event_delay <= delta + 0.000001
+	event_delay = 0.0 if trigger else maxf(0.0, event_delay - delta)
+	if trigger and level_events.has(&"maw_attack"):
+		if not is_instance_valid(scrapmaw):
+			scrapmaw = SCRAPMAW.new()
+			geometry.add_child(scrapmaw)
+			debug_maw_only = true
+		scrapmaw.cooldown = 0.0
+	if greater_owned.has(&"oblivion") or (event_delay == 0.0 and level_events.has(&"convergence")):
 		if not is_instance_valid(oblivion):
 			oblivion = OBLIVION.new()
 			add_child(oblivion)
 			oblivion.setup(self)
+		if trigger and level_events.has(&"convergence"):
+			oblivion.remaining = 0.0
 		if oblivion.advance(delta, self):
 			return
+		if not greater_owned.has(&"oblivion") and not oblivion.active:
+			oblivion.remaining = INF
 	advance_shield_buffs(delta)
 	var fire_speed: float = 0.3 * burnout_effects[0] if fire_status.active else 0.0
 	var flesh_slow: float = 0.1 * burnout_effects[1] if infection and infection.severity > 0 else 0.0
@@ -4708,14 +4756,17 @@ func update_level(delta: float) -> void :
 		if damage_is_lethal(contacts, parts, &"guardian_beam" if guardian.voidbound else &"guardian") or damage_is_lethal(guardian.beam_contacts, parts, &"guardian_beam"):
 			end_run(&"")
 			return
-	var hold_attacks := false
+	var hold_attacks := event_delay > 0.0 and level_events.has(&"maw_attack")
 	if is_instance_valid(scrapmaw):
 		var hits := scrapmaw.advance(delta, waist, -head.global_basis.z, probes, parts, scrapmaw_blocked())
 		if damage_is_lethal(hits, parts, &"scrapmaw"):
 			end_run(&"scrapmaw_kill")
 			return
 		# Let running attacks finish, but prevent another from jumping the queue.
-		hold_attacks = scrapmaw.active() or scrapmaw.cooldown <= 0.0
+		hold_attacks = hold_attacks or scrapmaw.active() or scrapmaw.cooldown <= 0.0
+		if debug_maw_only and not hold_attacks:
+			scrapmaw.queue_free()
+			scrapmaw = null
 	for sigil in sigils:
 		if hold_attacks and sigil.phase == SIGIL.Phase.IDLE:
 			continue
@@ -4784,23 +4835,32 @@ func update_level(delta: float) -> void :
 		husk.destroyer_enabled = greater_owned.has(&"destroyer")
 		var contacts := {}
 		var husk_hit: bool = husk.advance(delta, head.global_position, hand_visuals[0].global_position, hand_visuals[1].global_position, probes, contacts)
-		if greater_owned.has(&"ouroboros"):
+		var force_hunk := trigger and level_events.has(&"hunk")
+		if force_hunk and husk.timestamps.is_empty():
+			husk.moving = true
+			husk.advance(0.0, head.global_position, hand_visuals[0].global_position, hand_visuals[1].global_position, probes)
+		if greater_owned.has(&"ouroboros") or force_hunk or is_instance_valid(hunk):
 			if not is_instance_valid(hunk):
 				hunk = HUNK.new()
 				geometry.add_child(hunk)
 				hunk.setup(self)
-			hunk.advance(delta, self, husk)
+			hunk.advance(delta, self, husk, force_hunk)
+			if not greater_owned.has(&"ouroboros"):
+				hunk.next_spawn = INF
 			if hunk.crushing:
 				return
 		if husk_hit and (not is_instance_valid(hunk) or hunk.immunity <= 0.0) and damage_is_lethal(contacts, parts):
 			end_run(&"husk_death")
 			return
 	update_spawn_pad(delta)
-	if greater_owned.has(&"void_implosions") and geometry.required_gihs > 0 and geometry.total * 10 >= geometry.required_gihs * 9:
+	var force_wave := trigger and level_events.has(&"implosions")
+	if force_wave or (fields != null and fields.visible) or (greater_owned.has(&"void_implosions") and geometry.required_gihs > 0 and geometry.total * 10 >= geometry.required_gihs * 9):
 		if fields == null:
 			fields = VOID_FIELDS.new()
 			fields.volatile = normal_stacks.get(&"volatile_implosions", 0)
 			geometry.add_child(fields)
+		if force_wave:
+			fields.hide()
 		var implosions: Array[Dictionary] = []
 		fields.step(delta, head.global_position, probes, implosions)
 		for hit in implosions:
@@ -4913,16 +4973,17 @@ func update_level(delta: float) -> void :
 				if not bell.is_joined():
 					flash_bell_ring()
 				geometry.collect_in_bounds(bell.gift_bounds())
+	const BONUS_SCALE := 1.0 / 3.57
 	var bonus_range := specialty_magnet_range() + (2.0 if star_mart_buff > 0.0 else 0.0)
 	if panic_remaining > 0.0 or confidence_remaining > 0.0:
 		bonus_range += 2.0
 	var hand_pickup_bonus := PackedFloat32Array()
 	var downward_reach := PackedFloat32Array()
 	for part in parts.slice(body_probes.size()):
-		hand_pickup_bonus.append(2.0 if hand_panic_remaining[part] > 0.0 else 0.0)
-		downward_reach.append(1.0 if port.spring_step_pickup_hands[part] else 0.0)
-	geometry.collect_near(body_probes, hand_probes, collection_radius, delta, 0.0 if prisoner else 0.5 * gift_magnet_stacks,
-		bonus_range, hand_pickup_bonus, 2.0 if body_panic_remaining > 0.0 else 0.0, downward_reach)
+		hand_pickup_bonus.append(2.0 * BONUS_SCALE if hand_panic_remaining[part] > 0.0 else 0.0)
+		downward_reach.append(BONUS_SCALE if port.spring_step_pickup_hands[part] else 0.0)
+	geometry.collect_near(body_probes, hand_probes, collection_radius, delta, 0.0 if prisoner else 0.5 * gift_magnet_stacks * BONUS_SCALE,
+		bonus_range * BONUS_SCALE, hand_pickup_bonus, 2.0 * BONUS_SCALE if body_panic_remaining > 0.0 else 0.0, downward_reach)
 	apply_bell_visuals()
 	if not geometry.beacon_marts.is_empty():
 		var edges: Dictionary = geometry.beacon_mart_edges()
@@ -5514,6 +5575,12 @@ func spawn_water_mart(at: Vector3, kind: int) -> void:
 # This avoids deleting a live Cadence's instruments, collapsing geometry,
 # or invalidating traversal anchors in the middle of a physics update.
 func debug_queue_edit(category: StringName, id: StringName, delta: int, force := false) -> void:
+	if category == &"event":
+		if delta > 0:
+			queued_events[id] = true
+		else:
+			queued_events.erase(id)
+		return
 	var count := debug_display_count(category, id)
 	if id == &"scrapmaw" and delta > 0 and (level_number < SCRAPMAW.FIRST_LEVEL or count + debug_temporary_count(id) >= 1):
 		return
@@ -5525,6 +5592,8 @@ func debug_queue_edit(category: StringName, id: StringName, delta: int, force :=
 
 
 func debug_display_count(category: StringName, id: StringName) -> int:
+	if category == &"event":
+		return int(queued_events.has(id))
 	var count := owned_count(category, id)
 	for edit in debug_edits:
 		if edit.category == category and edit.id == id:

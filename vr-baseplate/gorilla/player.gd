@@ -134,19 +134,15 @@ func step_charged_boost(delta: float, pressed: bool, aimed: bool, b_held: bool, 
 	return true
 
 
-const ICE_DECELERATION := 8.0
-const SKATES_STEERING_ACCELERATION := 40.0
-const MIN_SKATING_STROKE_SPEED := 0.15
-const ICE_JUMP_HEIGHT := 0.5
-const SKATES_JUMP_HEIGHT := 0.9
-const ICE_PUSH_TRANSFER := 0.2
-const SKATES_PUSH_TRANSFER := 0.8
 var ice_skates_equipped := false
 var skate_traction := true
-var ice_push_speed_scale := 1.0
+var ice_sliding := false
+var ice_carry := Vector2.ZERO
+var ice_deceleration := 0.0
+var ice_coasting := false
 var ground_movement_multiplier := 1.0
 var previous_hand_positions := PackedVector3Array()
-var ice_push_transferred := false
+var pushed_on_ice := false
 var hand_on_ice := false
 var floor_on_ice := false
 var spring_step_hands := [false, false]
@@ -209,11 +205,9 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 	else:
 		movement = (left_hand_velocity if is_left_hand_colliding else Vector3.ZERO) + (right_hand_velocity if is_right_hand_colliding else Vector3.ZERO)
 
-	if not on_ice or not ground_hand_contact:
-		ice_push_transferred = false
-	var ice_takeoff := false
-	var skating_stroke := Vector2.ZERO
-	var sampled_push_scale := 1.0
+	var ice_push := Vector3.ZERO
+	if not on_ice or patch_contact:
+		ice_sliding = false
 	if bonked and not (propeller_hat_equipped and patch_contact):
 		is_moving = false
 	elif hand_release_time > 0.0:
@@ -232,46 +226,33 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 			spring_step_air_direction = Vector3(patch_push.x, 0.0, patch_push.z).normalized()
 		is_moving = true
 	elif is_left_hand_colliding or is_right_hand_colliding:
-		ice_push_speed_scale = ice_jump_speed_scale() if on_ice else 1.0
+		pushed_on_ice = on_ice
 		if on_ice:
+			# Use controller motion relative to the rig. World-space follower
+			# offsets include the slide itself and can feed it back every tick.
 			var stroke := (left_stroke if is_left_hand_colliding else Vector3.ZERO) + (right_stroke if is_right_hand_colliding else Vector3.ZERO)
 			if is_left_hand_colliding and is_right_hand_colliding:
 				stroke *= 0.5
-			var world_stroke := player.global_basis * Vector3(stroke.x, 0.0, stroke.z)
-			var horizontal_stroke := Vector2(world_stroke.x, world_stroke.z) / delta
-			if ice_skates_equipped and skate_traction and ground_hand_contact:
-				skating_stroke = horizontal_stroke
-			var push_distance := maxf(0.0, movement.y)
-			if ice_skates_equipped:
-				# Only a downward stroke can launch from a planted skate.
-				push_distance = minf(push_distance, maxf(0.0, stroke.y))
-			var push_up := push_distance / delta * ice_push_speed_scale
-			if push_up > player.velocity.y:
-				player.velocity.y = push_up
-				sampled_push_scale = ice_push_speed_scale
-				if ground_hand_contact and not ice_push_transferred and push_up > 0.0 and stroke.y > 0.0:
-					apply_ice_push(horizontal_stroke)
-					ice_push_transferred = true
-					ice_takeoff = true
+			ice_push = player.global_basis * stroke * (ground_movement_multiplier / delta)
+			ice_push.y = maxf(0.0, movement.y * ground_movement_multiplier / delta)
 		else:
 			player.velocity = movement * (ground_movement_multiplier / delta)
 		is_moving = true
 	elif is_moving:
 		if had_patch_contact:
 			player.velocity = air_jump_velocity(patch_push)
-		elif ice_push_speed_scale < 1.0 or on_ice:
-			if not ice_skates_equipped:
-				var launch_scale := ice_jump_speed_scale() if on_ice else ice_push_speed_scale
-				player.velocity.y = maxf(player.velocity.y, release_velocity(launch_scale).y)
+		elif pushed_on_ice:
+			var launch := release_velocity()
+			player.velocity.y = maxf(player.velocity.y, launch.y if ice_skates_equipped else launch.y * 0.5)
 		else:
 			player.velocity = release_velocity()
 		if had_ground_hand_contact and player.velocity.y > 0.0:
 			record_ground_jump(player.velocity)
-		ice_push_speed_scale = 1.0
+		pushed_on_ice = false
 		is_moving = false
 
-	if on_ice and not ice_takeoff and not patch_contact:
-		apply_ice_traction(delta, skating_stroke)
+	if on_ice and not patch_contact:
+		step_ice(delta, ice_push)
 
 	if is_moving and not patch_contact and player.velocity.y > 0.0 and not is_finite(spring_step_floor_y):
 		arm_ground_spring_step(0, left_stroke.y)
@@ -332,7 +313,7 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 	patch_contact = pushed_on_patch
 	ground_hand_contact = pushed_on_ground
 
-	store_velocities(delta, sampled_push_scale)
+	store_velocities(delta, on_ice and not patch_contact, ice_push)
 
 
 func arm_ground_spring_step(hand: int, stroke_y: float) -> void:
@@ -420,42 +401,39 @@ func apply_flight_gravity(delta: float, grounded: bool, requested: bool) -> void
 		player.velocity.y -= gravity * (delta - flight_time)
 
 
-func ice_jump_speed_scale() -> float:
-	# Ballistic jump height is proportional to the square of launch speed.
-	return sqrt(SKATES_JUMP_HEIGHT if ice_skates_equipped else ICE_JUMP_HEIGHT)
+func step_ice(delta: float, push: Vector3) -> void:
+	var grip := ice_skates_equipped and skate_traction
+	if not ice_sliding:
+		ice_sliding = true
+		ice_carry = Vector2(player.velocity.x, player.velocity.z)
+		ice_coasting = false
+	var result := Vector2(player.velocity.x, player.velocity.z)
+	if push.length_squared() < 0.01:
+		if not ice_coasting:
+			ice_coasting = true
+			ice_deceleration = result.length() / (1.0 if grip else 4.0)
+		result = result.move_toward(Vector2.ZERO, ice_deceleration * delta)
+		ice_carry = ice_carry.limit_length(result.length())
+	else:
+		# Each stroke adds to the remaining airtime momentum, never to itself.
+		ice_coasting = false
+		result = ice_carry + Vector2(push.x, push.z) * (1.0 if grip else 0.25)
+		if push.y > 0.0:
+			player.velocity.y = maxf(player.velocity.y, push.y * (1.0 if ice_skates_equipped else 0.5))
+	player.velocity.x = result.x
+	player.velocity.z = result.y
 
 
 func local_hand_positions() -> PackedVector3Array:
 	return PackedVector3Array([player.to_local(left_hand.global_position), player.to_local(right_hand.global_position)])
 
 
-func apply_ice_push(stroke: Vector2) -> void:
-	var horizontal := Vector2(player.velocity.x, player.velocity.z)
-	var impulse := stroke * (SKATES_PUSH_TRANSFER if ice_skates_equipped and skate_traction else ICE_PUSH_TRANSFER)
-	horizontal += impulse
-	player.velocity.x = horizontal.x
-	player.velocity.z = horizontal.y
-
-
-func apply_ice_traction(delta: float, stroke := Vector2.ZERO) -> void:
-	var horizontal := Vector2(player.velocity.x, player.velocity.z)
-	if ice_skates_equipped and skate_traction and stroke.length_squared() >= MIN_SKATING_STROKE_SPEED ** 2:
-		var direction := stroke.normalized()
-		var speed := horizontal.dot(direction)
-		var target := maxf(speed, stroke.length() * SKATES_PUSH_TRANSFER)
-		horizontal += direction * (move_toward(speed, target, SKATES_STEERING_ACCELERATION * delta) - speed)
-	else:
-		horizontal = horizontal.move_toward(Vector2.ZERO, ICE_DECELERATION * delta)
-	player.velocity.x = horizontal.x
-	player.velocity.z = horizontal.y
-
-
-func release_velocity(vertical_scale := 1.0) -> Vector3:
+func release_velocity() -> Vector3:
 	if velocity_average.length() <= velocity_limit:
 		return Vector3.ZERO
 	var launch := (jump_multiplier * velocity_average).limit_length(max_jump_speed)
 	if launch.y > 0.0:
-		launch.y *= upward_release_multiplier * vertical_scale
+		launch.y *= upward_release_multiplier
 	return launch
 
 
@@ -572,13 +550,13 @@ func init() -> void :
 		velocity_history.append(Vector3.ZERO)
 	previous_position = player.global_position
 
-func store_velocities(delta: float, vertical_push_scale := 1.0) -> void :
+func store_velocities(delta: float, on_ice := false, push := Vector3.ZERO) -> void :
 	velocity_index = (velocity_index + 1) % velocity_history_size
 	var oldest_velocity:= velocity_history[velocity_index]
 	var current_velocity:= (player.global_position - previous_position) / delta
-	# Keep the jump history at full strength so release applies the ice penalty once.
-	if current_velocity.y > 0.0:
-		current_velocity.y /= vertical_push_scale
+	# Never amplify carried horizontal speed in the release history.
+	if on_ice:
+		current_velocity = push
 	velocity_average += (current_velocity - oldest_velocity) / float(velocity_history_size);
 	velocity_history[velocity_index] = current_velocity
 	previous_position = player.global_position
