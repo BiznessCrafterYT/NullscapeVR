@@ -416,10 +416,34 @@ var menu_held:= false
 var menu_axis_held:= 0
 var menu_row:= 0
 var classes_open:= false
-const MENU_CLASSES:= ["Booster"]
+const MENU_CLASSES := ["Booster", "Prisoner"]
+const PRISONER_DESCRIPTIONS := {
+	&"double_jump": "You think you get to jump twice?",
+	&"pocket_bell": "The Bell's chimes have faded due to your actions.",
+	&"grace_wings": "The wings have been torn by your sins.",
+	&"advanced_gravity_coil": "Your actions are weighing you down.",
+	&"helmet": "Why? What do you gain from this?",
+	&"barrier": "You can't hide from your failures.",
+	&"ninja_belt": "There is nothing for you to gain.",
+	&"propeller_hat": "There is... What? Why are you even trying this?",
+}
+const PRISONER_RED_DESCRIPTIONS := {
+	&"shark_tail": "You're the prey of this food chain.",
+	&"gift_magnet": "It's meaningless to repel yourself from those you wronged.",
+	&"shield": "Your actions have consequences.",
+	&"matrix_tetrahedron": "Nothing.",
+	&"aggro_magnet": "Your arrogance is repulsive.",
+	&"debuff_magnet": "You must live with your sins.",
+	&"miniature_hourglass": "Time will not heal the wounds of those affected by your heinous actions.",
+	&"jet_boosters": "There is no point in trying to run from your past.",
+	&"quixotic_wing": "You are forgotten. Give up.",
+	&"transient_pennon": "Everything you try is futile.",
+}
 const PLAYER_SETTINGS := "user://player_settings.cfg"
 var class_cursor:= 0
 var selected_class:= "Booster"
+var prisoner: bool:
+	get: return selected_class == "Prisoner"
 var menu_panel: Label3D
 var update_prompt := preload("res://update_check.gd").new()
 var golden_gihs:= 0
@@ -431,6 +455,7 @@ var gih_wrist:= Label3D.new()
 func _ready() -> void :
 	if OS.has_feature("android"):
 		load_player_settings()
+	apply_jump_upgrades()
 	port.air_jump_used.connect(on_air_jump_used)
 	port.boost_launched.connect(start_boost_view)
 	port.boost_launched.connect($SoundEffects.play_cue.bind(&"booster_boost"))
@@ -622,7 +647,7 @@ func _physics_process(delta: float) -> void :
 	var left:= hands[0]
 	var x_pressed: bool = left.is_button_pressed(&"ax_button")
 	var medal_blocks_abilities := update_medal_grab(delta)
-	var aimed_boost := x_pressed and not x_held and booster_upgrades.has(&"shark_tail")
+	var aimed_boost := x_pressed and not x_held and not prisoner and booster_upgrades.has(&"shark_tail")
 	x_held = x_pressed
 	var menu_pressed:= left.is_button_pressed(&"menu_button")
 	var menu_edge:= menu_pressed and not menu_held
@@ -663,7 +688,7 @@ func _physics_process(delta: float) -> void :
 		forward_boost = false
 		aimed_boost = false
 	update_tracking(delta, medal_blocks_abilities)
-	var abilities_enabled := not medal_blocks_abilities and (not infection or infection.severity < 2)
+	var abilities_enabled := can_use_abilities(medal_blocks_abilities)
 	cleanse_cooldown = maxf(0.0, cleanse_cooldown - delta)
 	if not in_level:
 		recover_intermission_hands()
@@ -765,9 +790,12 @@ func update_player_menu(stick: Vector2, confirm: bool) -> void :
 			elif menu_row == 6:
 				debug_level = clampi(debug_level + axis, 1, maxi(level_number, 60))
 		menu_axis_held = axis
-	if confirm and menu_row == 3 and not tactile_warning_selected:
+	if confirm and menu_row == 3 and run_start_pending and not tactile_warning_selected:
 		if classes_open:
 			selected_class = MENU_CLASSES[class_cursor]
+			sync_class_equipment()
+			apply_jump_upgrades()
+			save_player_settings()
 		else:
 			class_cursor = MENU_CLASSES.find(selected_class)
 		classes_open = not classes_open
@@ -778,7 +806,8 @@ func update_player_menu(stick: Vector2, confirm: bool) -> void :
 
 func refresh_menu() -> void :
 	var colors:= "Alternate Colors   ‹ %s ›" % ("On" if alternate_colors else "Off")
-	var classes:= "Classes   " + ("▴" if classes_open else "▾")
+	var classes := "Classes   %s   " % selected_class
+	classes += ("▴" if classes_open else "▾") if run_start_pending else "(locked for run)"
 	var photosensitivity:= "Photosensitivity Mode   ‹ %s ›" % ("On" if photosensitivity_mode else "Off")
 	var tactile := "Tactilesensitive Mode   ‹ %s ›" % ["Off", "On", "Super On"][tactilesensitive_mode]
 	menu_panel.text = "Options\n\n%s%s\n%s%s\n%s%s\n%s%s" % [
@@ -943,8 +972,6 @@ func available_enemies(ignore_caps := false, ignore_level := false, bypass_unloc
 		var random_capped: bool = enemy_counts[&"random"] >= RANDOM_ENEMY_CAP
 		var eligible: bool = enemy.id == &"mart" if random_capped else enemy_counts[enemy.id] < enemy.cap
 		if enemy.id == &"sigil" and not bypass_unlock and level_number < SIGIL.FIRST_LEVEL:
-			continue
-		if enemy.id == &"kolona" and selected_class == "Prisoner":
 			continue
 		if (ignore_level or level_number >= enemy.min_level) and (eligible or ignore_caps):
 			enemies.append(enemy)
@@ -1501,6 +1528,15 @@ func base_offer(id: StringName, ignore_requirements := false) -> Dictionary:
 		if count >= prices.size():
 			return {}
 		offer.cost = prices[count]
+	if prisoner:
+		if PRISONER_RED_DESCRIPTIONS.has(id):
+			offer.detail = PRISONER_RED_DESCRIPTIONS[id]
+			offer.red_detail = offer.detail
+		elif PRISONER_DESCRIPTIONS.has(id):
+			offer.detail = PRISONER_DESCRIPTIONS[id]
+			offer.red_detail = "There is..." if id == &"propeller_hat" else ""
+		elif id == &"ice_skates":
+			offer.detail = "90% jump height on ice · You still slip."
 	return offer
 
 
@@ -1613,6 +1649,33 @@ func buy_upgrade(id: StringName) -> void :
 	refresh_wrists()
 
 
+# Ownership still controls prices, stacking and prerequisites, even for inert purchases.
+func reset_upgrade_defenses() -> void:
+	barrier_hits = 0 if prisoner else barrier_stacks
+	shields = int(not prisoner and shield_upgrade and &"dependance" not in owned_delusions)
+	hand_shields.fill(shields)
+
+
+func sync_class_equipment() -> void:
+	port.ice_skates_equipped = traversal_upgrades.has(&"ice_skates")
+	port.skate_traction = not prisoner
+	port.spring_step_equipped = traversal_upgrades.has(&"spring_step") and not prisoner
+	port.propeller_hat_equipped = traversal_upgrades.has(&"propeller_hat") and not prisoner
+	port.helmet_equipped = traversal_upgrades.has(&"helmet") and not prisoner
+	port.jet_boosters_equipped = traversal_upgrades.has(&"jet_boosters") and not prisoner
+	port.hourglass_equipped = booster_upgrades.has(&"miniature_hourglass") and not prisoner
+	var jumps := int(booster_upgrades.has(&"double_jump")) + int(booster_upgrades.has(&"pocket_bell"))
+	port.max_air_jumps = 0 if prisoner else jumps
+	port.air_jumps = mini(port.air_jumps, port.max_air_jumps)
+	var wings := int(booster_upgrades.has(&"quixotic_wing")) + int(booster_upgrades.has(&"transient_pennon"))
+	var capacity := 0.0 if prisoner else 1.5 * wings
+	if capacity > port.flight_capacity:
+		port.add_flight_time(capacity - port.flight_capacity)
+	else:
+		port.flight_capacity = capacity
+		port.flight_remaining = minf(port.flight_remaining, capacity)
+
+
 func grant_upgrade(id: StringName) -> void:
 	if MODPACKS.excluded(id):
 		return
@@ -1626,16 +1689,7 @@ func grant_upgrade(id: StringName) -> void:
 			traversal_upgrades[id] = int(traversal_upgrades.get(id, 0)) + 1
 			return
 		traversal_upgrades[id] = true
-		if id == &"propeller_hat":
-			port.propeller_hat_equipped = true
-		if id == &"helmet":
-			port.helmet_equipped = true
-		if id == &"ice_skates":
-			port.ice_skates_equipped = true
-		if id == &"jet_boosters":
-			port.jet_boosters_equipped = true
-		if id == &"spring_step":
-			port.spring_step_equipped = true
+		sync_class_equipment()
 		return
 	match id:
 		&"medal": medal_equipped = true
@@ -1644,18 +1698,11 @@ func grant_upgrade(id: StringName) -> void:
 		&"barrier":
 			if MODPACKS.casual or stacked_upgrades.get(&"defuse_kit", 0) >= DEFUSE_KIT_MAX_STACKS:
 				barrier_stacks += 1
-		&"quixotic_wing", &"transient_pennon":
-			if not booster_upgrades.has(id):
-				booster_upgrades[id] = true
-				port.add_flight_time(1.5)
-		&"ninja_belt", &"shark_tail", &"miniature_hourglass", &"double_jump", &"pocket_bell", &"grace_wings", &"matrix_tetrahedron", &"enhancing_thew":
+		&"quixotic_wing", &"transient_pennon", &"ninja_belt", &"shark_tail", &"miniature_hourglass", &"double_jump", &"pocket_bell", &"grace_wings", &"matrix_tetrahedron", &"enhancing_thew":
 			booster_upgrades[id] = true
-			if id == &"miniature_hourglass":
-				port.hourglass_equipped = true
 			if id == &"double_jump":
 				double_jump_purchase_level = level_number
-			if id in [&"double_jump", &"pocket_bell"]:
-				port.max_air_jumps += 1
+			sync_class_equipment()
 		&"paycheck":
 			paycheck_stacks += 1
 		&"business":
@@ -1678,6 +1725,8 @@ func play_shop_pick(kind: StringName) -> void :
 
 
 func cleanse_booster_debuffs() -> void :
+	if prisoner:
+		return
 	water_gravity_remaining = 0.0
 	water_gravity_multiplier = 1.0
 	if cleanse_cooldown > 0.0 or not booster_upgrades.has(&"ninja_belt"):
@@ -1698,8 +1747,12 @@ func cleanse_booster_debuffs() -> void :
 		cleanse_cooldown = HOURGLASS_CLEANSE_COOLDOWN if port.hourglass_equipped else CLEANSE_COOLDOWN
 
 
+func can_use_abilities(medal_blocks_abilities: bool) -> bool:
+	return not prisoner and not medal_blocks_abilities and (not infection or infection.severity < 2)
+
+
 func gravity_coil_active(abilities_enabled: bool) -> bool:
-	if not abilities_enabled or menu_panel.visible or not traversal_upgrades.has(&"advanced_gravity_coil"):
+	if prisoner or not abilities_enabled or menu_panel.visible or not traversal_upgrades.has(&"advanced_gravity_coil"):
 		return false
 	for i in hands.size():
 		if hand_visuals[i].visible and hands[i].global_position.y > head.global_position.y and hands[i].get_float(&"trigger") >= 0.65:
@@ -1708,7 +1761,7 @@ func gravity_coil_active(abilities_enabled: bool) -> bool:
 
 
 func apply_jump_upgrades() -> void :
-	var strength:= 1.0
+	var strength := 1.2 if prisoner else 1.0
 	for id in movement_upgrade_stacks:
 		strength += MOVEMENT_UPGRADES[id].bonus * movement_upgrade_stacks[id] / 100.0
 	if infection and infection.severity > 0:
@@ -1862,9 +1915,7 @@ func enter_level() -> void :
 		golden_multiplier += 0.25
 	geometry.scattered = normal_stacks.has(&"scattered_gihs")
 	geometry.beacon_mirage = normal_stacks.has(&"beacon_mirage")
-	barrier_hits = barrier_stacks
-	shields = int(shield_upgrade and &"dependance" not in owned_delusions)
-	hand_shields.fill(shields)
+	reset_upgrade_defenses()
 	hand_shield_invincibility.fill(0.0)
 	update_shield_visuals()
 	if savory_since >= 0:
@@ -2609,7 +2660,7 @@ func spawn_level_enemies() -> void :
 		random_enemies.erase(&"cadence")
 	if has_operator:
 		random_enemies.erase(&"operator")
-	if has_kolona:
+	if has_kolona or prisoner:
 		random_enemies.erase(&"kolona")
 	for i in enemy_counts[&"random"]:
 		match random_enemies.pick_random():
@@ -2779,7 +2830,7 @@ func encounter_can_spawn(kind: StringName, bypass_level := false) -> bool:
 		&"sigil": return (bypass_level or level_number >= SIGIL.FIRST_LEVEL) and sigils.size() < SIGIL.STACK_CAP
 		&"cadence": return (bypass_level or level_number >= CADENCE.FIRST_LEVEL) and cadences.is_empty()
 		&"operator": return not is_instance_valid(operator_encounter)
-		&"kolona": return not is_instance_valid(kolona) and selected_class != "Prisoner"
+		&"kolona": return not is_instance_valid(kolona) and not prisoner
 	return true
 
 
@@ -2941,7 +2992,7 @@ func update_operator(delta: float) -> void :
 
 func update_kolona(delta: float, ability_active: bool) -> void:
 	var audio = $SoundEffects
-	if selected_class == "Prisoner":
+	if prisoner:
 		if kolona.is_active():
 			kolona.hide_encounter()
 			for cue in [&"kolona_warning", &"kolona_counting", &"kolona_attack", &"kolona_clear"]:
@@ -3730,7 +3781,7 @@ func update_medal_grab(delta: float) -> bool:
 		var hand := hands[i]
 		var current := MEDAL.buttons(hand) if hand.get_is_active() else 0
 		var pressed := current & ~medal_buttons[i]
-		if i == 0 and not booster_upgrades.has(&"shark_tail"):
+		if i == 0 and (prisoner or not booster_upgrades.has(&"shark_tail")):
 			pressed = 0
 		var pose := hand.get_pose()
 		var tracked: bool = not port.lost_hands[i] and hand.get_is_active() and pose != null and pose.tracking_confidence != XRPose.XR_TRACKING_CONFIDENCE_NONE
@@ -4114,18 +4165,10 @@ func reset_after_death() -> void :
 	gih_idol_pity.remaining = 100
 	void_shields = 0
 	traversal_upgrades.clear()
-	port.jet_boosters_equipped = false
-	port.propeller_hat_equipped = false
-	port.spring_step_equipped = false
-	port.helmet_equipped = false
-	port.ice_skates_equipped = false
 	fanny_pack_equipped = false
 	movement_upgrade_stacks.clear()
 	booster_upgrades.clear()
-	port.hourglass_equipped = false
-	port.max_air_jumps = 0
-	port.flight_capacity = 0.0
-	port.flight_remaining = 0.0
+	sync_class_equipment()
 	double_jump_purchase_level = -1
 	cleanse_cooldown = 0.0
 	apply_jump_upgrades()
@@ -4202,7 +4245,7 @@ func update_tracking(delta: float, medal_blocks_abilities: bool) -> void :
 func update_wing_momentum(delta: float, medal_blocks_abilities: bool) -> void:
 	wings_active = false
 	var forced: bool = fire_status.active
-	var controls_allowed: bool = not medal_blocks_abilities and (not port.bonked or port.helmet_equipped) and concussion_remaining <= 0.0
+	var controls_allowed: bool = not prisoner and not medal_blocks_abilities and (not port.bonked or port.helmet_equipped) and concussion_remaining <= 0.0
 	if port.has_ground_contact() or (not forced and not controls_allowed):
 		air_brake = AirBrake.IDLE
 		previous_strafe_velocity = Vector2.INF
@@ -4218,7 +4261,7 @@ func update_wing_momentum(delta: float, medal_blocks_abilities: bool) -> void:
 	if not forced and air_brake == AirBrake.IDLE and not stick_steering:
 		previous_strafe_velocity = Vector2.INF
 		return
-	wings_active = booster_upgrades.has(&"grace_wings")
+	wings_active = not prisoner and booster_upgrades.has(&"grace_wings")
 	var horizontal := Vector2(rig.velocity.x, rig.velocity.z)
 	var look := -head.global_basis.z
 	var facing := Vector2(look.x, look.z)
@@ -4555,7 +4598,7 @@ func pick_war_horse_target(origin: Vector3, horizon: float, enemy: SPRINGER) -> 
 
 
 func replenish_propeller_hat() -> void:
-	if not traversal_upgrades.has(&"propeller_hat"):
+	if prisoner or not traversal_upgrades.has(&"propeller_hat"):
 		return
 	port.air_jumps = port.max_air_jumps
 	if selected_class == "Booster":
@@ -4878,7 +4921,7 @@ func update_level(delta: float) -> void :
 	for part in parts.slice(body_probes.size()):
 		hand_pickup_bonus.append(2.0 if hand_panic_remaining[part] > 0.0 else 0.0)
 		downward_reach.append(1.0 if port.spring_step_pickup_hands[part] else 0.0)
-	geometry.collect_near(body_probes, hand_probes, collection_radius, delta, 0.5 * gift_magnet_stacks,
+	geometry.collect_near(body_probes, hand_probes, collection_radius, delta, 0.0 if prisoner else 0.5 * gift_magnet_stacks,
 		bonus_range, hand_pickup_bonus, 2.0 if body_panic_remaining > 0.0 else 0.0, downward_reach)
 	apply_bell_visuals()
 	if not geometry.beacon_marts.is_empty():
@@ -4949,6 +4992,8 @@ func enemy_touches_bell(bell: Node3D) -> bool:
 
 
 func specialty_magnet_range() -> float:
+	if prisoner:
+		return 0.0
 	if traversal_upgrades.has(&"aggro_magnet"):
 		return minf(1.0, 0.1 * targeting_enemy_count())
 	if traversal_upgrades.has(&"debuff_magnet"):
@@ -5204,6 +5249,8 @@ func refresh_wrists() -> void :
 
 
 func on_air_jump_used(charges_before: int) -> void :
+	if prisoner:
+		return
 	airborne_ability_used = true
 	if (charges_before == 1 or (port.bonked and port.propeller_hat_equipped)) and booster_upgrades.has(&"pocket_bell"):
 		flash_bell_ring(0.25)
@@ -5715,24 +5762,12 @@ func debug_edit_upgrade(id: StringName, delta: int, force := false) -> void:
 		traversal_upgrades[id] = count - 1
 	elif TRAVERSAL_UPGRADES.has(id):
 		traversal_upgrades.erase(id)
-		match id:
-			&"propeller_hat": port.propeller_hat_equipped = false
-			&"helmet": port.helmet_equipped = false
-			&"ice_skates": port.ice_skates_equipped = false
-			&"jet_boosters": port.jet_boosters_equipped = false
-			&"spring_step": port.spring_step_equipped = false
+		sync_class_equipment()
 	elif BOOSTER_UPGRADES.has(id):
 		booster_upgrades.erase(id)
-		if id in [&"double_jump", &"pocket_bell"]:
-			port.max_air_jumps = maxi(0, port.max_air_jumps - 1)
-			port.air_jumps = mini(port.air_jumps, port.max_air_jumps)
 		if id == &"double_jump":
 			double_jump_purchase_level = -1
-		if id == &"miniature_hourglass":
-			port.hourglass_equipped = false
-		if id in [&"quixotic_wing", &"transient_pennon"]:
-			port.flight_capacity = maxf(0.0, port.flight_capacity - 1.5)
-			port.flight_remaining = minf(port.flight_remaining, port.flight_capacity)
+		sync_class_equipment()
 	elif MOVEMENT_UPGRADES.has(id):
 		if count == 1:
 			movement_upgrade_stacks.erase(id)
@@ -5919,6 +5954,7 @@ func toggle_run_modpack(id: String) -> void:
 func begin_new_run(_selections: Dictionary) -> void:
 	if not run_start_pending:
 		return
+	classes_open = false
 	active_modpacks = selected_modpacks.duplicate()
 	MODPACKS.extreme = modpack_enabled("extreme difficulty")
 	MODPACKS.casual = modpack_enabled("casual mode") and not MODPACKS.extreme

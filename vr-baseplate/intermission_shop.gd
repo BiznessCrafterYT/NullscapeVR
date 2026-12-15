@@ -32,6 +32,8 @@ var complete:= false
 var confirming:= false
 var button_bounds: Array[AABB] = []
 var pad_materials: Array[StandardMaterial3D] = []
+var red_labels: Array[Label3D] = []
+var desktop_details: Array[RichTextLabel] = []
 var podium_labels: Array[Label3D] = []
 var podium_icons: Array[Sprite3D] = []
 var stage_label: Label3D
@@ -60,6 +62,10 @@ func setup(shop_stages: Array[Dictionary], starting_balance: int, starting_rerol
 		pad_materials.append(pad.material_override as StandardMaterial3D)
 		button_bounds.append(AABB(center - BUTTON_SIZE * 0.5, BUTTON_SIZE))
 		podium_labels.append(make_label(Vector3(x, 0.77, PODIUM_Z + 0.23), 44))
+		var red := make_label(podium_labels[index].position, 44)
+		red.modulate = Color("#FF0000")
+		red.hide()
+		red_labels.append(red)
 		var icon:= Sprite3D.new()
 		icon.position = Vector3(x, 0.97, PODIUM_Z + 0.23)
 		podium_icons.append(icon)
@@ -91,6 +97,12 @@ func setup_desktop() -> void :
 		button.add_theme_constant_override("icon_max_width", 40)
 		row.add_child(button)
 		desktop_buttons.append(button)
+		var detail := RichTextLabel.new()
+		detail.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		detail.scroll_active = false
+		detail.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		button.add_child(detail)
+		desktop_details.append(detail)
 	reroll_button = Button.new()
 	reroll_button.pressed.connect(reroll)
 	row.add_child(reroll_button)
@@ -429,7 +441,10 @@ func refresh() -> void :
 			text += "\n" + option.get("detail", "")
 			if cost > 0:
 				text += "\n%d Golden Gihs" % cost
-		podium_labels[index].text = text
+		var label := podium_labels[index]
+		label.text = text
+		label.font_size = 44
+		red_labels[index].hide()
 		var icon: Texture2D = option.get("icon")
 		podium_icons[index].texture = icon
 		if icon:
@@ -440,6 +455,61 @@ func refresh() -> void :
 			desktop_buttons[index].icon = icon
 			desktop_buttons[index].visible = not option.is_empty()
 			desktop_buttons[index].disabled = not enabled
+			desktop_details[index].hide()
+			desktop_buttons[index].custom_minimum_size = Vector2.ZERO
+		if option.has("red_detail"):
+			show_class_description(index, option)
+
+
+# Both Label3Ds have the same line count so their baselines stay aligned.
+# This avoids rendering a separate viewport for every shop slot on Quest.
+func show_class_description(index: int, option: Dictionary) -> void:
+	var red: String = option.red_detail
+	var white := String(option.detail).trim_prefix(red).strip_edges()
+	var lines := PackedStringArray([option.title])
+	var accents := PackedStringArray([""])
+	for part in [red, white]:
+		if part.is_empty():
+			continue
+		var line := ""
+		for word in part.split(" "):
+			if line.length() + word.length() > 28:
+				lines.append(line if part == white else "")
+				accents.append(line if part == red else "")
+				line = ""
+			line += (" " if not line.is_empty() else "") + word
+		lines.append(line if part == white else "")
+		accents.append(line if part == red else "")
+	if option.get("cost", 0) > 0:
+		lines.append("%d Golden Gihs" % option.cost)
+		accents.append("")
+	var label := podium_labels[index]
+	var accent := red_labels[index]
+	label.font_size = mini(30, 140 / lines.size())
+	accent.font_size = label.font_size
+	label.text = "\n".join(lines)
+	accent.text = "\n".join(accents)
+	accent.visible = not red.is_empty()
+	if desktop_stage:
+		var button := desktop_buttons[index]
+		button.custom_minimum_size = Vector2(325, 26 * lines.size())
+		button.text = ""
+		button.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		var detail := desktop_details[index]
+		detail.offset_left = 48 if button.icon else 4
+		detail.clear()
+		detail.push_paragraph(HORIZONTAL_ALIGNMENT_CENTER)
+		for i in lines.size():
+			if i > 0:
+				detail.newline()
+			if accents[i].is_empty():
+				detail.add_text(lines[i])
+			else:
+				detail.push_color(Color("#FF0000"))
+				detail.add_text(accents[i])
+				detail.pop()
+		detail.pop()
+		detail.show()
 
 
 func make_label(at: Vector3, font_size: int) -> Label3D:

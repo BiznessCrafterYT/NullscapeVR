@@ -142,6 +142,7 @@ const SKATES_JUMP_HEIGHT := 0.9
 const ICE_PUSH_TRANSFER := 0.2
 const SKATES_PUSH_TRANSFER := 0.8
 var ice_skates_equipped := false
+var skate_traction := true
 var ice_push_speed_scale := 1.0
 var ground_movement_multiplier := 1.0
 var previous_hand_positions := PackedVector3Array()
@@ -238,7 +239,7 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 				stroke *= 0.5
 			var world_stroke := player.global_basis * Vector3(stroke.x, 0.0, stroke.z)
 			var horizontal_stroke := Vector2(world_stroke.x, world_stroke.z) / delta
-			if ice_skates_equipped and ground_hand_contact:
+			if ice_skates_equipped and skate_traction and ground_hand_contact:
 				skating_stroke = horizontal_stroke
 			var push_distance := maxf(0.0, movement.y)
 			if ice_skates_equipped:
@@ -430,7 +431,7 @@ func local_hand_positions() -> PackedVector3Array:
 
 func apply_ice_push(stroke: Vector2) -> void:
 	var horizontal := Vector2(player.velocity.x, player.velocity.z)
-	var impulse := stroke * (SKATES_PUSH_TRANSFER if ice_skates_equipped else ICE_PUSH_TRANSFER)
+	var impulse := stroke * (SKATES_PUSH_TRANSFER if ice_skates_equipped and skate_traction else ICE_PUSH_TRANSFER)
 	horizontal += impulse
 	player.velocity.x = horizontal.x
 	player.velocity.z = horizontal.y
@@ -438,7 +439,7 @@ func apply_ice_push(stroke: Vector2) -> void:
 
 func apply_ice_traction(delta: float, stroke := Vector2.ZERO) -> void:
 	var horizontal := Vector2(player.velocity.x, player.velocity.z)
-	if ice_skates_equipped and stroke.length_squared() >= MIN_SKATING_STROKE_SPEED ** 2:
+	if ice_skates_equipped and skate_traction and stroke.length_squared() >= MIN_SKATING_STROKE_SPEED ** 2:
 		var direction := stroke.normalized()
 		var speed := horizontal.dot(direction)
 		var target := maxf(speed, stroke.length() * SKATES_PUSH_TRANSFER)
