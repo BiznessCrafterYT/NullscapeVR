@@ -148,7 +148,7 @@ var floor_on_ice := false
 var spring_step_hands := [false, false]
 var spring_step_contact_y := [-INF, -INF]
 var spring_step_floor_y := -INF
-var spring_step_pickup_hands := [false, false]
+var spring_step_reach := 0.0
 var spring_step_left_ground := false
 var spring_step_air_jump := false
 var spring_step_air_direction := Vector3.ZERO
@@ -323,12 +323,11 @@ func arm_ground_spring_step(hand: int, stroke_y: float) -> void:
 		return
 	spring_step_floor_y = maxf(spring_step_floor_y, spring_step_contact_y[hand])
 	spring_step_air_jump = false
-	spring_step_pickup_hands[hand] = true
 	spring_step_left_ground = false
 
 
 func update_spring_step_landing(supported: bool) -> void:
-	if not spring_step_pickup_hands[0] and not spring_step_pickup_hands[1]:
+	if spring_step_reach == 0.0 and not is_finite(spring_step_floor_y):
 		return
 	if not supported:
 		spring_step_left_ground = true
@@ -338,7 +337,7 @@ func update_spring_step_landing(supported: bool) -> void:
 
 
 func clear_spring_step_pickup() -> void:
-	spring_step_pickup_hands.fill(false)
+	spring_step_reach = 0.0
 	spring_step_left_ground = false
 
 
@@ -375,6 +374,9 @@ func finish_spring_step(start_y: float) -> void:
 			# Looking directly up or down still leaves a horizontal right axis.
 			direction = Vector3.UP.cross(head.global_basis.x)
 	player.velocity = spring_step_velocity(player.velocity, direction.normalized())
+	# A double jump can redirect but never grants extra pickup reach.
+	if not spring_step_air_jump:
+		spring_step_reach = 1.0
 	# A release on the following tick must not replay the pre-redirect jump.
 	is_moving = false
 	if spring_step_air_jump and patch_hand >= 0:

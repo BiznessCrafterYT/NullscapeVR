@@ -144,7 +144,7 @@ const TRAVERSAL_UPGRADES := {
 	&"propeller_hat": {"title": "Propeller Hat", "detail": "Double jump while Bonked · Uses all jumps · Bell and Springer waves restore jumps and Booster boosts", "minimum": 15, "cost": 650, "icon": preload("res://icons/PropellerHat.png")},
 	&"war_horse": {"title": "War Horse", "detail": "Springers target and detonate nearby Tripmines every second jump · Requires Birthday Pony", "minimum": 23, "cost": 10000, "icon": preload("res://icons/WarHorse.png")},
 	&"soul_tracers": {"title": "Soul Tracers", "detail": "+0.3× Golden Gift yield for the level each time you lose a Shield", "minimum": 12, "cost": 800, "icon": preload("res://icons/SoulTracers.png")},
-	&"spring_step": {"title": "Spring Step", "detail": "Grip + trigger redirects jumps at 1 m · Ground pushes give that hand +0.28 m downward Gih reach until landing", "minimum": 8, "cost": 799, "icon": preload("res://icons/SpringStep.png")},
+	&"spring_step": {"title": "Spring Step", "detail": "Grip + trigger redirects jumps at 1 m · Ground redirects extend both hands and body 1 m down for Gihs until landing", "minimum": 8, "cost": 799, "icon": preload("res://icons/SpringStep.png")},
 	&"drowned_aegis": {"title": "Drowned Ægis", "detail": "Guarantees Protection · Its bubble also grants a Void Shield", "minimum": 20, "cost": 5499, "icon": preload("res://icons/DrownedAegis.png")},
 	&"jet_boosters": {"title": "Jet Boosters", "detail": "Stops horizontal momentum before a double jump", "minimum": 25, "cost": 6000, "icon": preload("res://icons/JetBoosters.png")},
 	&"panic_necklace": {"title": "Panic Necklace", "detail": "Last shield break grants Panic for 40 s and 4 s of invincibility", "minimum": 15, "cost": 2250, "icon": preload("res://icons/PanicNecklace.png")},
@@ -4965,12 +4965,10 @@ func update_level(delta: float) -> void :
 	if panic_remaining > 0.0 or confidence_remaining > 0.0:
 		bonus_range += 2.0
 	var hand_pickup_bonus := PackedFloat32Array()
-	var downward_reach := PackedFloat32Array()
 	for part in parts.slice(body_probes.size()):
 		hand_pickup_bonus.append(2.0 * BONUS_SCALE if hand_panic_remaining[part] > 0.0 else 0.0)
-		downward_reach.append(BONUS_SCALE if port.spring_step_pickup_hands[part] else 0.0)
 	geometry.collect_near(body_probes, hand_probes, collection_radius, delta, 0.0 if prisoner else 0.5 * gift_magnet_stacks * BONUS_SCALE,
-		bonus_range * BONUS_SCALE, hand_pickup_bonus, 2.0 * BONUS_SCALE if body_panic_remaining > 0.0 else 0.0, downward_reach)
+		bonus_range * BONUS_SCALE, hand_pickup_bonus, 2.0 * BONUS_SCALE if body_panic_remaining > 0.0 else 0.0, port.spring_step_reach)
 	apply_bell_visuals()
 	if not geometry.beacon_marts.is_empty():
 		var edges: Dictionary = geometry.beacon_mart_edges()
