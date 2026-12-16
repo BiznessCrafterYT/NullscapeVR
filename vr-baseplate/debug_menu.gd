@@ -4,6 +4,7 @@ extends Node3D
 # unfiltered game dictionaries. The debug menu never mutates shop pools.
 const CATALOG := {
 	"event": [
+		["instrument", "Instrument", "res://cadence/harp.png"],
 		["convergence", "The Convergence", "res://oblivion/icon.png"],
 		["hunk", "The Hunk", "res://husk/Ouroboros.png"],
 		["implosions", "Void Implosions", "res://icons/Void_Implosions.png"],

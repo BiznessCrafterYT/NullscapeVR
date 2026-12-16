@@ -17,9 +17,9 @@ var dancing := false
 var beacon := false
 var beacon_intro_pending := false
 var sprite := AnimatedSprite3D.new()
-var glow := OmniLight3D.new()
 var bubble := MeshInstance3D.new()
-var merge_sound := AudioStreamPlayer3D.new()
+var glow: OmniLight3D
+var merge_sound: AudioStreamPlayer3D
 
 func _ready() -> void:
 	if water_kind != 0:
@@ -31,6 +31,7 @@ func _ready() -> void:
 	add_child(sprite)
 	sprite.animation_finished.connect(refresh_expression)
 	sprite.play(&"idle")
+	glow = OmniLight3D.new()
 	glow.light_color = Color("#4a96ff")
 	glow.omni_range = 2
 	glow.light_energy = 0.6
@@ -52,6 +53,7 @@ func _ready() -> void:
 	ambience.volume_db = -15
 	add_child(ambience)
 	ambience.play()
+	merge_sound = AudioStreamPlayer3D.new()
 	merge_sound.stream = preload("res://mart/Mart_Merge.ogg")
 	add_child(merge_sound)
 

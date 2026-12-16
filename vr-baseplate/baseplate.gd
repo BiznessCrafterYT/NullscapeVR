@@ -1834,7 +1834,7 @@ func enter_level() -> void :
 		return
 	in_level = true
 	level_starting = true
-	ring_roster_size = 0
+	spawn_slots.clear()
 	menu_panel.hide()
 	$Music.stop()
 	discard_geometry()
@@ -1978,11 +1978,11 @@ func enter_level() -> void :
 	if &"hoarding" in owned_delusions:
 		for enemy: StringName in HOARDING_ENEMIES:
 			if enemy_counts.get(enemy, 0) == 0 and (enemy != &"operator" or not malfunction):
-				spawn_enemy(enemy, spawn_point(randi_range(0, 7)), 0.0, 1.0, false, true, true)
+				spawn_enemy(enemy, Vector3.INF, 0.0, 1.0, false, true, true)
 	for i in perfection_extra_enemies:
 		var pool := available_enemies(true).filter(func(enemy): return encounter_can_spawn(enemy.id))
 		if not pool.is_empty():
-			spawn_enemy(pool.pick_random().id, spawn_point(i % 8), 0.0, 1.0, false, false, true)
+			spawn_enemy(pool.pick_random().id, Vector3.INF, 0.0, 1.0, false, false, true)
 	perfection_extra_enemies = 0
 	if jackpot_curse:
 		var spawn: Node3D = geometry.get_node("Spawn")
@@ -2108,30 +2108,29 @@ func spend_barrier() -> bool:
 	barrier_hits -= 1
 	return true
 
-var ring_roster_size := 0
+# All ring spawns draw from one shuffled set per level. Keep offsets local
+# so Random Spawn can move and rotate the entire formation.
+var spawn_slots: Array[Vector3] = []
 
 
-func spawn_radius() -> float:
-	var count := 0
-	for amount in enemy_counts.values():
-		count += int(amount)
-	var milestones := maxi(0, floori(level_number / 5.0) - 1)
-	return 12.0 + maxi(0, maxi(count, ring_roster_size) - 1) + 8.0 * milestones
+func spawn_point() -> Vector3:
+	if spawn_slots.is_empty():
+		for ring in range(1, 2 + floori(level_number / 5.0)):
+			var spots := 8 * ring
+			for slot in spots:
+				var direction := Vector3.FORWARD.rotated(Vector3.UP, TAU * slot / spots)
+				spawn_slots.append(direction * (16.0 * ring))
+		spawn_slots.shuffle()
+	var offset: Vector3 = spawn_slots.pop_back()
+	offset.y = 2.0 + randi_range(-3, 3)
+	return geometry.to_local(spawn_center) + offset.rotated(Vector3.UP, spawn_angle)
 
-
-func spawn_point(slot: int) -> Vector3:
-	var dist := spawn_radius()
-	if normal_stacks.has(&"random_spawn"):
-		dist *= randf_range(0.8,2.5)
-	return geometry.to_local(spawn_center) + Vector3.UP * 2 + Vector3.FORWARD.rotated(Vector3.UP,spawn_angle + TAU*slot/8.0)*dist
 
 func temporary_enemies(count: int) -> void:
-	var slots := range(8)
-	slots.shuffle()
 	for i in count:
 		var pool := altar_enemy_pool().filter(func(o): return o.id != &"cadence")
 		if pool.is_empty(): return
-		spawn_enemy(pool.pick_random().id, spawn_point(slots[i % 8]), 0.0, 1.0, true, false, true)
+		spawn_enemy(pool.pick_random().id, Vector3.INF, 0.0, 1.0, true, false, true)
 
 func on_savory_collapse() -> void:
 	if savory_since < 0:
@@ -2140,16 +2139,12 @@ func on_savory_collapse() -> void:
 
 func spawn_budgeted_enemies(points: int, bypass_level := false) -> void:
 	var pool := available_enemies(false, true, true) if bypass_level else altar_enemy_pool()
-	var slots := range(8)
-	slots.shuffle()
-	var spawned := 0
 	while points >= 2:
 		var affordable := pool.filter(func(o): return maxi(2,o.min_level) <= points and encounter_can_spawn(o.id, bypass_level))
 		if affordable.is_empty(): break
 		var pick: Dictionary = affordable.pick_random()
 		points -= maxi(2,pick.min_level)
-		spawn_enemy(pick.id, spawn_point(slots[spawned % 8]), 0.0, 1.0, true, bypass_level, true)
-		spawned += 1
+		spawn_enemy(pick.id, Vector3.INF, 0.0, 1.0, true, bypass_level, true)
 
 func activate_purgatory(altar: PURGATORY, echoed := false, wished := false) -> void:
 	if not in_level or not is_instance_valid(altar) or not geometry.altars.has(altar): return
@@ -2385,14 +2380,14 @@ func apply_live_curse(id: StringName) -> void:
 				place_player(spawn_center + Vector3.UP * 0.20)
 		&"bigger_marts":
 			if normal_stacks.get(&"bigger_marts", 0) > old_mart_stacks:
-				spawn_enemy(&"mart", spawn_point(randi_range(0, 7)))
+				spawn_enemy(&"mart")
 		&"encore":
 			if geometry.golden_phase and not geometry.beacon_open:
 				begin_cadence_encore()
 		&"red_marts":
 			for mart in marts:
 				if mart.water_kind == 0:
-					spawn_red_mart(mart.position)
+					spawn_red_mart(spawn_point())
 
 
 func clear_temporary_curses() -> void:
@@ -2592,7 +2587,7 @@ func activate_purification(altar: PURIFICATION, wished: bool) -> void:
 	if not wished and not enemy_pool.is_empty():
 		var enemy: Dictionary = enemy_pool.pick_random()
 		record_enemy_selection(enemy.id)
-		spawn_enemy(enemy.id, spawn_point(randi_range(0, 7)))
+		spawn_enemy(enemy.id)
 		altar_popup.text += "\nAdded %s to the run" % enemy.title
 	$SoundEffects.play_cue(&"altar_activate")
 	altar_result_time = ALTAR_POPUP_SECONDS
@@ -2737,34 +2732,24 @@ func spawn_level_enemies() -> void :
 		guardian_count = counts[8]
 		void_baby_count = counts[9]
 		void_guardian_count = counts[10]
-	# Freeze a common radius before the first placement, including GC copies.
-	ring_roster_size = (bell_count + mart_count + flesh_count + tele_count + husk_count
-		+ springer_count + icbm_count + baby_count + guardian_count + void_baby_count
-		+ void_guardian_count + sigil_count + cadence_count + int(has_operator)
-		+ int(has_kolona) + int(has_scrapmaw) + int(void_icbm_selected)
-		+ int(normal_stacks.get(&"bigger_marts", 0)) + 3 * int(greater_owned.has(&"water_planet"))
-		+ perfection_extra_enemies)
-	for entry in debug_temporary_enemies:
-		if level_number < entry.end_level:
-			ring_roster_size += 1
 	for i in void_baby_count:
-		spawn_enemy(&"void_baby", spawn_point((i + 1) % 8))
+		spawn_enemy(&"void_baby")
 	for i in void_guardian_count:
-		spawn_enemy(&"void_guardian", spawn_point((i + 1) % 8))
+		spawn_enemy(&"void_guardian")
 	if has_scrapmaw:
 		spawn_enemy(&"scrapmaw", Vector3.ZERO)
 	if void_icbm_selected:
 		spawn_enemy(&"void_icbm", Vector3.ZERO)
 	for i in guardian_count:
-		spawn_enemy(&"guardian", spawn_point(i % 8))
+		spawn_enemy(&"guardian")
 	for i in sigil_count:
-		spawn_enemy(&"sigil", spawn_point((i * 4 + 2) % 8))
+		spawn_enemy(&"sigil")
 	for i in baby_count:
-		spawn_enemy(&"baby", spawn_point(i % 8))
+		spawn_enemy(&"baby")
 	for i in icbm_count:
 		spawn_enemy(&"icbm", Vector3.ZERO)
 	for i in springer_count:
-		spawn_enemy(&"springer", spawn_point(i % 8))
+		spawn_enemy(&"springer")
 	for i in cadence_count:
 		spawn_cadence()
 	mart_count += normal_stacks.get(&"bigger_marts",0)
@@ -2774,25 +2759,18 @@ func spawn_level_enemies() -> void :
 		spawn_enemy(&"operator", Vector3.ZERO)
 	if has_kolona:
 		spawn_enemy(&"kolona", Vector3.ZERO)
-	var starts: Array[Vector3] = []
-	var slots:= range(8)
-	while starts.size() < flesh_count + tele_count + mart_count:
-		slots.shuffle()
-		for slot in slots:
-			var direction:= Vector3.FORWARD.rotated(Vector3.UP, TAU * slot / 8.0)
-			starts.append(spawn_point(slot))
 	for i in flesh_count:
-		spawn_enemy(&"flesh", starts.pop_front())
+		spawn_enemy(&"flesh")
 	for i in tele_count:
-		spawn_enemy(&"telefragger", starts.pop_front())
+		spawn_enemy(&"telefragger")
 	for i in bell_count:
 		var stagger:= i * (BELL.ACTIVE_SECONDS * (0.75 if more_ringing else 1.0) + BELL.TELEGRAPH_SECONDS) / bell_count
 		spawn_enemy(&"bell", Vector3.ZERO, stagger)
 	for i in mart_count:
-		spawn_enemy(&"mart", starts.pop_front())
+		spawn_enemy(&"mart")
 	if greater_owned.has(&"water_planet"):
 		for i in 3:
-			spawn_water_mart(spawn_point(randi_range(0, 7)), 1 if randf() < 0.5 else -1)
+			spawn_water_mart(spawn_point(), 1 if randf() < 0.5 else -1)
 
 
 	if normal_stacks.has(&"nothing"):
@@ -2801,7 +2779,7 @@ func spawn_level_enemies() -> void :
 
 func cache_cadence_locations() -> void:
 	cadence_locations.clear()
-	if level_number < CADENCE.FIRST_LEVEL and &"hoarding" not in owned_delusions and &"greed" not in owned_delusions and enemy_counts[&"cadence"] <= 0 and debug_temporary_count(&"cadence") <= 0:
+	if not queued_events.has(&"instrument") and level_number < CADENCE.FIRST_LEVEL and &"hoarding" not in owned_delusions and &"greed" not in owned_delusions and enemy_counts[&"cadence"] <= 0 and debug_temporary_count(&"cadence") <= 0:
 		return
 	for gem in geometry.pickups:
 		cadence_locations[gem.global_position] = gem.get_parent()
@@ -2849,6 +2827,15 @@ func spawn_cadence() -> void:
 	cadences.append(cadence)
 
 
+func debug_spawn_instrument(target: Vector3) -> void:
+	if cadences.is_empty():
+		spawn_cadence()
+	var cadence: CADENCE = cadences.front()
+	if not cadence.spawn_instrument(target, cadence.position_ten_seconds_ago(target)):
+		var fallback := cadence.encore_backup_point(target, cadence.instruments.size())
+		cadence.make_instrument(fallback.point, fallback.tile, false)
+
+
 func begin_cadence_encore() -> void:
 	for cadence in cadences:
 		if cadence.encore:
@@ -2869,9 +2856,13 @@ func encounter_can_spawn(kind: StringName, bypass_level := false) -> bool:
 	return true
 
 
-func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scale := 1.0, progression_copies := true, bypass_level := false, temporary := false) -> void :
+func spawn_enemy(kind: StringName, at := Vector3.INF, bell_delay:= 0.0, mart_body_scale := 1.0, progression_copies := true, bypass_level := false, temporary := false) -> void :
 	if not encounter_can_spawn(kind, bypass_level):
 		return
+	# Explicit encounter positions (e.g. altar-centered waves) stay intact.
+	var use_ring := at == Vector3.INF
+	if use_ring and kind in [&"guardian", &"void_guardian", &"sigil", &"baby", &"void_baby", &"springer", &"flesh", &"telefragger", &"mart"]:
+		at = spawn_point()
 	if temporary and &"arrogance" in owned_delusions:
 		temporary_enemy_counts[kind] = int(temporary_enemy_counts.get(kind, 0)) + 1
 		if temporary_enemy_counts[kind] >= 2:
@@ -2921,7 +2912,7 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scal
 				icbms.append(enemy)
 		&"springer":
 			for i in 1 + (PROGRESSION.milestones_reached(level_number, PROGRESSION.SPRINGERS) if progression_copies else 0):
-				spawn_springer(geometry.to_global(at), mart_body_scale)
+				spawn_springer(geometry.to_global(spawn_point() if use_ring and i > 0 else at), mart_body_scale)
 		&"cadence":
 			spawn_cadence()
 		&"husk":
@@ -2977,7 +2968,7 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scal
 			var bell:= BELL.new()
 			bell.debuff_duration_multiplier = debuff_duration_multiplier()
 			if normal_stacks.has(&"random_spawn"):
-				bell.first_location = geometry.to_global(spawn_point(randi()%8))
+				bell.first_location = geometry.to_global(spawn_point())
 			bell.mighty_gong = mighty_gong
 			bell.gong_shockwave.connect(apply_gong_shockwave.bind(bell))
 			bell.teleport_cooldown = BELL.ACTIVE_SECONDS * (0.75 if more_ringing else 1.0)
@@ -2988,7 +2979,7 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scal
 		&"mart":
 			if greater_owned.has(&"water_planet"):
 				spawn_water_mart(at, 1)
-				spawn_water_mart(at + Vector3.RIGHT * 2.0, -1)
+				spawn_water_mart(spawn_point() if use_ring else at + Vector3.RIGHT * 2.0, -1)
 				return
 			var mart:= MART.new()
 			mart.bigger_stacks = mart_size_stacks()
@@ -3005,7 +2996,7 @@ func spawn_enemy(kind: StringName, at: Vector3, bell_delay:= 0.0, mart_body_scal
 			if geometry.beacon_open and geometry.beacon_mirage and not geometry.beacon_marts.is_empty():
 				replace_mart_with_beacons(mart, 1)
 			if normal_stacks.has(&"red_marts"):
-				spawn_red_mart(at)
+				spawn_red_mart(spawn_point() if use_ring else at)
 
 
 func update_operator(delta: float) -> void :
@@ -3097,12 +3088,6 @@ func ensure_infection() -> void :
 		infection.airborne_flesh = normal_stacks.has(&"airborne_flesh")
 		infection.mass_infection = greater_owned.has(&"mass_infection")
 		geometry.add_child(infection)
-
-
-func altar_enemy_position(index: int, count: int) -> Vector3:
-	if normal_stacks.has(&"random_spawn"): return spawn_point(index%8)
-	var spawn: Vector3 = geometry.get_node("Spawn").position
-	return spawn + Vector3.UP * 2.0 + Vector3.FORWARD.rotated(Vector3.UP, TAU * index / count) * spawn_radius()
 
 
 func altar_enemy_pool() -> Array[Dictionary]:
@@ -3447,7 +3432,7 @@ func apply_chance_effect(effect: StringName, origin: Vector3, source_tile: Node3
 			return "Oops, all Flesh!"
 		&"martpocalypse":
 			for i in 6:
-				spawn_enemy(&"mart", altar_enemy_position(i, 6), 0.0, 2.0 if high else 1.0, true, false, true)
+				spawn_enemy(&"mart", Vector3.INF, 0.0, 2.0 if high else 1.0, true, false, true)
 			return "Martpocalypse"
 		&"random_enemies":
 			var count := 4 if high else 2
@@ -3456,7 +3441,7 @@ func apply_chance_effect(effect: StringName, origin: Vector3, source_tile: Node3
 				var pool:= altar_enemy_pool()
 				if pool.is_empty():
 					break
-				spawn_enemy(pool.pick_random().id, altar_enemy_position(i, count), 0.0, 1.0, true, false, true)
+				spawn_enemy(pool.pick_random().id, Vector3.INF, 0.0, 1.0, true, false, true)
 				spawned += 1
 			return "%d Random Enemies" % spawned if spawned != 1 else "1 Random Enemy"
 		&"shield":
@@ -4820,6 +4805,8 @@ func update_level(delta: float) -> void :
 		if cadence.advance(delta, waist, probes, contacts) and damage_is_lethal(contacts, parts):
 			end_run(&"cadence_death")
 			return
+	if trigger and level_events.has(&"instrument"):
+		debug_spawn_instrument(waist)
 	if geometry.encore_remaining != remaining_instruments:
 		refresh_wrists()
 	if traversal and update_traversal(delta, probes, waist, parts):
@@ -5655,7 +5642,7 @@ func debug_spawn_one(id: StringName) -> void:
 		return
 	if id == &"cadence" and cadence_locations.is_empty():
 		cache_cadence_locations()
-	spawn_enemy(id, spawn_point(randi_range(0, 7)), 0.0, 1.0, false, true, false)
+	spawn_enemy(id, Vector3.INF, 0.0, 1.0, false, true, false)
 
 
 func debug_spawn_temporary_enemies() -> void:
@@ -5875,11 +5862,11 @@ func debug_add_temporary_curse(id: StringName, duration: int) -> void:
 		debug_apply_curse_stack(id)
 		sync_live_curse_state(old_savory, true)
 		if id == &"bigger_marts" and normal_stacks.get(id, 0) > previous_marts:
-			spawn_enemy(&"mart", spawn_point(randi_range(0, 7)))
+			spawn_enemy(&"mart")
 		elif id == &"red_marts":
 			for mart in marts:
 				if mart.water_kind == 0:
-					spawn_red_mart(mart.position)
+					spawn_red_mart(spawn_point())
 		elif id == &"nothing":
 			temporary_enemies(mini(8, floori(level_number / 5.0)))
 		elif id == &"encore" and geometry.golden_phase and not geometry.beacon_open:
