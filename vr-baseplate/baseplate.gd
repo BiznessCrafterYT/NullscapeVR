@@ -202,7 +202,8 @@ var perfection_curses_pending := false
 var perfection_extra_enemies := 0
 var perfection_discount_level := 0
 var skipped_progression_notices: Array[Array] = []
-var spirit_form_active := false
+const SPIRIT := preload("res://spirit/spirit.gd")
+var spirit := SPIRIT.new()
 var shield_invincibility:= 0.0
 var shield_shells: Array[MeshInstance3D] = []
 var shield_material:= StandardMaterial3D.new()
@@ -420,7 +421,7 @@ var menu_held:= false
 var menu_axis_held:= 0
 var menu_row:= 0
 var classes_open:= false
-const MENU_CLASSES := ["Booster", "Prisoner"]
+const MENU_CLASSES := ["Booster", "Prisoner", "Spirit"]
 const PRISONER_DESCRIPTIONS := {
 	&"double_jump": "You think you get to jump twice?",
 	&"pocket_bell": "The Bell's chimes have faded due to your actions.",
@@ -468,6 +469,7 @@ func _ready() -> void :
 	setup_death_black()
 	setup_concussion_stars()
 	head.add_child(fire_status)
+	spirit.setup(self)
 	shield_material.cull_mode = BaseMaterial3D.CULL_FRONT
 	shield_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	shield_material.emission_enabled = true
@@ -652,7 +654,8 @@ func _physics_process(delta: float) -> void :
 	var x_pressed: bool = left.is_button_pressed(&"ax_button")
 	var y_pressed: bool = left.is_button_pressed(&"by_button")
 	var medal_blocks_abilities := update_medal_grab(delta)
-	var aimed_boost := y_pressed and not aimed_boost_held and not prisoner and booster_upgrades.has(&"shark_tail")
+	var aimed_boost := y_pressed and not aimed_boost_held and selected_class == "Booster" and booster_upgrades.has(&"shark_tail")
+	var tail_edge := y_pressed and not aimed_boost_held
 	aimed_boost_held = y_pressed
 	var menu_pressed:= left.is_button_pressed(&"menu_button")
 	var menu_edge:= menu_pressed and not menu_held
@@ -709,11 +712,27 @@ func _physics_process(delta: float) -> void :
 	if water_gravity_remaining <= 0.0:
 		water_gravity_multiplier = 1.0
 	port.gravity_scale = burnout_gravity() * (0.75 if gravity_coil_active(abilities_enabled) else 1.0) * water_gravity_multiplier
+	var spirit_action := false
+	if selected_class == "Spirit":
+		if in_level:
+			var allowed: bool = abilities_enabled and not menu_panel.visible and not port.bonked
+			spirit_action = spirit.advance(self, delta, forward_boost and (allowed or spirit.active),
+				quick_drop and allowed, tail_edge and allowed, a_pressed and allowed, y_pressed and allowed)
+			if death_black_remaining > 0.0:
+				return
+			if spirit_action:
+				airborne_ability_used = true
+			port.gravity_scale *= 0.5 if spirit.active else 1.0 + spirit.extra_gravity
+			spirit.present(self)
+		quick_drop = false
+		forward_boost = false
 	port.flight_active_this_step = false
 	var flight_requested := not menu_panel.visible and left.get_float(&"trigger") >= 0.65 and hands[1].get_float(&"trigger") >= 0.65
 	if not step_grindrails(delta):
 		port.step(delta, quick_drop, forward_boost or aimed_boost, aimed_boost, abilities_enabled,
-			booster_upgrades.has(&"enhancing_thew"), b_pressed, y_pressed, concussion_remaining <= 0.0, flight_requested)
+			selected_class == "Booster" and booster_upgrades.has(&"enhancing_thew"), b_pressed, y_pressed, concussion_remaining <= 0.0, flight_requested)
+	if spirit.flinging and port.has_ground_contact():
+		spirit.end_fling()
 	seamine_bonk_pending = was_boosting or port.boost_bonk_window > 0.0
 	if is_instance_valid(medal):
 		medal.sync_carry_pose()
@@ -724,7 +743,7 @@ func _physics_process(delta: float) -> void :
 		cleanse_booster_debuffs()
 	if in_level:
 		if is_instance_valid(kolona):
-			var ability_active: bool = abilities_enabled and (port.quick_dropped or port.boost_active_this_step or port.patch_hand >= 0 or port.flight_active_this_step or wings_active)
+			var ability_active: bool = abilities_enabled and (spirit_action or port.quick_dropped or port.boost_active_this_step or port.patch_hand >= 0 or port.flight_active_this_step or wings_active)
 			update_kolona(delta, ability_active)
 			if death_black_remaining > 0.0:
 				return
@@ -758,7 +777,7 @@ func update_player_menu(stick: Vector2, confirm: bool) -> void :
 				if tactile_warning_selected:
 					tactile_warning_selected = false
 					if direction == tactile_warning_direction:
-						menu_row = clampi(2 + direction, 0, 12)
+						menu_row = clampi(2 + direction, 0, 13)
 					else:
 						menu_row = 2
 				elif menu_row == 2 and tactile_warning_pending and tactilesensitive_mode == 1:
@@ -772,7 +791,7 @@ func update_player_menu(stick: Vector2, confirm: bool) -> void :
 					menu_row = 2
 					tactile_warning_selected = true
 				else:
-					menu_row = clampi(menu_row + direction, 0, 12)
+					menu_row = clampi(menu_row + direction, 0, 13)
 		elif absi(axis) == 1 and not classes_open and not tactile_warning_selected:
 			if menu_row == 0:
 				set_alternate_colors(axis > 0)
@@ -789,6 +808,9 @@ func update_player_menu(stick: Vector2, confirm: bool) -> void :
 					tactile_warning_selected = false
 				pain_haptics.stop_outputs(self)
 				save_player_settings()
+			elif menu_row == 13:
+				spirit.vertical = axis > 0
+				save_player_settings()
 			elif menu_row == 5:
 				debug_altar = posmod(debug_altar + axis, DEBUG_ALTARS.size())
 			elif menu_row == 6:
@@ -803,7 +825,10 @@ func update_player_menu(stick: Vector2, confirm: bool) -> void :
 		else:
 			class_cursor = MENU_CLASSES.find(selected_class)
 		classes_open = not classes_open
-	if confirm and menu_row >= 4 and not tactile_warning_selected:
+	if confirm and menu_row == 13 and not tactile_warning_selected:
+		spirit.vertical = not spirit.vertical
+		save_player_settings()
+	if confirm and menu_row >= 4 and menu_row <= 12 and not tactile_warning_selected:
 		run_debug_action()
 	refresh_menu()
 
@@ -830,6 +855,7 @@ func refresh_menu() -> void :
 	]
 	for index in debug_options.size():
 		menu_panel.text += "\n%s%s" % ["› " if menu_row == index + 4 else "", debug_options[index]]
+	menu_panel.text += "\n%sSpirit stamina   ‹ %s ›" % ["› " if menu_row == 13 else "", "Right · vertical" if spirit.vertical else "Bottom · horizontal"]
 	if menu_row == 5 and not forced_altar.is_empty():
 		menu_panel.text += "\nQueued altar: " + forced_altar
 	layout_tactile_warning()
@@ -844,6 +870,7 @@ func load_player_settings() -> void:
 	tactilesensitive_mode = clampi(int(settings.get_value("player", "tactilesensitive_mode", 0)), 0, 2)
 	tactile_warning_seen = bool(settings.get_value("player", "tactile_warning_seen", false))
 	tactile_warning_pending = tactilesensitive_mode == 1 and not tactile_warning_seen
+	spirit.vertical = bool(settings.get_value("player", "spirit_vertical", false))
 	var saved_class := str(settings.get_value("player", "selected_class", selected_class))
 	if saved_class in MENU_CLASSES:
 		selected_class = saved_class
@@ -857,6 +884,7 @@ func save_player_settings() -> Error:
 	settings.set_value("player", "tactilesensitive_mode", tactilesensitive_mode)
 	settings.set_value("player", "tactile_warning_seen", tactile_warning_seen)
 	settings.set_value("player", "selected_class", selected_class)
+	settings.set_value("player", "spirit_vertical", spirit.vertical)
 	var temporary := PLAYER_SETTINGS + ".tmp"
 	var result := settings.save(temporary)
 	if result != OK:
@@ -1532,6 +1560,8 @@ func base_offer(id: StringName, ignore_requirements := false) -> Dictionary:
 		if count >= prices.size():
 			return {}
 		offer.cost = prices[count]
+	if selected_class == "Spirit" and SPIRIT.DETAILS.has(id):
+		offer.detail = SPIRIT.DETAILS[id]
 	if prisoner:
 		if PRISONER_RED_DESCRIPTIONS.has(id):
 			offer.detail = PRISONER_RED_DESCRIPTIONS[id]
@@ -1767,7 +1797,7 @@ func gravity_coil_active(abilities_enabled: bool) -> bool:
 
 
 func apply_jump_upgrades() -> void :
-	var strength := 1.2 if prisoner else 1.0
+	var strength := 1.2 if prisoner else (1.1 if spirit.active else 1.0)
 	for id in movement_upgrade_stacks:
 		strength += MOVEMENT_UPGRADES[id].bonus * movement_upgrade_stacks[id] / 100.0
 	if infection and infection.severity > 0:
@@ -3472,9 +3502,11 @@ func update_shield_visuals() -> void:
 	for i in shield_shells.size():
 		var shell := shield_shells[i]
 		var count: int = hand_shields[i] if split else shields
+		if spirit.active:
+			count = int(spirit.shield)
 		shell.visible = count > 0
 		if count > 0:
-			var color: Color = SHIELD_COLORS[mini(count, 5) - 1]
+			var color: Color = Color.WHITE if spirit.active else SHIELD_COLORS[mini(count, 5) - 1]
 			var surface := shell.material_override as StandardMaterial3D
 			surface.albedo_color = color
 			surface.emission = color
@@ -3488,8 +3520,16 @@ func grant_shield() -> void:
 
 
 func shield_blocks_hit(hand := -1) -> bool:
-	if spirit_form_active:
-		return false
+	if spirit.active:
+		if spirit.shield_grace > 0.0:
+			return true
+		if not spirit.shield:
+			return false
+		spirit.shield = false
+		spirit.shield_grace = 0.5
+		update_shield_visuals()
+		$SoundEffects.play_cue(&"shield_break")
+		return true
 	if hand >= 0 and traversal_upgrades.has(&"nano_fiber"):
 		if hand_shield_invincibility[hand] > 0.0:
 			return true
@@ -3538,7 +3578,7 @@ func damage_is_lethal(contacts: Dictionary, parts: PackedInt32Array, cause: Stri
 	for part in [-1, 0, 1]:
 		if not by_part.has(part) or (part >= 0 and port.lost_hands[part]):
 			continue
-		if panic_invulnerable(part) or (use_shield and shield_blocks_hit(part)):
+		if panic_invulnerable(part) or ((use_shield or spirit.active) and shield_blocks_hit(part)):
 			continue
 		if part < 0 or cause == &"" or not traversal_upgrades.has(&"high_pain_tolerance"):
 			return true
@@ -3674,6 +3714,7 @@ func update_progression_notice(delta: float) -> void:
 
 
 func discard_geometry() -> void :
+	spirit.reset(self)
 	pain_haptics.leave_level(self)
 	if is_instance_valid(debug_grid):
 		debug_grid.close_group()
@@ -4147,7 +4188,6 @@ func reset_after_death() -> void :
 	perfection_extra_enemies = 0
 	perfection_discount_level = 0
 	skipped_progression_notices.clear()
-	spirit_form_active = false
 	chaos_pending = &""
 	forced_altar = ""
 	previous_altar = &""
@@ -4312,7 +4352,7 @@ func steer_horizontal_velocity(velocity: Vector2, look: Vector2, max_change: flo
 
 
 func set_on_fire(enabled: bool) -> void:
-	fire_status.set_active(enabled and not pickup_debuff_immunity())
+	fire_status.set_active(enabled and not spirit.active and not pickup_debuff_immunity())
 
 
 func ensure_fire_hazards() -> FIRE_HAZARDS:
@@ -4468,7 +4508,7 @@ func resolve_seamine_explosion(center: Vector3, waist: Vector3) -> bool:
 	var concussive := normal_stacks.has(&"concussive_blast")
 	var outer: float = traversal.mine_knockback_radius()
 	var lethal: float = outer if concussive and overtuned_bells > 0 else traversal.mine_death_radius()
-	if distance <= lethal and not panic_invulnerable():
+	if distance <= lethal and not panic_invulnerable() and not (spirit.active and shield_blocks_hit()):
 		end_run(&"seamine_explosion")
 		return true
 	$SoundEffects.play_seamine_explosion(center, geometry)
@@ -4795,6 +4835,8 @@ func update_level(delta: float) -> void :
 			ensure_fire_hazards().launch_shrapnel(impact + Vector3.UP * 0.5, enemy.shrapnel_directions)
 		for point in body_probes:
 			if not panic_invulnerable() and point.distance_squared_to(enemy.target.global_position) <= enemy.blast_radius ** 2:
+				if spirit.active and shield_blocks_hit():
+					break
 				var voice := enemy.strike_audio
 				var playback := voice.get_playback_position() if is_instance_valid(voice) else 0.0
 				end_run(&"")
@@ -4804,7 +4846,7 @@ func update_level(delta: float) -> void :
 					pool_hit.play()
 				return
 	if is_instance_valid(void_icbm) and (not hold_attacks or void_icbm.phase != ICBM.Phase.WAIT) and void_icbm.advance_pattern(delta, feet + Vector3.UP * 0.04,
-			rig.velocity.length(), -head.global_basis.z, body_probes) and not panic_invulnerable():
+			rig.velocity.length(), -head.global_basis.z, body_probes) and not panic_invulnerable() and not (spirit.active and shield_blocks_hit()):
 		var voice := void_icbm.strike_audio
 		end_run(&"")
 		if is_instance_valid(voice):
@@ -4890,7 +4932,7 @@ func update_level(delta: float) -> void :
 		for enemy in flesh_enemies:
 			enemy.global_position = enemy.global_position.move_toward(waist, 2.0 * delta)
 		var old_rank:= infection.severity
-		infection.advance(delta, level_number, flesh_enemies, vulnerable_debuff_probes(probes, parts), traversal, has_local_panic())
+		infection.advance(delta, level_number, flesh_enemies, vulnerable_debuff_probes(probes, parts), traversal, has_local_panic(), spirit.active)
 		if infection.severity != old_rank:
 			apply_jump_upgrades()
 	for enemy in telefraggers:
@@ -4980,8 +5022,9 @@ func update_level(delta: float) -> void :
 	var hand_pickup_bonus := PackedFloat32Array()
 	for part in parts.slice(body_probes.size()):
 		hand_pickup_bonus.append(2.0 * BONUS_SCALE if hand_panic_remaining[part] > 0.0 else 0.0)
+	var spirit_range := spirit.pickup_bonus(self)
 	geometry.collect_near(body_probes, hand_probes, collection_radius, delta, 0.0 if prisoner else 0.5 * gift_magnet_stacks * BONUS_SCALE,
-		bonus_range * BONUS_SCALE, hand_pickup_bonus, 2.0 * BONUS_SCALE if body_panic_remaining > 0.0 else 0.0, port.spring_step_reach)
+		bonus_range * BONUS_SCALE + spirit_range, hand_pickup_bonus, 2.0 * BONUS_SCALE if body_panic_remaining > 0.0 else 0.0, port.spring_step_reach, spirit_range)
 	apply_bell_visuals()
 	if not geometry.beacon_marts.is_empty():
 		var edges: Dictionary = geometry.beacon_mart_edges()
@@ -4996,8 +5039,8 @@ func update_level(delta: float) -> void :
 	if insanity:
 		insanity.advance(delta, feet, -head.global_basis.z)
 	if fire_hazards:
-		fire_hazards.advance(delta, waist if body_panic_remaining <= 0.0 else Vector3.INF,
-			vulnerable_debuff_probes(probes, parts), photosensitivity_mode)
+		fire_hazards.advance(delta, waist if not spirit.active and body_panic_remaining <= 0.0 else Vector3.INF,
+			vulnerable_debuff_probes(probes, parts), photosensitivity_mode, spirit.active)
 	try_beacon(waist)
 
 

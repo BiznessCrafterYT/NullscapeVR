@@ -1143,7 +1143,9 @@ static func downward_pickup_point(probe: Vector3, pickup_y: float, reach: float)
 func collect_near(body_probes: PackedVector3Array, hands: PackedVector3Array,
 		radius_multiplier: float, delta: float, magnet_bonus := 0.0, extra_range := 0.0,
 		hand_bonus := PackedFloat32Array(), body_bonus := 0.0,
-		reach := 0.0) -> void:
+		reach := 0.0, contact_bonus := 0.0) -> void:
+	var hand_radius := HAND_CONTACT_RADIUS + contact_bonus
+	body_bonus += contact_bonus
 	var base_radius := GIH_SIZE * 1.1
 	var multiplier := maxf(0.0, radius_multiplier)
 	var radius := base_radius * (multiplier + magnet_bonus) + extra_range
@@ -1152,7 +1154,7 @@ func collect_near(body_probes: PackedVector3Array, hands: PackedVector3Array,
 	for i in hands.size():
 		var bonus := hand_bonus[i] if i < hand_bonus.size() else 0.0
 		var sweep := AABB(hands[i] + Vector3.DOWN * reach, Vector3.UP * reach)
-		query_pickup_cells(sweep.grow(maxf(trigger_radius + bonus, HAND_CONTACT_RADIUS)), candidates)
+		query_pickup_cells(sweep.grow(maxf(trigger_radius + bonus, hand_radius)), candidates)
 	for probe in body_probes:
 		var sweep := AABB(probe + Vector3.DOWN * reach, Vector3.UP * reach)
 		query_pickup_cells(sweep.grow(BODY_PICKUP_RADIUS + body_bonus), candidates)
@@ -1188,7 +1190,7 @@ func collect_near(body_probes: PackedVector3Array, hands: PackedVector3Array,
 			drifting_pickups[gem] = true
 		for i in hands.size():
 			var closest := downward_pickup_point(hands[i], gem.global_position.y, reach)
-			if gem.global_position.distance_squared_to(closest) <= HAND_CONTACT_RADIUS * HAND_CONTACT_RADIUS:
+			if gem.global_position.distance_squared_to(closest) <= hand_radius * hand_radius:
 				return true
 		for probe in body_probes:
 			var closest := downward_pickup_point(probe, gem.global_position.y, reach)

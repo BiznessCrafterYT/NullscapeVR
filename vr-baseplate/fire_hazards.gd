@@ -95,7 +95,7 @@ func sphere(color: Color) -> MeshInstance3D:
 	return visual
 
 
-func advance(delta: float, waist: Vector3, probes: PackedVector3Array, photosensitivity: bool) -> void:
+func advance(delta: float, waist: Vector3, probes: PackedVector3Array, photosensitivity: bool, spirit_active := false) -> void:
 	for wave in heat_waves.duplicate():
 		var visual: MeshInstance3D = wave.visual
 		if wave.age < 0.0:
@@ -130,6 +130,10 @@ func advance(delta: float, waist: Vector3, probes: PackedVector3Array, photosens
 		var material := visual.material_override as ShaderMaterial
 		material.set_shader_parameter("grid_time", pool.seed + pool.age)
 		material.set_shader_parameter("solid_color", photosensitivity)
+		if spirit_active and pool.effect in [&"fire", &"flesh"]:
+			# Returning into this pool counts as a new contact.
+			pool.touching = false
+			continue
 		var inside := false
 		for probe in probes:
 			var offset := probe - visual.global_position
@@ -146,7 +150,7 @@ func advance(delta: float, waist: Vector3, probes: PackedVector3Array, photosens
 		var step := minf(delta, SHRAPNEL_SECONDS - fragment.age)
 		fragment.age += step
 		visual.global_position += fragment.direction * SHRAPNEL_SPEED * step
-		if not fragment.hit:
+		if not spirit_active and not fragment.hit:
 			for probe in probes:
 				var closest := Geometry3D.get_closest_point_to_segment(probe, previous, visual.global_position)
 				if closest.distance_squared_to(probe) <= PROJECTILE_RADIUS ** 2:
