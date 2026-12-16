@@ -44,8 +44,19 @@ def main():
         raise ValueError("Use a disposable build checkout")
     config = json.loads(os.environ["EOS_CONFIG"])
     keys = ["product_id", "sandbox_id", "deployment_id", "client_id", "client_secret"]
-    if not all(re.fullmatch(r"[a-zA-Z0-9_.~-]+", config[k]) for k in keys):
-        raise ValueError("Incomplete EOS game client configuration")
+    for key in keys:
+        value = config.get(key)
+        if not isinstance(value, str) or not value.strip():
+            raise ValueError(f"Missing EOS field {key}")
+        value = value.strip()
+        if key == "client_secret":
+            if set(value) <= {"*", "•"}:
+                raise ValueError("EOS client_secret contains the masked display text")
+            if not re.fullmatch(r"[a-zA-Z0-9_.~+/=-]{16,256}", value):
+                raise ValueError("Invalid EOS client_secret format, check the Epic copy button")
+        elif not re.fullmatch(r"[a-zA-Z0-9_.~-]+", value):
+            raise ValueError(f"Invalid EOS field {key}")
+        config[key] = value
     for platform, digest in ASSETS.items():
         install(platform, digest)
     plugin = (ADDON / "plugin.gd").read_text()
