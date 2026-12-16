@@ -7,7 +7,9 @@ version="${1:?Pass the source release version, e.g. 0.18.179}"
 editor="${GODOT_BIN:-godot}"
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
+# Existing installers extract this exact directory. Only the archive name changes.
 name=NullscapeVR-SteamFrame-arm64
+archive=NullscapeVR-Steam.tar.gz
 bundle="$stage/$name"
 out="$bundle/slot-a"
 mkdir -p "$out" "$stage/game" "$root/dist"
@@ -27,5 +29,5 @@ chmod +x "$bundle/NullscapeVR.sh" "$out/install-update.sh"
 echo slot-a > "$bundle/active"
 echo "$version-frame" > "$out/VERSION"
 (cd "$out" && sha256sum NullscapeVR.arm64 NullscapeVR.pck install-update.sh > SHA256SUMS)
-(cd "$stage" && tar -czf "$name.tar.gz" "$name")
-mv "$stage/$name.tar.gz" "$root/dist/"
+(cd "$stage" && tar -czf "$archive" "$name")
+mv "$stage/$archive" "$root/dist/"

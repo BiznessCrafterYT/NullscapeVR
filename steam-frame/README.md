@@ -4,7 +4,7 @@ Experimental native Linux ARM64 build for SteamOS with Vulkan and OpenXR.
 
 ## Install once
 
-Download `NullscapeVR-SteamFrame-arm64.tar.gz` from [the latest release](https://github.com/BiznessCrafterYT/NullscapeVR/releases/latest).
+Download `NullscapeVR-Steam.tar.gz` from [the latest release](https://github.com/BiznessCrafterYT/NullscapeVR/releases/latest).
 Extract the full archive to a new writable directory on the headset, preserving permissions.
 If upgrading from 0.18.179-frame, keep the old folder separate. The game uses the same player settings.
 

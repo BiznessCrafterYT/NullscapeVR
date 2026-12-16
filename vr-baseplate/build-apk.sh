@@ -2,7 +2,7 @@
 set -euo pipefail
 
 project_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-output="$(realpath -m "${1:-$project_dir/../NullscapeVR.apk}")"
+output="$(realpath -m "${1:-$project_dir/../NullscapeVR-Quest.apk}")"
 godot_bin="${GODOT_BIN:-godot}"
 sdk="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Android/Sdk}}"
 build_tools="$sdk/build-tools/36.0.0"

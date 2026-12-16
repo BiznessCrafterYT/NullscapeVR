@@ -36,12 +36,12 @@ project settings used by the updater.
    Use the original key. The build rejects a different certificate. Keep the
    key outside the working tree and out of chat, logs, commits, and release downloads.
 4. If the first workflow was started before the secret was added, run
-   **Build and publish Quest APK** again from the Actions tab on main.
-   Verify that the release is public and its asset is named `NullscapeVR.apk`.
+   **Build and publish Quest and Steam Frame** again from the Actions tab on main.
+   Verify that the release is public and contains `NullscapeVR-Quest.apk` and `NullscapeVR-Steam.tar.gz`.
 
-## Updater
+## Updaters
 
-The in-game prompt opens the current release's validated APK link in the
-system browser. Installation is still a user action, such as sideloading the
-download with SideQuest. The first build carrying any updater change must be
-installed on a headset before its behavior can be tested.
+Quest verifies the APK and opens the Android installer. Steam Frame checks the archive and
+switches slots through the launcher. Each selects its platform file from the latest stable release.
+Version 0.18.181 also carries the previous filenames for migration. Older clients that miss
+this release can install the current platform package manually.

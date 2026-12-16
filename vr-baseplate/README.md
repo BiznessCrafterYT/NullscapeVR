@@ -27,7 +27,7 @@ Java with keytool, curl, zip, unzip, and sha256sum. Set the JDK and Android SDK 
 under Export → Android. Set ANDROID_SDK_ROOT to the same SDK directory.
 The build script exports the Godot game, adds the official Khronos OpenXR
 loader and Quest manifest, then aligns, signs, and verifies the ARM64 debug
-APK. Every release uses the filename `NullscapeVR.apk`. Increment the version code
+APK. Every release uses the filename `NullscapeVR-Quest.apk`. Increment the version code
 in the Quest manifest and Godot export preset for each release. Keep the
 package ID and debug signing key so the APK updates the installed app.
 Set VR_DEBUG_KEYSTORE to the existing dedicated debug keystore.
@@ -36,7 +36,7 @@ Run this from the project folder with Bash.
 
 ```sh
 ./build-apk.sh
-adb install -r ../NullscapeVR.apk
+adb install -r ../NullscapeVR-Quest.apk
 ```
 
 Use a Quest with developer mode enabled for sideloading. Open VR Baseplate

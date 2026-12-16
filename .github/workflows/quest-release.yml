@@ -38,7 +38,7 @@ jobs:
         run: |
           set -euo pipefail
           bash scripts/build-steam-frame.sh "$VERSION"
-          bash scripts/tests/frame-install.sh dist/NullscapeVR-SteamFrame-arm64.tar.gz "$VERSION"
+          bash scripts/tests/frame-install.sh dist/NullscapeVR-Steam.tar.gz "$VERSION"
           godot --headless --xr-mode off --path vr-baseplate --import
           timeout 30 godot --headless --xr-mode off --path vr-baseplate -s ../scripts/tests/updates.gd
       - name: Build with the existing signing key
@@ -55,7 +55,7 @@ jobs:
           trap 'rm -f "$VR_DEBUG_KEYSTORE"' EXIT
           printf '%s' "$KEYSTORE_B64" | base64 --decode > "$VR_DEBUG_KEYSTORE"
           unset KEYSTORE_B64
-          bash vr-baseplate/build-apk.sh "$GITHUB_WORKSPACE/dist/NullscapeVR.apk"
+          bash vr-baseplate/build-apk.sh "$GITHUB_WORKSPACE/dist/NullscapeVR-Quest.apk"
       - name: Verify and publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -65,11 +65,18 @@ jobs:
         run: |
           set -euo pipefail
           sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
-          badging="$("$sdk/build-tools/36.0.0/aapt" dump badging dist/NullscapeVR.apk)"
+          badging="$("$sdk/build-tools/36.0.0/aapt" dump badging dist/NullscapeVR-Quest.apk)"
           grep -F "package: name='com.biz.vrbaseplate' versionCode='$VERSION_CODE' versionName='$VERSION'" <<< "$badging"
-          gh release create "$TAG" dist/NullscapeVR.apk dist/NullscapeVR-SteamFrame-arm64.tar.gz --target "$GITHUB_SHA" \
+          assets=(dist/NullscapeVR-Quest.apk dist/NullscapeVR-Steam.tar.gz)
+          # One transition release for clients that only recognize the original filenames.
+          if [[ "$TAG" == v0.18.181 ]]; then
+            ln dist/NullscapeVR-Quest.apk dist/NullscapeVR.apk
+            ln dist/NullscapeVR-Steam.tar.gz dist/NullscapeVR-SteamFrame-arm64.tar.gz
+            assets+=(dist/NullscapeVR.apk dist/NullscapeVR-SteamFrame-arm64.tar.gz)
+          fi
+          gh release create "$TAG" "${assets[@]}" --target "$GITHUB_SHA" \
             --title "NullscapeVR $TAG" --generate-notes --latest
-          for file in dist/NullscapeVR.apk dist/NullscapeVR-SteamFrame-arm64.tar.gz; do
+          for file in "${assets[@]}"; do
             digest="sha256:$(sha256sum "$file" | cut -d' ' -f1)"
             gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" | jq -e \
               --arg name "$(basename "$file")" --arg digest "$digest" --arg sha "$GITHUB_SHA" \

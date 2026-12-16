@@ -3,7 +3,7 @@ extends Label3D
 const RELEASES_URL := "https://api.github.com/repos/BiznessCrafterYT/NullscapeVR/releases/latest"
 const DOWNLOAD_PREFIX := "https://github.com/BiznessCrafterYT/NullscapeVR/releases/download/"
 const FRAME := preload("res://frame_updater.gd")
-const APK_NAME := "NullscapeVR.apk"
+const APK_NAME := "NullscapeVR-Quest.apk"
 const PROMPT := "Looks like there's another new build, Player. I guess we should get it."
 
 var download_url := ""

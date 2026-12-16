@@ -1,6 +1,6 @@
 extends Node
 
-const ARCHIVE := "NullscapeVR-SteamFrame-arm64.tar.gz"
+const ARCHIVE := "NullscapeVR-Steam.tar.gz"
 const PREFIX := "https://github.com/BiznessCrafterYT/NullscapeVR/releases/download/"
 const MAX_BYTES := 2 * 1024 * 1024 * 1024
 const RESTART := 42

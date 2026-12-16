@@ -32,7 +32,7 @@ import java.util.Locale;
 import javax.net.ssl.HttpsURLConnection;
 
 public final class QuestUpdater extends GodotPlugin {
-    private static final String ASSET = "NullscapeVR.apk";
+    private static final String ASSET = "NullscapeVR-Quest.apk";
     private static final String INSTALL_RESULT = "com.biz.vrbaseplate.UPDATE_RESULT";
     private static final int AUTHORIZE_INSTALL = 4801;
     private static final long MAX_BYTES = 2_000_000_000L;
@@ -93,7 +93,7 @@ public final class QuestUpdater extends GodotPlugin {
         try {
             size = Long.parseLong(releaseSize);
             if (size <= 0 || size > MAX_BYTES ||
-                    !url.matches("https://github\\.com/BiznessCrafterYT/NullscapeVR/releases/download/v?[0-9]+\\.[0-9]+\\.[0-9]+/NullscapeVR\\.apk") ||
+                    !url.matches("https://github\\.com/BiznessCrafterYT/NullscapeVR/releases/download/v?[0-9]+\\.[0-9]+\\.[0-9]+/NullscapeVR-Quest\\.apk") ||
                     !digest.matches("sha256:[a-fA-F0-9]{64}")) {
                 throw new IllegalArgumentException();
             }
