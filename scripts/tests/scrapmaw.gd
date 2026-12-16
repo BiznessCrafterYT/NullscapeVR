@@ -11,6 +11,30 @@ func _initialize():
 
 func run():
 	var game = Game.new()
+	game.level_number = 10
+	var blueprint := func(o): return o.id == &"dimensional_beams"
+	game.temporary_enemy_counts[&"scrapmaw"] = 1
+	assert(not game.greater_pool().any(blueprint))
+	game.apply_greater(&"dimensional_beams")
+	assert(not game.greater_owned.has(&"dimensional_beams"))
+	var shop = preload("res://intermission_shop.gd").new()
+	root.add_child(shop)
+	var offers: Array = game.greater_pool(false, true).filter(blueprint)
+	var stage_data := {"kind": &"greater", "pool": offers, "enemy_counts": game.enemy_counts, "skip_enemy_requirements": true}
+	assert(shop.eligible_choices(stage_data).is_empty())
+	shop.selections[&"enemy"] = &"scrapmaw"
+	assert(shop.eligible_choices(stage_data).size() == 1)
+	shop.free()
+	game.temporary_enemy_counts.clear()
+	game.enemy_counts.scrapmaw = 1
+	game.level_number = 9
+	assert(not game.greater_pool().any(blueprint))
+	game.level_number = 10
+	assert(game.greater_pool().any(blueprint))
+	game.apply_greater(&"dimensional_beams")
+	assert(game.greater_owned.has(&"dimensional_beams") and not game.greater_pool().any(blueprint))
+	game.greater_owned.clear()
+	game.enemy_counts.scrapmaw = 0
 	game.level_number = 24
 	assert(not game.available_enemies(true,true,true).any(func(o): return o.id == &"scrapmaw"))
 	assert(not game.encounter_can_spawn(&"scrapmaw", true))
@@ -65,7 +89,7 @@ func run():
 		points.fill(p)
 		points[3] = p + m.beams.global_basis.x * 4
 		assert(m.advance(1.81,p,look,points,PARTS,false).is_empty())
-		assert(m.fire_started and m.beams.global_position.y == p.y)
+		assert(m.beams.fire_started and m.beams.global_position.y == p.y)
 		assert(m.advance(1.18,p,look,points,PARTS,false).is_empty())
 		assert(m.advance(0.02,p,look,points,PARTS,false).keys() == [3])
 		assert(m.advance(0.08,p,look,points,PARTS,false).is_empty())
@@ -78,6 +102,33 @@ func run():
 			assert(m.advance(0.02,p,look,points,PARTS,false).has(0))
 		m.advance(0.51,p,look,points,PARTS,false)
 		assert(not m.active() and not m.beams.visible and not m.hull.visible)
+		m.dimensional_beams = true
+		m.begin(p)
+		points.fill(p)
+		m.advance(5.51,p,look,points,PARTS,false)
+		assert(m.vertical.visible and m.vertical.multimesh.visible_instance_count == 50)
+		assert(m.vertical.global_basis.x.is_equal_approx(Vector3.UP))
+		assert(is_zero_approx(m.vertical.global_basis.z.y))
+		var center := p
+		m.advance(1.0,p,look,points,PARTS,false)
+		assert(m.beams.visible and m.vertical.visible)
+		assert(m.beams.material_override.albedo_color != m.vertical.material_override.albedo_color)
+		m.advance(1.3,p,look,points,PARTS,false)
+		assert(m.active() and not m.beams.visible)
+		p += Vector3(50,4,75)
+		points.fill(p)
+		points[3].y = center.y
+		assert(m.advance(0.68,p,look,points,PARTS,false).is_empty())
+		assert(m.vertical.global_position.is_equal_approx(Vector3(p.x,center.y,p.z)))
+		var hits = m.advance(0.02,p,look,points,PARTS,false)
+		assert(hits.has(0) and not hits.has(3))
+		m.advance(0.1,p,look,points,PARTS,false)
+		assert(not m.vertical.visible and m.active() == Rules.extreme)
+		if Rules.extreme:
+			assert(m.beams.visible and m.beams.multimesh.visible_instance_count == 1)
+			assert(m.advance(1.0,p,look,points,PARTS,false).has(0))
+			m.advance(0.2,p,look,points,PARTS,false)
+			assert(not m.active())
 		m.queue_free()
 	var spot := Vector3(3,2,1)
 	Mist.red_mist(stage, spot)

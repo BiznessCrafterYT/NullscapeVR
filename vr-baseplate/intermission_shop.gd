@@ -265,7 +265,7 @@ func eligible_choices(stage: Dictionary) -> Array:
 		return option.id != chaos_pick.get("id") \
 			and (not option.has("excludes_curse") or option.excludes_curse != chaos_pick.get("id")) \
 			and (stage.kind != &"curse" or option.id != selections.get(&"medal_curse")) \
-			and ((stage.get("skip_enemy_requirements", false) and stage.kind in [&"curse", &"greater", &"medal_curse", &"chaos"] and option.get("category", &"") != &"upgrade") or enemy_requirements_met(option, counts)))
+			and ((stage.get("skip_enemy_requirements", false) and not option.get("requires_permanent", false) and stage.kind in [&"curse", &"greater", &"medal_curse", &"chaos"] and option.get("category", &"") != &"upgrade") or enemy_requirements_met(option, counts)))
 
 func roll_choices(pool: Array, previous_ids: Array = []) -> void :
 	var shuffled:= pool.duplicate()

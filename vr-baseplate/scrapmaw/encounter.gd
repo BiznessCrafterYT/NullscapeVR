@@ -21,6 +21,7 @@ const REACH := 600.0
 const FLASH := 0.1
 const WINDUP := 3.0
 const EXTRA := 1.0
+const SECOND_DELAY := 2.0
 # Linear emissive RGB from the GLB Eyes material.
 const ORANGE := Color(0.9473015666, 0.0382043086, 0.0)
 
@@ -29,14 +30,19 @@ var elapsed := -1.0
 var hull := Node3D.new()
 var bounds: AABB
 var marker := MeshInstance3D.new()
-var beams := MultiMeshInstance3D.new()
+class Row extends MultiMeshInstance3D:
+	var fire_started := false
+	var previous := {}
+	var struck := {}
+
+var dimensional_beams := false
+var beams := Row.new()
+var vertical: Row
 var material := StandardMaterial3D.new()
 var landing := Vector3.ZERO
 var heading := Vector3.FORWARD
 var drills: AudioStreamPlayer3D
-var fire_started := false
-var previous := {}
-var struck := {}
+
 
 static func interval() -> float:
 	return randf_range(30.0, 40.0) if Rules.casual else randf_range(20.0, 30.0)
@@ -61,21 +67,24 @@ func _ready() -> void:
 	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(marker)
 	marker.hide()
+	setup_row(beams, material)
+
+func setup_row(row: Row, surface: StandardMaterial3D) -> void:
 	var bar := CylinderMesh.new()
 	bar.top_radius = RADIUS
 	bar.bottom_radius = RADIUS
 	bar.height = 2.0 * REACH
 	bar.radial_segments = 12
 	bar.rings = 0
-	bar.material = material
+	row.material_override = surface
 	var batch := MultiMesh.new()
 	batch.transform_format = MultiMesh.TRANSFORM_3D
 	batch.mesh = bar
 	batch.instance_count = COUNT
-	beams.multimesh = batch
-	beams.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	add_child(beams)
-	beams.hide()
+	row.multimesh = batch
+	row.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(row)
+	row.hide()
 
 func global_sound(clip: AudioStream, offset := 0.0) -> void:
 	var voice := AudioStreamPlayer.new()
@@ -104,27 +113,30 @@ func begin(player: Vector3) -> void:
 	marker.show()
 	global_sound(SPAWN)
 
-func warn(player: Vector3, look: Vector3, extra: bool) -> void:
+func warn(row: Row, player: Vector3, look: Vector3, extra: bool) -> void:
 	var axis := look.normalized() if extra else Vector3.FORWARD.rotated(Vector3.UP, randf() * TAU)
 	if axis.is_zero_approx():
 		axis = Vector3.FORWARD
 	var count := 1 if extra else COUNT
 	var up := Vector3.RIGHT if absf(axis.y) > 0.99 else Vector3.UP
-	beams.global_transform = Transform3D(Basis.looking_at(axis, up), player)
-	beams.multimesh.visible_instance_count = count
+	row.global_transform = Transform3D(Basis.looking_at(axis, up), player)
+	if row == vertical:
+		# Roll the lane offsets onto world Y, keeping the cylinders horizontal.
+		row.global_basis = row.global_basis * Basis(Vector3.BACK, PI * 0.5)
+	row.multimesh.visible_instance_count = count
 	for i in count:
 		var offset := (i - (count - 1) * 0.5) * GAP
-		beams.multimesh.set_instance_transform(i, Transform3D(Basis(Vector3.RIGHT, PI / 2), Vector3.RIGHT * offset))
-	beams.show()
-	previous.clear()
-	struck.clear()
-	fire_started = false
+		row.multimesh.set_instance_transform(i, Transform3D(Basis(Vector3.RIGHT, PI / 2), Vector3.RIGHT * offset))
+	row.show()
+	row.previous.clear()
+	row.struck.clear()
+	row.fire_started = false
 	global_sound(CHARGE, WINDUP - EXTRA if extra else 0.0)
 
 # The even row leaves a safe gap at the original center. Only test the nearest
 # lanes spanned by a moving probe, using the same local frame as the mesh.
-func crosses(a: Vector3, b: Vector3) -> bool:
-	var count := beams.multimesh.visible_instance_count
+func crosses(row: Row, a: Vector3, b: Vector3) -> bool:
+	var count := row.multimesh.visible_instance_count
 	var middle := (count - 1) * 0.5
 	var first := maxi(0, ceili((minf(a.x,b.x) - RADIUS) / GAP + middle))
 	var last := mini(count - 1, floori((maxf(a.x,b.x) + RADIUS) / GAP + middle))
@@ -163,13 +175,13 @@ func advance(delta: float, player: Vector3, look: Vector3, probes: PackedVector3
 		hull.global_position = landing
 		marker.hide()
 		drills = local_sound(DRILLS, hull)
-		warn(player, look, false)
+		warn(beams, player, look, false)
 	if elapsed < departure:
 		for i in probes.size():
 			if bounds.has_point(hull.to_local(probes[i])):
 				hits[i] = Vector3.ZERO
 	if old < departure:
-		advance_beams(old, minf(elapsed, departure), elapsed, arrival + WINDUP, player, probes, parts, hits)
+		advance_beams(beams, old, minf(elapsed, departure), elapsed, arrival + WINDUP, player, probes, parts, hits)
 	if old < departure and elapsed >= departure:
 		if is_instance_valid(drills):
 			drills.queue_free()
@@ -178,40 +190,65 @@ func advance(delta: float, player: Vector3, look: Vector3, probes: PackedVector3
 		beams.hide()
 		material.albedo_color = ORANGE.linear_to_srgb()
 		if Rules.extreme:
-			warn(player, look, true)
+			warn(beams, player, look, true)
 	if elapsed >= departure:
 		hull.global_position = landing + heading * DISTANCE * minf(1.0, (elapsed - departure) / DASH)
 		if elapsed >= departure + DASH:
 			hull.hide()
-	if Rules.extreme and elapsed >= departure:
-		advance_beams(maxf(old, departure), minf(elapsed, departure + EXTRA + FLASH), elapsed,
+	if Rules.extreme and elapsed >= departure and old < departure + EXTRA + FLASH:
+		advance_beams(beams, maxf(old, departure), minf(elapsed, departure + EXTRA + FLASH), elapsed,
 			departure + EXTRA, player, probes, parts, hits)
-	if elapsed >= departure + (EXTRA + FLASH if Rules.extreme else DASH):
+	var finish := departure + (EXTRA + FLASH if Rules.extreme else DASH)
+	if dimensional_beams:
+		var warning := arrival + SECOND_DELAY
+		var second_fire := warning + WINDUP
+		var second_end := second_fire + FLASH
+		if old < warning and elapsed >= warning:
+			if not vertical:
+				vertical = Row.new()
+				setup_row(vertical, material.duplicate())
+			warn(vertical, player, look, false)
+		if elapsed >= warning and old < second_end:
+			advance_beams(vertical, maxf(old, warning), minf(elapsed, second_end), elapsed,
+				second_fire, player, probes, parts, hits)
+		finish = second_end
+		if Rules.extreme:
+			finish += EXTRA + FLASH
+			if old < second_end and elapsed >= second_end:
+				warn(beams, player, look, true)
+			if elapsed >= second_end:
+				advance_beams(beams, maxf(old, second_end), minf(elapsed, finish), elapsed,
+					second_end + EXTRA, player, probes, parts, hits)
+	if elapsed >= finish:
 		elapsed = -1.0
 	return hits
 
-func advance_beams(old: float, now: float, frame_end: float, fire_at: float, player: Vector3,
+func advance_beams(row: Row, old: float, now: float, frame_end: float, fire_at: float, player: Vector3,
 		probes: PackedVector3Array, parts: PackedInt32Array, hits: Dictionary) -> void:
-	beams.global_position.y = player.y
+	if row == vertical:
+		row.global_position = Vector3(player.x, row.global_position.y, player.z)
+	else:
+		row.global_position.y = player.y
+	var surface := row.material_override as StandardMaterial3D
 	var offset := FIRE.get_length() - 3.80 + now - fire_at
-	if not fire_started and offset >= 0.0:
-		fire_started = true
+	if not row.fire_started and offset >= 0.0:
+		row.fire_started = true
 		global_sound(FIRE, offset)
 	if now >= fire_at:
-		material.albedo_color = ORANGE.linear_to_srgb().lightened(0.68)
+		surface.albedo_color = ORANGE.linear_to_srgb().lightened(0.68)
 	# Clip probe motion to the flash even if a long frame straddles either edge.
 	var duration := maxf(frame_end - old, 0.000001)
 	for i in probes.size():
-		var point := beams.to_local(probes[i])
+		var point := row.to_local(probes[i])
 		var key := i - 3 if i < 3 else parts[i]
-		if now >= fire_at and old < fire_at + FLASH and not struck.has(parts[i]):
-			var start: Vector3 = previous.get(key, point)
+		if now >= fire_at and old < fire_at + FLASH and not row.struck.has(parts[i]):
+			var start: Vector3 = row.previous.get(key, point)
 			var a := start.lerp(point, clampf((fire_at - old) / duration, 0.0, 1.0))
 			var b := start.lerp(point, clampf((now - old) / duration, 0.0, 1.0))
-			if crosses(a, b):
+			if crosses(row, a, b):
 				hits[i] = Vector3.ZERO
-				struck[parts[i]] = true
-		previous[key] = point
+				row.struck[parts[i]] = true
+		row.previous[key] = point
 	if now >= fire_at + FLASH:
-		beams.hide()
-		material.albedo_color = ORANGE.linear_to_srgb()
+		row.hide()
+		surface.albedo_color = ORANGE.linear_to_srgb()

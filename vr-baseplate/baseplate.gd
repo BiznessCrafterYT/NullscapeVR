@@ -1344,6 +1344,11 @@ func greater_pool(ignore_level := false, defer_enemy_requirement := false) -> Ar
 		offers.append({"id": &"oblivion", "title": "Oblivion", "detail": "The Convergence punishes exposure to the void", "icon": preload("res://oblivion/icon.png")})
 	if not greater_owned.has(&"destroyer") and (defer_enemy_requirement or enemy_counts[&"husk"] > 0):
 		offers.append({"id": &"destroyer", "title": "Destroyer", "requires_enemy": &"husk", "detail": "Up to 20 nearest Husks lock on and fire every 8 s", "icon": preload("res://icons/Destroyer.png")})
+	if level_number >= 10 and not greater_owned.has(&"dimensional_beams") and (defer_enemy_requirement or enemy_counts[&"scrapmaw"] > 0):
+		offers.append({"id": &"dimensional_beams", "title": "Blueprint: Dimensional Beams",
+			"requires_enemy": &"scrapmaw", "requires_permanent": true,
+			"detail": "Scrapmaw fires a vertical stack of horizontal beams 2s later. Dodge up or down.",
+			"icon": preload("res://scrapmaw/DimensionalBeams.png")})
 	if level_number >= 15 and not greater_owned.has(&"tantrum") and (defer_enemy_requirement or enemy_counts[&"baby"] > 0):
 		offers.append({"id": &"tantrum", "title": "Tantrum", "requires_enemy": &"baby", "detail": "Distant Babies enrage for 10 s · 3× speed · +10 m dash", "icon": preload("res://icons/Tantrum.png")})
 	if not malfunction and (defer_enemy_requirement or &"hoarding" in owned_delusions or enemy_counts[&"operator"] > 0):
@@ -2055,6 +2060,9 @@ func apply_greater(id: StringName) -> void:
 		greater_owned[id] = true
 		return
 	if id == &"destroyer" and enemy_counts[&"husk"] > 0:
+		greater_owned[id] = true
+		return
+	if id == &"dimensional_beams" and level_number >= 10 and enemy_counts[&"scrapmaw"] > 0:
 		greater_owned[id] = true
 		return
 	if id == &"tantrum" and level_number >= 15 and enemy_counts[&"baby"] > 0:
@@ -4796,6 +4804,7 @@ func update_level(delta: float) -> void :
 			return
 	var hold_attacks := event_delay > 0.0 and level_events.has(&"maw_attack")
 	if is_instance_valid(scrapmaw):
+		scrapmaw.dimensional_beams = greater_owned.has(&"dimensional_beams")
 		var hits := scrapmaw.advance(delta, waist, -head.global_basis.z, probes, parts, scrapmaw_blocked())
 		if damage_is_lethal(hits, parts, &"scrapmaw"):
 			end_run(&"scrapmaw_kill")
