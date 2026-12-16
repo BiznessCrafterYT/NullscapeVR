@@ -54,7 +54,15 @@ jar cf "$stage/updater.jar" -C "$stage/updater-classes" .
 
 "$godot_bin" --headless --xr-mode off --path "$project_dir" --editor --import --quit
 "$godot_bin" --headless --xr-mode off --path "$project_dir" --quit-after 8
+if [[ -f "$project_dir/online/eos_bridge.gd" ]]; then
+    bash "$project_dir/../scripts/eos-android.sh" "$project_dir"
+fi
 "$godot_bin" --headless --xr-mode off --path "$project_dir" --export-debug Quest "$stage/game.apk"
+if [[ -f "$project_dir/online/eos_bridge.gd" ]]; then
+    unzip -Z1 "$stage/game.apk" > "$stage/entries"
+    grep -Fqx lib/arm64-v8a/libEOSSDK.so "$stage/entries"
+    grep -Fq lib/arm64-v8a/libeosg.android "$stage/entries"
+fi
 
 "$build_tools/aapt2" link -I "$sdk/platforms/android-36/android.jar" \
     --manifest "$project_dir/quest-manifest.xml" -o "$stage/manifest.apk"

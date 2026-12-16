@@ -3,6 +3,7 @@ const Rules := preload("res://modpacks/registry.gd")
 
 const PROGRESSION := preload("res://progression_events.gd")
 
+signal tile_removed
 signal gihs_changed(total: int)
 signal golden_gihs_collected(amount: int)
 signal fanny_pack_tile_completed(bonus: float)
@@ -135,6 +136,8 @@ var tallest_tile_y := -INF
 const PICKUP_CELL_SIZE := 2.0
 var pickup_cells: Dictionary = {}
 var drifting_pickups: Dictionary = {}
+var net_gems: Array[Node3D] = []
+var net_tiles: Array[Node3D] = []
 var pickups: Array[Node3D] = []
 var seams: Array[Dictionary] = []
 var junction_centers: Array[Node3D] = []
@@ -1240,6 +1243,8 @@ func gih_idol_targets(origin: Vector3, reserved: Dictionary) -> Array[Node3D]:
 
 
 func collect_matching(candidates: Dictionary, matches: Callable) -> void:
+	if has_meta(&"replica"):
+		return
 	var collected := 0
 	var passage_gold := 0
 	var tile_bonuses: Array[float] = []
@@ -1900,6 +1905,7 @@ func show_collapse_warning(tile: Node3D, elapsed: float, seconds: float) -> void
 
 
 func collapse_tile(tile: Node3D) -> void:
+	tile_removed.emit()
 	tile.set_meta(&"collapsed", true)
 	route_tiles.erase(tile)
 	passage_tiles.erase(tile)

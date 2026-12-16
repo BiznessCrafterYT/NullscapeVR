@@ -32,6 +32,10 @@ jobs:
           python3 scripts/next-version.py "$latest" >> "$GITHUB_OUTPUT"
       - name: Install Godot and Android tools
         run: bash scripts/install-export-tools.sh
+      - name: Stage optional EOS game client
+        env:
+          EOS_CONFIG: ${{ secrets.NULLSCAPE_EOS_CONFIG }}
+        run: python3 scripts/eos_config.py
       - name: Build and validate native Steam Frame
         env:
           VERSION: ${{ steps.version.outputs.version }}

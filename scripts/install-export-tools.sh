@@ -14,6 +14,7 @@ echo "f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011  $templat
 dest="$HOME/.local/share/godot/export_templates/$version.stable"
 mkdir -p "$dest" "$HOME/.config/godot" "$RUNNER_TEMP"
 unzip -q "$editor" -d "$RUNNER_TEMP"
+unzip -p "$templates" templates/android_source.zip > "$dest/android_source.zip"
 unzip -p "$templates" templates/android_debug.apk > "$dest/android_debug.apk"
 unzip -p "$templates" templates/linux_release.arm64 > "$dest/linux_release.arm64"
 ln -s "$RUNNER_TEMP/Godot_v$version-stable_linux.x86_64" "$RUNNER_TEMP/godot"

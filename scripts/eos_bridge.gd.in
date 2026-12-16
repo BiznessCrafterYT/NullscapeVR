@@ -1,0 +1,22 @@
+extends RefCounted
+
+static func initialize() -> bool:
+	var creds := HCredentials.new()
+	for key in ["product_id","sandbox_id","deployment_id","client_id","client_secret"]:
+		creds.set(key,ProjectSettings.get_setting("eosg/credentials/"+key))
+	creds.product_name = "NullscapeVR"
+	creds.product_version = str(ProjectSettings.get_setting("application/config/version")).trim_suffix("-frame")
+	if not await HPlatform.setup_eos_async(creds):
+		return false
+	HLobbies.presence_enabled = false
+	return HP2P.set_relay_control(EOS.P2P.RelayControl.AllowRelays) == EOS.Result.Success
+
+static func create(bucket: String):
+	var options := EOS.Lobby.CreateLobbyOptions.new()
+	options.bucket_id = bucket
+	options.max_lobby_members = 20
+	options.disable_host_migration = false
+	options.enable_join_by_id = false
+	options.permission_level = EOS.Lobby.LobbyPermissionLevel.PublicAdvertised
+	options.presence_enabled = false
+	return await HLobbies.create_lobby_async(options)

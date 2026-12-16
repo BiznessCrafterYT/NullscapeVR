@@ -458,6 +458,8 @@ var golden_remainder:= 0.0
 var gih_wrist:= Label3D.new()
 
 
+var online := preload("res://online/session.gd").new()
+
 func _ready() -> void :
 	if OS.has_feature("android") or OS.has_feature("steam_frame"):
 		load_player_settings()
@@ -555,6 +557,8 @@ func _ready() -> void :
 		notice.position = Vector2(20, 20)
 		add_child(notice)
 		desktop_preview = true
+	add_child(online)
+	online.setup(self)
 	make_intermission(true)
 	head.add_child(update_prompt)
 	if not desktop_preview:
@@ -574,6 +578,8 @@ func apply_headset_rate(rate: float) -> void :
 
 
 func _physics_process(delta: float) -> void :
+	if online.frozen or (online.guest() and online.dead and in_level):
+		return
 	pain_haptics.advance(delta, self)
 	update_tactile_warning(delta)
 	if death_black_remaining > 0.0:
@@ -905,6 +911,8 @@ func set_alternate_colors(enabled: bool) -> void :
 
 
 func run_debug_action() -> void :
+	if online.guest():
+		return
 	if menu_row >= 7 and menu_row <= 12:
 		debug_grid.open_group(menu_row - 7)
 		return
@@ -963,7 +971,8 @@ func update_intermission() -> void :
 		if hand.visible:
 			hand_boxes.append(AABB(hand.global_position - HAND_SIZE * 0.5, HAND_SIZE))
 	var feet:= head.global_position - Vector3.UP * body_depth
-	intermission_shop.update_pads(hand_boxes, feet)
+	if not online.guest():
+		intermission_shop.update_pads(hand_boxes, feet)
 
 
 func available_enemies(ignore_caps := false, ignore_level := false, bypass_unlock := false) -> Array[Dictionary]:
@@ -1678,6 +1687,8 @@ func eligible_upgrade(id: StringName, ignore_requirements: bool) -> Dictionary:
 
 
 func buy_upgrade(id: StringName) -> void :
+	if online.guest():
+		return
 	var offer: Dictionary = {}
 	for shown in intermission_shop.options:
 		if shown.get("id") == id:
@@ -1833,6 +1844,8 @@ func apply_jump_upgrades() -> void :
 
 
 func spend_reroll(kind: StringName) -> void :
+	if online.guest():
+		return
 	rerolls[kind] -= 1
 
 
@@ -1853,6 +1866,8 @@ func accept_medal_curse(id: StringName) -> void:
 
 
 func finish_intermission(selections: Dictionary) -> void :
+	if online.guest():
+		return
 	if run_start_pending:
 		return
 	if progression_time > 0.0:
@@ -1888,6 +1903,7 @@ func enter_level() -> void :
 		return
 	in_level = true
 	level_starting = true
+	online.begin()
 	spawn_slots.clear()
 	menu_panel.hide()
 	$Music.stop()
@@ -1985,6 +2001,10 @@ func enter_level() -> void :
 	geometry.corrosion = &"corrosion" in owned_delusions
 	geometry.trih_multiplier = (1 << more_trihs) if level_number >= PROGRESSION.unlock(PROGRESSION.TRIPMINES) else 0
 	geometry.trih_scale = 1.0 + 0.3 * normal_stacks.get(&"bigger_trihs", 0)
+	if online.active():
+		seed(online.world_seed)
+		if online.guest():
+			geometry.set_meta(&"replica",true)
 	add_child(geometry)
 	generated_route_tile_count = geometry.route_tiles.size()
 	if level_number >= TILE_GROWTH_TRANSITION_LEVEL:
@@ -2025,6 +2045,8 @@ func enter_level() -> void :
 		head.look_at(Vector3.ZERO)
 	await get_tree().create_timer(1.0, false).timeout
 	setup_traversal()
+	if online.active():
+		seed(online.world_seed ^ 0x4342)
 	spawn_level_enemies()
 	debug_spawn_temporary_enemies()
 	if traversal_upgrades.has(&"star_marts"):
@@ -2053,6 +2075,7 @@ func enter_level() -> void :
 		husk.moving = true
 		geometry.add_child(husk)
 	level_starting = false
+	online.ready_world()
 
 
 func apply_greater(id: StringName) -> void:
@@ -2958,6 +2981,9 @@ func spawn_enemy(kind: StringName, at := Vector3.INF, bell_delay:= 0.0, mart_bod
 			geometry.add_child(enemy)
 			enemy.global_position = geometry.to_global(at)
 			babies.append(enemy)
+			if online.active():
+				enemy.attack_rng = RandomNumberGenerator.new()
+				enemy.attack_rng.seed = online.world_seed + enemy.spawn_slot
 		&"void_icbm":
 			void_icbm = VOID_ICBM.new()
 			geometry.add_child(void_icbm)
@@ -3050,6 +3076,8 @@ func spawn_enemy(kind: StringName, at := Vector3.INF, bell_delay:= 0.0, mart_bod
 			if geometry.beacon_open:
 				mart.open_beacon(geometry.get_node("Spawn").global_position)
 			marts.append(mart)
+			if online.active():
+				online.ttb.register_mart(mart)
 			if geometry.beacon_open and geometry.beacon_mirage and not geometry.beacon_marts.is_empty():
 				replace_mart_with_beacons(mart, 1)
 			if normal_stacks.has(&"red_marts"):
@@ -3188,14 +3216,23 @@ func update_altar(delta: float, pressed: bool) -> void :
 			best = distance
 			nearby_altar = altar
 	if pressed and nearby_altar:
-		var altar := nearby_altar
-		use_altar(altar)
-		if altar.used:
-			altars_used_this_level += 1
-			if &"burnout" in owned_delusions:
-				roll_burnout_effect(randi_range(0, BURNOUT_LABELS.size() - 1))
+		if online.active():
+			if not online.rules.vote:
+				online.propose(online.wire.local,geometry.altars.find(nearby_altar),head.global_position)
+		else:
+			commit_altar(nearby_altar)
 	elif nearby_altar != previous:
 		refresh_wrists()
+
+
+func commit_altar(altar: CHANCE_ALTAR) -> void:
+	if not altar.can_activate() or online.guest():
+		return
+	use_altar(altar)
+	if altar.used:
+		altars_used_this_level += 1
+		if &"burnout" in owned_delusions:
+			roll_burnout_effect(randi_range(0, BURNOUT_LABELS.size() - 1))
 
 
 func use_altar(altar: CHANCE_ALTAR) -> void:
@@ -3970,7 +4007,7 @@ func on_beacons_opened(real_position: Vector3) -> void:
 
 
 func try_beacon(player_position: Vector3) -> void :
-	if not in_level:
+	if online.guest() or not in_level:
 		return
 	var player_entered: bool = geometry.beacon_contains(player_position)
 	update_medal_delivery(player_entered)
@@ -4000,6 +4037,8 @@ func award_casual_lives(destination: int) -> void:
 
 
 func advance_level() -> void :
+	if online.guest():
+		return
 	var destination := level_number + 1
 	if perfection_skip_pending:
 		destination = PERFECTION.next_upgrade_shop(level_number)
@@ -4109,6 +4148,8 @@ func step_bell_death(delta: float) -> void :
 
 
 func end_run(death_cue: StringName, bell_death:= false, operator_flash:= false) -> void :
+	if online.local_death():
+		return
 	pain_haptics.on_death(self)
 	if is_instance_valid(debug_grid):
 		debug_grid.close_group()
@@ -4793,7 +4834,8 @@ func update_level(delta: float) -> void :
 		burnout_movement = movement_scale
 		port.ground_movement_multiplier = movement_scale
 		apply_jump_upgrades()
-	geometry.advance_collapse(delta)
+	if not online.guest():
+		geometry.advance_collapse(delta)
 	if greater_owned.has(&"hollow_tiles"):
 		geometry.advance_hollow(delta, infection.infected_material if is_instance_valid(infection) else null)
 	if check_void():
@@ -4845,7 +4887,10 @@ func update_level(delta: float) -> void :
 	for baby in babies:
 		var contacts := {}
 		baby.tantrum_enabled = greater_owned.has(&"tantrum")
-		baby.advance(delta, waist, probes, contacts, babies.size())
+		if online.active() and baby.attack_rng:
+			online.ttb.step(babies.find(baby),delta,probes,contacts)
+		else:
+			baby.advance(delta, waist, probes, contacts, babies.size())
 		if damage_is_lethal(contacts, parts, &"baby"):
 			end_run(&"")
 			return
@@ -5052,7 +5097,8 @@ func update_level(delta: float) -> void :
 	for part in parts.slice(body_probes.size()):
 		hand_pickup_bonus.append(2.0 * BONUS_SCALE if hand_panic_remaining[part] > 0.0 else 0.0)
 	var spirit_range := spirit.pickup_bonus(self)
-	geometry.collect_near(body_probes, hand_probes, collection_radius, delta, 0.0 if prisoner else 0.5 * gift_magnet_stacks * BONUS_SCALE,
+	if not online.guest():
+		geometry.collect_near(body_probes, hand_probes, collection_radius, delta, 0.0 if prisoner else 0.5 * gift_magnet_stacks * BONUS_SCALE,
 		bonus_range * BONUS_SCALE + spirit_range, hand_pickup_bonus, 2.0 * BONUS_SCALE if body_panic_remaining > 0.0 else 0.0, port.spring_step_reach, spirit_range)
 	apply_bell_visuals()
 	if not geometry.beacon_marts.is_empty():
@@ -5286,7 +5332,12 @@ func clear_pickup_debuffs() -> void:
 
 func update_marts(delta: float, target: Vector3) -> void:
 	for mart in marts:
-		mart.advance(delta, target, rig.is_on_floor(), arms_up, just_raised)
+		if online.active() and mart.has_meta("ttb"):
+			online.ttb.mart_step(mart,delta)
+		else:
+			mart.advance(delta, target, rig.is_on_floor(), arms_up, just_raised)
+	if online.guest():
+		return
 	for i in range(marts.size() - 1, -1, -1):
 		var current:= marts[i]
 		for j in range(i):
@@ -5300,6 +5351,9 @@ func update_marts(delta: float, target: Vector3) -> void:
 			if winner.size >= winner.max_size():
 				continue
 			winner.grow(loser)
+			if online.active() and loser.has_meta("ttb"):
+				online.ttb.remove_mart(loser.get_meta("ttb"))
+				break
 			marts.erase(loser)
 			loser.hide()
 			loser.queue_free()
@@ -5453,6 +5507,8 @@ func apply_hazard_overtuning(duration: float) -> void:
 
 
 func _process(delta: float) -> void :
+	if online.frozen:
+		return
 	fire_status.advance(delta, rig.is_on_floor(), photosensitivity_mode)
 	player_sky.global_position = head.global_position
 	if is_instance_valid(radar):
@@ -5639,6 +5695,8 @@ func spawn_water_mart(at: Vector3, kind: int) -> void:
 	mart.position = at
 	geometry.add_child(mart)
 	marts.append(mart)
+	if online.active():
+		online.ttb.register_mart(mart)
 
 
 # Debug edits are run-local and applied before generating the next level.
@@ -6078,6 +6136,8 @@ func make_run_start(game_over: bool) -> void:
 
 
 func toggle_run_modpack(id: String) -> void:
+	if online.guest():
+		return
 	if not run_start_pending:
 		return
 	var key := MODPACKS.normalize(id)
@@ -6091,6 +6151,8 @@ func toggle_run_modpack(id: String) -> void:
 
 
 func begin_new_run(_selections: Dictionary) -> void:
+	if online.guest():
+		return
 	if not run_start_pending:
 		return
 	classes_open = false

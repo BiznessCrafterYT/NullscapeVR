@@ -28,6 +28,12 @@ cp "$root/steam-frame/install-update.sh" "$out/"
 chmod +x "$bundle/NullscapeVR.sh" "$out/install-update.sh"
 echo slot-a > "$bundle/active"
 echo "$version-frame" > "$out/VERSION"
-(cd "$out" && sha256sum NullscapeVR.arm64 NullscapeVR.pck install-update.sh > SHA256SUMS)
+(cd "$out"
+ shopt -s nullglob
+ if [[ -f "$stage/game/online/eos_bridge.gd" ]]; then
+   test -s libEOSSDK-LinuxArm64-Shipping.so
+   test -s libeosg.linux.template_release.arm64.so
+ fi
+ sha256sum NullscapeVR.arm64 NullscapeVR.pck install-update.sh *.so > SHA256SUMS)
 (cd "$stage" && tar -czf "$archive" "$name")
 mv "$stage/$archive" "$root/dist/"

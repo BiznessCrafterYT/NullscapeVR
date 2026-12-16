@@ -35,6 +35,7 @@ const VOID_AUDIO := {
 	PROBLEM_WARN: preload("res://voidbound/baby/ShadowProblemWarns.mp3"),
 	PROBLEM_ATTACK: preload("res://voidbound/baby/ShadowFeintDash.ogg"),
 }
+var attack_rng: RandomNumberGenerator
 var voidbound := false
 var tantrum_enabled := false
 var tantrum_remaining := 0.0
@@ -173,7 +174,7 @@ func touches(from: Vector3, to: Vector3, probes: PackedVector3Array, contacts: D
 
 func begin_lock(aim: Vector3) -> void:
 	transitioning = false
-	feinting = problem_child and randf() < 0.4
+	feinting = problem_child and (attack_rng.randf() if attack_rng else randf()) < 0.4
 	var marker := MeshInstance3D.new()
 	marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(marker)

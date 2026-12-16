@@ -1,5 +1,7 @@
 extends Node3D
 
+var read_only := false
+
 signal upgrade_requested(id: StringName)
 signal option_picked(kind: StringName)
 signal medal_curse_picked(id: StringName)
@@ -109,6 +111,8 @@ func setup_desktop() -> void :
 
 
 func update_pads(hand_boxes: Array[AABB], feet: Vector3) -> void :
+	if read_only:
+		return
 	if not complete and not confirming and not modpack_ids.is_empty():
 		var touched := -1
 		for i in modpack_bounds.size():
@@ -302,6 +306,8 @@ func can_reroll(kind: StringName) -> bool:
 
 
 func reroll() -> void :
+	if read_only:
+		return
 	if confirming:
 		return
 	if complete:
@@ -363,6 +369,8 @@ func replace_upgrade(id: StringName, new_balance: int, revealed: Array[Dictionar
 
 
 func select(index: int) -> void :
+	if read_only:
+		return
 	if complete or confirming or index < 0 or index >= options.size():
 		return
 	var option:= options[index]
@@ -568,6 +576,8 @@ func setup_modpacks(packs: Dictionary, enabled: Dictionary) -> void:
 
 
 func request_modpack_toggle(id: String) -> void:
+	if read_only:
+		return
 	if not confirming and not complete:
 		modpack_toggled.emit(id)
 
