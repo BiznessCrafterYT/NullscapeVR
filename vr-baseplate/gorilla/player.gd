@@ -95,7 +95,7 @@ func spend_boost(double_jump_enabled:= true) -> bool:
 	return false
 
 
-func step_charged_boost(delta: float, pressed: bool, aimed: bool, b_held: bool, x_held: bool, grounded: bool, enabled: bool, double_jump_enabled:= true) -> bool:
+func step_charged_boost(delta: float, pressed: bool, aimed: bool, b_held: bool, aimed_boost_held: bool, grounded: bool, enabled: bool, double_jump_enabled:= true) -> bool:
 	if charge_button == 0:
 		if not enabled or not pressed or grounded:
 			return false
@@ -116,7 +116,7 @@ func step_charged_boost(delta: float, pressed: bool, aimed: bool, b_held: bool, 
 		charge_button = 0
 		player.velocity = charge_start_velocity
 		return false
-	var held:= x_held if charge_button == 2 else b_held
+	var held:= aimed_boost_held if charge_button == 2 else b_held
 	if held and charge_elapsed < 1.2:
 		charge_elapsed = minf(1.2, charge_elapsed + delta)
 		player.global_position = charge_origin

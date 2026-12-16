@@ -54,7 +54,7 @@ func reset_motion() -> void :
 	left_hand_follower.reset_physics_interpolation()
 	right_hand_follower.reset_physics_interpolation()
 
-func step(delta: float, quick_drop: bool = false, forward_boost: bool = false, full_direction: bool = false, abilities_enabled: bool = true, charged_boost:= false, b_held:= false, x_held:= false, double_jump_enabled:= true, flight_requested := false) -> void :
+func step(delta: float, quick_drop: bool = false, forward_boost: bool = false, full_direction: bool = false, abilities_enabled: bool = true, charged_boost:= false, b_held:= false, aimed_boost_held:= false, double_jump_enabled:= true, flight_requested := false) -> void :
 	flight_active_this_step = false
 	boost_bonk_window = maxf(0.0, boost_bonk_window - delta)
 	if bonked and quick_drop:
@@ -105,7 +105,7 @@ func step(delta: float, quick_drop: bool = false, forward_boost: bool = false, f
 		recharge_air_abilities()
 	if charged_boost:
 		quick_dropped = false
-		if step_charged_boost(delta, forward_boost, full_direction, b_held, x_held, grounded, abilities_enabled and not bonked, double_jump_enabled):
+		if step_charged_boost(delta, forward_boost, full_direction, b_held, aimed_boost_held, grounded, abilities_enabled and not bonked, double_jump_enabled):
 			boost_active_this_step = true
 			return
 	move_player(delta, quick_drop, - head.global_basis.z if forward_boost and not charged_boost else Vector3.ZERO, full_direction, double_jump_enabled, flight_requested and abilities_enabled)

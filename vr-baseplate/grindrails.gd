@@ -193,6 +193,7 @@ func nearest_segment(point: Vector3) -> Array:
 
 var hand_anchor := Vector3.ZERO
 var jump_gripped := false
+var launch_remaining := 0.0
 
 
 func try_grab(hand: int, point: Vector3, velocity: Vector3) -> bool:
@@ -243,9 +244,11 @@ func advance(delta: float, rig: CharacterBody3D, hand_position: Vector3) -> void
 		detach()
 
 
-func detach() -> void:
+func detach(grip_release := false) -> void:
+	launch_remaining = 1.0 if grip_release else 0.0
 	if active_hand >= 0:
-		regrab_blocked[active_hand] = true
+		# Manual releases use a timed lockout instead of requiring a new overlap.
+		regrab_blocked[active_hand] = not grip_release
 	active_hand = -1
 	riding = null
 
@@ -255,6 +258,10 @@ func sample_hand_motion(local: Vector3, tracking_basis: Basis, delta: float) -> 
 		hand_velocity = hand_velocity.lerp(measured, 1.0 - exp(-delta * 35.0))
 	previous_hand_local = local
 	hand_sample_valid = true
+
+
+func launch_velocity() -> Vector3:
+	return riding.tangent(distance) * speed + release_impulse()
 
 
 func release_impulse() -> Vector3:

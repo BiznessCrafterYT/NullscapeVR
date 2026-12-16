@@ -299,7 +299,7 @@ var reach_integral:= 0.0
 var xr: OpenXRInterface
 var a_held:= false
 var b_held:= false
-var x_held:= false
+var aimed_boost_held:= false
 var cleanse_cooldown:= 0.0
 const CLEANSE_COOLDOWN:= 30.0
 const HOURGLASS_CLEANSE_COOLDOWN:= 15.0
@@ -314,7 +314,7 @@ const BOOSTER_UPGRADES:= {
 	&"double_jump": {"title": "Double Jump", "level": 5, "cost": 150, "detail": "Grip in midair to create a moving surface"}, 
 	&"pocket_bell": {"title": "Pocket Bell", "level": 5, "cost": 300, "detail": "+1 air jump", "requires_bell": true}, 
 	&"ninja_belt": {"title": "Ninja Belt", "level": 13, "cost": 500, "detail": "Quick Drop cleanses debuffs · 30 s cooldown"}, 
-	&"shark_tail": {"title": "Shark Tail", "level": 15, "cost": 1000, "detail": "X aims your boost in 3D"}, 
+	&"shark_tail": {"title": "Shark Tail", "level": 15, "cost": 1000, "detail": "Y aims your boost in 3D"}, 
 	&"miniature_hourglass": {"title": "Miniature Hourglass", "level": 20, "cost": 3000, "detail": "Spend remaining air jumps for a second boost"}, 
 }
 var booster_upgrades:= {}
@@ -650,9 +650,10 @@ func _physics_process(delta: float) -> void :
 	b_held = b_pressed
 	var left:= hands[0]
 	var x_pressed: bool = left.is_button_pressed(&"ax_button")
+	var y_pressed: bool = left.is_button_pressed(&"by_button")
 	var medal_blocks_abilities := update_medal_grab(delta)
-	var aimed_boost := x_pressed and not x_held and not prisoner and booster_upgrades.has(&"shark_tail")
-	x_held = x_pressed
+	var aimed_boost := y_pressed and not aimed_boost_held and not prisoner and booster_upgrades.has(&"shark_tail")
+	aimed_boost_held = y_pressed
 	var menu_pressed:= left.is_button_pressed(&"menu_button")
 	var menu_edge:= menu_pressed and not menu_held
 	menu_held = menu_pressed
@@ -685,7 +686,7 @@ func _physics_process(delta: float) -> void :
 		debug_grid.close_group()
 	if menu_panel.visible:
 		if debug_grid.active():
-			debug_grid.step(left.get_vector2(&"primary"), a_pressed, b_pressed, x_pressed, left.is_button_pressed(&"by_button"))
+			debug_grid.step(left.get_vector2(&"primary"), a_pressed, b_pressed, x_pressed, y_pressed)
 		else:
 			update_player_menu(left.get_vector2(&"primary"), quick_drop)
 		quick_drop = false
@@ -712,7 +713,7 @@ func _physics_process(delta: float) -> void :
 	var flight_requested := not menu_panel.visible and left.get_float(&"trigger") >= 0.65 and hands[1].get_float(&"trigger") >= 0.65
 	if not step_grindrails(delta):
 		port.step(delta, quick_drop, forward_boost or aimed_boost, aimed_boost, abilities_enabled,
-			booster_upgrades.has(&"enhancing_thew"), b_pressed, x_pressed, concussion_remaining <= 0.0, flight_requested)
+			booster_upgrades.has(&"enhancing_thew"), b_pressed, y_pressed, concussion_remaining <= 0.0, flight_requested)
 	seamine_bonk_pending = was_boosting or port.boost_bonk_window > 0.0
 	if is_instance_valid(medal):
 		medal.sync_carry_pose()
@@ -731,14 +732,13 @@ func _physics_process(delta: float) -> void :
 			update_operator(delta)
 			if death_black_remaining > 0.0:
 				return
-		var y_pressed: bool = left.is_button_pressed(&"by_button")
-		update_altar(delta, not medal_blocks_abilities and y_pressed and not altar_button_held and not menu_panel.visible)
-		altar_button_held = y_pressed
+		update_altar(delta, not medal_blocks_abilities and x_pressed and not altar_button_held and not menu_panel.visible)
+		altar_button_held = x_pressed
 		update_level(delta)
 		if port.has_ground_contact() or rig.velocity.y >= 0.0:
 			port.pad_quick_drop = false
 	else:
-		altar_button_held = left.is_button_pressed(&"by_button")
+		altar_button_held = x_pressed
 		recover_intermission_hands()
 		update_intermission()
 
@@ -4389,13 +4389,30 @@ func step_grindrails(delta: float) -> bool:
 		var index: int = grindrails.active_hand
 		var held: Node3D = port.left_hand if index == 0 else port.right_hand
 		var can_ride: bool = hand_visuals[index].visible and medal_allows_grip_traversal() and not port.bonked
-		if not can_ride or held.global_position.distance_to(grindrails.hand_anchor) > 0.24:
+		var gripping := hands[index].get_float(&"grip") >= 0.65
+		var released := grindrails.jump_gripped and not gripping
+		if not can_ride or released or held.global_position.distance_to(grindrails.hand_anchor) > 0.24:
 			if can_ride:
 				grindrails.sample_hand_motion(tracking_origin.to_local(held.global_position), tracking_origin.global_basis, delta)
-				if grindrails.jump_gripped:
+				if released:
+					rig.velocity = grindrails.launch_velocity()
+				elif grindrails.jump_gripped:
 					rig.velocity += grindrails.release_impulse()
-			grindrails.detach()
+			grindrails.detach(released and can_ride)
 			port.hand_release_time = 0.10
+			if not released or not can_ride:
+				return false
+	if grindrails.launch_remaining > 0.0:
+		# Keep normal collision and input processing. Only suspend gravity
+		# for the portion of this physics tick within the launch window.
+		if (rig.is_on_floor() and grindrails.launch_remaining < 1.0) or port.bonked:
+			grindrails.launch_remaining = 0.0
+		else:
+			var coast := minf(delta, grindrails.launch_remaining)
+			grindrails.launch_remaining = maxf(0.0, grindrails.launch_remaining - coast)
+			if is_zero_approx(grindrails.launch_remaining):
+				grindrails.launch_remaining = 0.0
+			port.gravity_scale *= 1.0 - coast / delta
 			return false
 	if not grindrails.riding and medal_allows_grip_traversal() and not port.bonked:
 		for i in hands.size():
@@ -4409,7 +4426,9 @@ func step_grindrails(delta: float) -> bool:
 	if not grindrails.riding:
 		return false
 	var target: Node3D = port.left_hand if grindrails.active_hand == 0 else port.right_hand
-	grindrails.jump_gripped = grindrails.jump_gripped or hands[grindrails.active_hand].get_float(&"grip") >= 0.65
+	var hand := grindrails.active_hand
+	port.grip_held[hand] = hands[hand].get_float(&"grip") >= 0.65
+	grindrails.jump_gripped = grindrails.jump_gripped or port.grip_held[hand]
 	port.quick_dropped = false
 	port.boost_active_this_step = false
 	port.boost_bonk_window = maxf(0.0, port.boost_bonk_window - delta)
@@ -5288,7 +5307,7 @@ func refresh_wrists() -> void :
 			title += " · " + ("1 Wish" if wish_charges > 0 else "%d Curse rerolls" % REROLL_ALTAR.COST)
 		elif wish_charges > 0 and altar_accepts_wish(nearby_altar):
 			title += " · Uses 1 Wish"
-		readout += "\n" + title + " · Y to activate"
+		readout += "\n" + title + " · X to activate"
 	if wish_charges > 0:
 		readout += "\nWishes  %d" % wish_charges
 	if void_shields > 0:
