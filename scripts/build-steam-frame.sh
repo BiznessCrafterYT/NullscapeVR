@@ -8,7 +8,8 @@ editor="${GODOT_BIN:-godot}"
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 name=NullscapeVR-SteamFrame-arm64
-out="$stage/$name"
+bundle="$stage/$name"
+out="$bundle/slot-a"
 mkdir -p "$out" "$stage/game" "$root/dist"
 # Stage separately so generating this build never changes Quest version fields.
 tar -C "$root/vr-baseplate" --exclude=.godot --exclude=android-updater -cf - . | tar -C "$stage/game" -xf -
@@ -20,8 +21,11 @@ chmod +x "$out/NullscapeVR.arm64"
 LC_ALL=C readelf -h "$out/NullscapeVR.arm64" | grep -E 'Machine: +AArch64'
 test -s "$out/NullscapeVR.pck"
 cp "$root"/vr-baseplate/gorilla/LICENSE-*.txt "$out/"
-cp "$root/steam-frame/README.md" "$out/"
+cp "$root/steam-frame/"{README.md,NullscapeVR.sh} "$bundle/"
+cp "$root/steam-frame/install-update.sh" "$out/"
+chmod +x "$bundle/NullscapeVR.sh" "$out/install-update.sh"
+echo slot-a > "$bundle/active"
 echo "$version-frame" > "$out/VERSION"
-(cd "$out" && sha256sum NullscapeVR.arm64 NullscapeVR.pck > SHA256SUMS)
+(cd "$out" && sha256sum NullscapeVR.arm64 NullscapeVR.pck install-update.sh > SHA256SUMS)
 (cd "$stage" && tar -czf "$name.tar.gz" "$name")
 mv "$stage/$name.tar.gz" "$root/dist/"

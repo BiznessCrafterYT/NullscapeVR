@@ -2,6 +2,7 @@ extends Label3D
 
 const RELEASES_URL := "https://api.github.com/repos/BiznessCrafterYT/NullscapeVR/releases/latest"
 const DOWNLOAD_PREFIX := "https://github.com/BiznessCrafterYT/NullscapeVR/releases/download/"
+const FRAME := preload("res://frame_updater.gd")
 const APK_NAME := "NullscapeVR.apk"
 const PROMPT := "Looks like there's another new build, Player. I guess we should get it."
 
@@ -21,7 +22,11 @@ func _ready() -> void:
 	render_priority = 121
 	position = Vector3(0.0, 0.03, -1.1)
 	hide()
-	if Engine.has_singleton("QuestUpdater"):
+	if OS.has_feature("steam_frame"):
+		var frame := FRAME.new()
+		add_child(frame)
+		updater = frame
+	elif Engine.has_singleton("QuestUpdater"):
 		updater = Engine.get_singleton("QuestUpdater")
 
 
@@ -35,7 +40,7 @@ func check(current_version: String) -> void:
 			request.queue_free()
 			if result == HTTPRequest.RESULT_SUCCESS and code == 200:
 				var release: Variant = JSON.parse_string(body.get_string_from_utf8())
-				download_url = find_update(release, current_version)
+				download_url = find_update(release, current_version, OS.has_feature("steam_frame"))
 				if not download_url.is_empty():
 					for asset in release.assets:
 						if asset is Dictionary and asset.get("browser_download_url") == download_url:
@@ -49,7 +54,7 @@ func check(current_version: String) -> void:
 		request.queue_free()
 
 
-static func find_update(release: Variant, current_version: String) -> String:
+static func find_update(release: Variant, current_version: String, frame := false) -> String:
 	if not release is Dictionary or release.get("draft", false) or release.get("prerelease", false):
 		return ""
 	var tag: Variant = release.get("tag_name")
@@ -57,7 +62,7 @@ static func find_update(release: Variant, current_version: String) -> String:
 		return ""
 	var version := RegEx.create_from_string("^v?([0-9]{1,9})[.]([0-9]{1,9})[.]([0-9]{1,9})$")
 	var newest := version.search(tag)
-	var current := version.search(current_version)
+	var current := version.search(current_version.trim_suffix("-frame") if frame else current_version)
 	if newest == null or current == null:
 		return ""
 	var newer := false
@@ -69,9 +74,10 @@ static func find_update(release: Variant, current_version: String) -> String:
 	var assets: Variant = release.get("assets")
 	if not newer or not assets is Array:
 		return ""
-	var expected_url: String = DOWNLOAD_PREFIX + tag + "/" + APK_NAME
+	var filename := FRAME.ARCHIVE if frame else APK_NAME
+	var expected_url: String = DOWNLOAD_PREFIX + tag + "/" + filename
 	for asset in assets:
-		if asset is Dictionary and asset.get("name") == APK_NAME and asset.get("browser_download_url") == expected_url:
+		if asset is Dictionary and asset.get("name") == filename and asset.get("browser_download_url") == expected_url:
 			return expected_url
 	return ""
 
@@ -87,7 +93,7 @@ func handle_choice(stick: Vector2, confirm: bool, save_settings: Callable) -> vo
 			text = "Downloading NullscapeVR…\n" + updater.downloadProgress()
 			return
 		"verifying":
-			text = "Verifying the downloaded APK…"
+			text = "Verifying the download…"
 			return
 		"ready":
 			if settings_save_failed and not confirm:
@@ -101,7 +107,7 @@ func handle_choice(stick: Vector2, confirm: bool, save_settings: Callable) -> vo
 			text = "Allow NullscapeVR to install apps in headset settings.\nReturn to the game to continue."
 			return
 		"installing":
-			text = "Android is installing NullscapeVR…"
+			text = "Installing NullscapeVR…"
 			return
 		"confirmation":
 			text = "Select Update in the headset’s installer.\nPress A to bring the installer back."

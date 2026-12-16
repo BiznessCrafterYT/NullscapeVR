@@ -558,7 +558,7 @@ func _ready() -> void :
 	make_intermission(true)
 	head.add_child(update_prompt)
 	if not desktop_preview:
-		if OS.has_feature("android"):
+		if OS.has_feature("android") or OS.has_feature("steam_frame"):
 			update_prompt.check(str(ProjectSettings.get_setting("application/config/version")))
 		menu_panel.text = "Reach both hands straight up\nand hold them there briefly."
 		menu_panel.show()
