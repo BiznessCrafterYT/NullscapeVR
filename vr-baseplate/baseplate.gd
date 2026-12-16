@@ -23,7 +23,7 @@ const HOARDING_ENEMIES := [&"bell", &"flesh", &"telefragger", &"husk", &"operato
 const HOARDING_STACKS := [&"bigger_trihs", &"jackpot", &"volatile_implosions", &"big_baby",
 	&"baby_steps", &"bigger_blast", &"bigger_marts", &"bloodier_meat", &"horse_skipping", &"leo"]
 const ENEMY_CURSES := {
-	&"scrapmaw": [&"efficient_coolant", &"supersonic_lasers"],
+	&"scrapmaw": [&"efficient_coolant", &"supersonic_lasers", &"cross_beams"],
 	&"bell": [&"more_ringing", &"concussion", &"mighty_gong", &"concussive_blast", &"resonating_shockwaves", &"alluring_arrangement"],
 	&"flesh": [&"bloodier_meat", &"airborne_flesh"],
 	&"telefragger": [&"ambush", &"accurate_telefragger"],
@@ -1388,6 +1388,11 @@ func chaos_pool(wished: bool) -> Array[Dictionary]:
 
 func normal_pool(chaos := false, defer_scrapmaw := false) -> Array[Dictionary]:
 	var curses: Array[Dictionary] = []
+	if not normal_stacks.has(&"cross_beams") and (enemy_counts[&"scrapmaw"] > 0 or defer_scrapmaw):
+		curses.append({"id": &"cross_beams", "title": "Blueprint: Cross Beams",
+			"requires_enemy": &"scrapmaw", "requires_permanent": true,
+			"detail": "Scrapmaw’s horizontal volleys form a grid. Extreme also crosses aimed shots after vertical volleys.",
+			"icon": preload("res://scrapmaw/CrossBeams.png")})
 	if not normal_stacks.has(&"supersonic_lasers") and (enemy_counts[&"scrapmaw"] > 0 or defer_scrapmaw):
 		curses.append({"id": &"supersonic_lasers", "title": "Blueprint: Supersonic Lasers",
 			"requires_enemy": &"scrapmaw", "requires_permanent": true,
@@ -2095,7 +2100,7 @@ func apply_curse(curse: StringName) -> void:
 	if curse in [&"run", &"barotrauma", &"minefield", &"concussive_blast", &"seahorse",
 		&"jumping_instruments", &"resonating_shockwaves", &"alluring_arrangement", &"encore",
 		&"leo", &"sagittarius", &"lost_embers", &"scorched_earth", &"incendiary_shrapnel", &"magic_missile",
-		&"camouflage", &"ambush", &"accurate_telefragger", &"beacon_mart", &"efficient_coolant", &"supersonic_lasers"]:
+		&"camouflage", &"ambush", &"accurate_telefragger", &"beacon_mart", &"efficient_coolant", &"supersonic_lasers", &"cross_beams"]:
 		normal_stacks[curse] = mini(normal_stacks.get(curse, 0) + 1, curse_stack_cap(curse, 2 if curse == &"minefield" else 1))
 		return
 	if curse in [&"fragile_gihs", &"lap_two"]:
@@ -4815,6 +4820,7 @@ func update_level(delta: float) -> void :
 			return
 	var hold_attacks := event_delay > 0.0 and level_events.has(&"maw_attack")
 	if is_instance_valid(scrapmaw):
+		scrapmaw.cross_beams = normal_stacks.has(&"cross_beams")
 		scrapmaw.supersonic_lasers = normal_stacks.has(&"supersonic_lasers")
 		scrapmaw.efficient_coolant = normal_stacks.has(&"efficient_coolant")
 		scrapmaw.dimensional_beams = greater_owned.has(&"dimensional_beams")

@@ -35,6 +35,8 @@ func run():
 	assert(game.greater_owned.has(&"dimensional_beams") and not game.greater_pool().any(blueprint))
 	game.greater_owned.clear()
 	game.enemy_counts.scrapmaw = 0
+	var cross := func(o): return o.id == &"cross_beams"
+	assert(not game.normal_pool().any(cross))
 	var supersonic := func(o): return o.id == &"supersonic_lasers"
 	assert(not game.normal_pool().any(supersonic))
 	var coolant := func(o): return o.id == &"efficient_coolant"
@@ -49,6 +51,11 @@ func run():
 	assert(game.enemy_counts.scrapmaw == 1)
 	assert(game.normal_pool().any(coolant))
 	assert(game.normal_pool().any(supersonic))
+	assert(game.normal_pool().any(cross))
+	game.add_permanent_curse(&"cross_beams")
+	assert(game.normal_stacks.has(&"cross_beams") and not game.normal_pool().any(cross))
+	game.remove_permanent_curse(&"cross_beams")
+	assert(game.normal_pool().any(cross))
 	game.add_permanent_curse(&"supersonic_lasers")
 	assert(game.normal_stacks.has(&"supersonic_lasers") and not game.normal_pool().any(supersonic))
 	game.remove_permanent_curse(&"supersonic_lasers")
@@ -191,6 +198,46 @@ func run():
 				points.fill(p)
 				m.advance(0.1,p,look,points,PARTS,false)
 		assert(not m.active())
+		m.cross_beams = true
+		for combined in [false, true]:
+			m.dimensional_beams = combined
+			m.supersonic_lasers = combined
+			m.begin(p)
+			points.fill(p)
+			for i in (4 if combined else 2):
+				var vertical: bool = combined and i % 2 == 1
+				var fire_at := 6.5 + 2.0 * i
+				m.advance(fire_at - 0.05 - m.elapsed,p,look,points,PARTS,false)
+				var row = m.beams if i % 2 == 0 else m.followup
+				var partner = row.partner
+				if vertical:
+					assert(not partner.visible)
+				else:
+					assert(partner.visible and partner.multimesh.visible_instance_count == 50)
+					assert(is_zero_approx(row.global_basis.z.dot(partner.global_basis.z)))
+					assert(is_equal_approx(partner.drift.length(), float(combined)))
+					var lane: Vector3 = partner.global_basis.x * 4 + partner.drift * 3
+					points[3] = p + lane
+					points[4] = points[3] + row.global_basis.x * 4 + row.drift * 3
+					assert(m.advance(0.04,p,look,points,PARTS,false).is_empty())
+					var grid_hits = m.advance(0.02,p,look,points,PARTS,false)
+					assert(grid_hits.size() == 2 and grid_hits.has(3) and grid_hits.has(4))
+					assert(m.advance(0.02,p,look,points,PARTS,false).is_empty())
+				points.fill(p)
+				m.advance(fire_at + 0.11 - m.elapsed,p,look,points,PARTS,false)
+				assert(not partner.visible)
+				if Rules.extreme:
+					var second = m.aimed.partner
+					assert((is_instance_valid(second) and second.visible) == vertical)
+					if vertical:
+						assert(second.multimesh.visible_instance_count == 1)
+						assert(is_zero_approx(m.aimed.global_basis.z.dot(second.global_basis.z)))
+						points[3] = p + second.drift + second.global_basis.z * 10
+						m.advance(0.98,p,look,points,PARTS,false)
+						assert(m.advance(0.02,p,look,points,PARTS,false).has(3))
+						points.fill(p)
+					m.advance(fire_at + 1.3 - m.elapsed,p,look,points,PARTS,false)
+			assert(not m.active())
 		m.queue_free()
 	var spot := Vector3(3,2,1)
 	Mist.red_mist(stage, spot)

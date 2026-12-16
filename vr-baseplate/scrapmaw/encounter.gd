@@ -32,6 +32,7 @@ var hull := Node3D.new()
 var bounds: AABB
 var marker := MeshInstance3D.new()
 class Row extends MultiMeshInstance3D:
+	var partner: Row
 	var drift := Vector3.ZERO
 	var fire_started := false
 	var previous := {}
@@ -41,6 +42,7 @@ var dimensional_beams := false
 var beams := Row.new()
 var followup: Row
 var aimed: Row
+var cross_beams := false
 var supersonic_lasers := false
 var efficient_coolant := false
 var volleys := 1
@@ -129,11 +131,25 @@ func begin(player: Vector3) -> void:
 	marker.show()
 	global_sound(SPAWN)
 
-func warn(row: Row, player: Vector3, look: Vector3, extra: bool) -> void:
+func warn(row: Row, player: Vector3, look: Vector3, extra: bool, crossed: bool) -> void:
 	var axis := look.normalized() if extra else Vector3.FORWARD.rotated(Vector3.UP, randf() * TAU)
 	if axis.is_zero_approx():
 		axis = Vector3.FORWARD
 	var count := 1 if extra else COUNT
+	prepare_row(row, player, axis, count)
+	if crossed:
+		if not row.partner:
+			row.partner = Row.new()
+			setup_row(row.partner, row.material_override)
+			# Both directions of one flash can only hit each body part once.
+			row.partner.struck = row.struck
+		var across := axis.cross(Vector3.UP).normalized()
+		if across.is_zero_approx():
+			across = Vector3.RIGHT
+		prepare_row(row.partner, player, across, count)
+	global_sound(CHARGE, WINDUP - EXTRA if extra else 0.0)
+
+func prepare_row(row: Row, player: Vector3, axis: Vector3, count: int) -> void:
 	var up := Vector3.RIGHT if absf(axis.y) > 0.99 else Vector3.UP
 	row.global_transform = Transform3D(Basis.looking_at(axis, up), player)
 	if row == followup and alternate:
@@ -154,7 +170,6 @@ func warn(row: Row, player: Vector3, look: Vector3, extra: bool) -> void:
 	row.previous.clear()
 	row.struck.clear()
 	row.fire_started = false
-	global_sound(CHARGE, WINDUP - EXTRA if extra else 0.0)
 
 # The even row leaves a safe gap at the original center. Only test the nearest
 # lanes spanned by a moving probe, using the same local frame as the mesh.
@@ -218,14 +233,15 @@ func advance(delta: float, player: Vector3, look: Vector3, probes: PackedVector3
 		var fire_at := warning + WINDUP
 		var end := fire_at + FLASH
 		var row := beams if i % 2 == 0 else followup
+		var vertical := row == followup and alternate
 		if old < warning and elapsed >= warning:
-			warn(row, player, look, false)
+			warn(row, player, look, false, cross_beams and not vertical)
 		if elapsed >= warning and old < end:
 			advance_beams(row, maxf(old, warning), minf(elapsed, end), elapsed,
 				fire_at, player, probes, parts, hits)
 		if Rules.extreme:
 			if old < end and elapsed >= end:
-				warn(aimed, player, look, true)
+				warn(aimed, player, look, true, cross_beams and vertical)
 			if elapsed >= end and old < end + EXTRA + FLASH:
 				advance_beams(aimed, maxf(old, end), minf(elapsed, end + EXTRA + FLASH), elapsed,
 					end + EXTRA, player, probes, parts, hits)
@@ -236,6 +252,16 @@ func advance(delta: float, player: Vector3, look: Vector3, probes: PackedVector3
 
 func advance_beams(row: Row, old: float, now: float, frame_end: float, fire_at: float, player: Vector3,
 		probes: PackedVector3Array, parts: PackedInt32Array, hits: Dictionary) -> void:
+	var offset := FIRE.get_length() - 3.80 + now - fire_at
+	if not row.fire_started and offset >= 0.0:
+		row.fire_started = true
+		global_sound(FIRE, offset)
+	advance_row(row, old, now, frame_end, fire_at, player, probes, parts, hits)
+	if row.partner and row.partner.visible:
+		advance_row(row.partner, old, now, frame_end, fire_at, player, probes, parts, hits)
+
+func advance_row(row: Row, old: float, now: float, frame_end: float, fire_at: float, player: Vector3,
+		probes: PackedVector3Array, parts: PackedInt32Array, hits: Dictionary) -> void:
 	if row == followup and alternate:
 		row.global_position = Vector3(player.x, row.global_position.y, player.z)
 	else:
@@ -245,10 +271,6 @@ func advance_beams(row: Row, old: float, now: float, frame_end: float, fire_at: 
 	row.global_position += drift_step
 	var local_step := row.global_basis.transposed() * drift_step
 	var surface := row.material_override as StandardMaterial3D
-	var offset := FIRE.get_length() - 3.80 + now - fire_at
-	if not row.fire_started and offset >= 0.0:
-		row.fire_started = true
-		global_sound(FIRE, offset)
 	if now >= fire_at:
 		surface.albedo_color = ORANGE.linear_to_srgb().lightened(0.68)
 	# Clip probe motion to the flash even if a long frame straddles either edge.
