@@ -36,6 +36,13 @@ python3 - "$build" <<'PY'
 import sys
 from pathlib import Path
 root = Path(sys.argv[1])
+# Use the same Central mirror as the Quest OpenXR and Godot downloads.
+for script in root.rglob("*.gradle"):
+    content = script.read_text()
+    if "mavenCentral()" in content:
+        script.write_text(content.replace("mavenCentral()", """
+        maven { url "https://maven-central.storage-download.googleapis.com/maven2/" }
+        mavenCentral()"""))
 p = root / "build.gradle"
 s = p.read_text()
 idx = s.index("\ndependencies {") + len("\ndependencies {")
@@ -48,6 +55,7 @@ s = s[:idx] + """
     implementation 'androidx.webkit:webkit:1.7.0'
     coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.0.3'
 """ + s[idx:]
+s = s.replace("buildToolsVersion versions.buildTools", 'buildToolsVersion "36.0.0"')
 p.write_text(s.replace("compileOptions {", "compileOptions {\n        coreLibraryDesugaringEnabled true", 1))
 config = (root.parent.parent / "project.godot").read_text()
 client = config.split('credentials/client_id="',1)[1].split('"',1)[0]
