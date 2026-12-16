@@ -23,6 +23,7 @@ func _ready() -> void :
 
 func reset_motion() -> void :
 	spring_step_hands.fill(false)
+	clear_spring_step_pickup()
 	clear_spring_step_ceiling()
 	springer_anchors.fill(null)
 	springer_regrab_blocked.fill(false)

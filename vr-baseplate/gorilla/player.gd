@@ -309,7 +309,9 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 	var pushed_on_patch:= patch_contact
 	var pushed_on_ground:= ground_hand_contact
 	move_followers(false, delta)
-	update_spring_step_landing(player.is_on_floor() or ground_hand_contact)
+	# The second sweep follows the moving rig and may briefly report no
+	# contact while the hand is still pushing. Keep the launch latched.
+	update_spring_step_landing(player.is_on_floor() or pushed_on_ground or ground_hand_contact)
 	patch_contact = pushed_on_patch
 	ground_hand_contact = pushed_on_ground
 
@@ -351,28 +353,34 @@ func finish_spring_step(start_y: float) -> void:
 	if player.velocity.y <= 0.0 or (bonked and not (propeller_hat_equipped and spring_step_air_jump)):
 		clear_spring_step_ceiling()
 		return
-	var lowest_hand_y := INF
-	if left_hand_follower.collision_mask != 0:
-		lowest_hand_y = left_hand.global_position.y
-	if right_hand_follower.collision_mask != 0:
-		lowest_hand_y = minf(lowest_hand_y, right_hand.global_position.y)
-	if not is_finite(lowest_hand_y):
-		clear_spring_step_ceiling()
-		return
+	# The calibrated capsule ends at the feet. Controller poses can be
+	# anywhere above or below them once the launch gesture is released.
+	var capsule := player_collision.shape as CapsuleShape3D
+	var feet_y := player_collision.global_position.y - capsule.height * 0.5
 	var ceiling := spring_step_floor_y + 1.0
-	if lowest_hand_y < ceiling:
+	if feet_y < ceiling:
 		return
-	var overshoot := minf(lowest_hand_y - ceiling, player.global_position.y - start_y)
+	var overshoot := minf(feet_y - ceiling, player.global_position.y - start_y)
 	if overshoot > 0.0:
 		player.move_and_collide(Vector3.DOWN * overshoot)
 	var horizontal := Vector3(player.velocity.x, 0.0, player.velocity.z)
-	var direction := spring_step_air_direction if spring_step_air_jump else horizontal.normalized()
-	player.velocity = spring_step_velocity(player.velocity, direction)
+	# Double jumps retain their patch aim. Ground pushes follow actual travel.
+	var direction := horizontal
+	if spring_step_air_jump and not spring_step_air_direction.is_zero_approx():
+		direction = spring_step_air_direction
+	if direction.is_zero_approx():
+		direction = -head.global_basis.z
+		direction.y = 0.0
+		if direction.is_zero_approx():
+			# Looking directly up or down still leaves a horizontal right axis.
+			direction = Vector3.UP.cross(head.global_basis.x)
+	player.velocity = spring_step_velocity(player.velocity, direction.normalized())
+	# A release on the following tick must not replay the pre-redirect jump.
+	is_moving = false
 	if spring_step_air_jump and patch_hand >= 0:
 		# The patch would otherwise reapply its upward push on the next step.
 		patch_hand = -1
 		patch_contact = false
-		is_moving = false
 	clear_spring_step_ceiling()
 
 
