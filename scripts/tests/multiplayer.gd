@@ -134,6 +134,12 @@ func run() -> void:
 	c.online.ttb.step(0,0.01,PackedVector3Array(),{})
 	await create_timer(0.12).timeout
 	assert(h.babies[0].phase==1)
+	c.shields = 1
+	h.online.poses[remote].head.origin = h.babies[0].global_position
+	h.online.check_contacts("0",h.babies[0],&"baby")
+	await create_timer(0.15).timeout
+	assert(c.shields==0 and not c.online.dead)
+	print("Host contact and remote shield consumption passed")
 	var old: int = h.online.rules.assignments["0"].epoch
 	c.online.set_process(false)
 	c.online.wire.peer.disconnect_peer(1)

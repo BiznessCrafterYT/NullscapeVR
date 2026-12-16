@@ -155,7 +155,7 @@ func step(index: int, delta: float, probes: PackedVector3Array, contacts: Dictio
 	var now := Time.get_ticks_msec()
 	if net.wire.is_host():
 		var boundary: bool = b.phase == 0 and b.remaining <= delta and boundaries.get(key,-1) != b.completed_attacks
-		if not a or boundary or not rules.members.has(a.owner):
+		if not a or boundary or not rules.members.has(a.owner) or (a.owner != uid and not rules.members[a.owner].alive):
 			var target: String = a.get("target",uid)
 			if boundary or not rules.members.has(target):
 				var nearest := INF
@@ -181,7 +181,7 @@ func step(index: int, delta: float, probes: PackedVector3Array, contacts: Dictio
 		var old_index: int = b.dash_index
 		var old_start: Vector3 = b.start
 		# Remote owners stop on entering idle. Only the host advances the idle clock.
-		if b.phase != 0 or net.wire.is_host() or b.remaining <= delta+0.02 and boundaries.get(key,-1) != a.epoch:
+		if b.phase != 0 or net.wire.is_host() or boundaries.get(key,-1) != a.epoch:
 			if b.phase == 0 and not net.wire.is_host():
 				boundaries[key] = a.epoch
 				delta = maxf(b.remaining,delta)
@@ -193,7 +193,7 @@ func step(index: int, delta: float, probes: PackedVector3Array, contacts: Dictio
 				a.seq += 1
 				a.state = capture(b)
 				publish(key,event)
-	elif net.wire.is_host() and b.phase == 0 and b.remaining > 0.05:
+	elif net.wire.is_host() and b.phase == 0 and b.completed_attacks > boundaries.get(key,-1):
 		a = rules.assign(key,a.target,a.personal,capture(b))
 		a.owner = uid
 		publish(key,true)
@@ -266,7 +266,7 @@ func mart_step(m,delta: float) -> void:
 	var now := Time.get_ticks_msec()
 	if net.wire.is_host():
 		var due: bool = now >= boundaries.get(key,0) and not m.dancing
-		if not a or not net.rules.members.has(a.owner) or due or m.merged_marts != a.state.merged or m.speed_multiplier != a.state.speed:
+		if not a or not net.rules.members.has(a.owner) or not net.rules.members[a.owner].alive or due or m.merged_marts != a.state.merged or m.speed_multiplier != a.state.speed:
 			var target: String = a.get("target",net.wire.local)
 			if due or target not in net.rules.eligible():
 				var nearest := INF

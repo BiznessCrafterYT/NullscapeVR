@@ -3634,6 +3634,8 @@ func sphere_probe_hits(probes: PackedVector3Array, center: Vector3, radius: floa
 
 func damage_is_lethal(contacts: Dictionary, parts: PackedInt32Array, cause: StringName = &"",
 		use_shield := true, springer: SPRINGER = null) -> bool:
+	if online.dead:
+		return false
 	var by_part := {}
 	for probe in contacts:
 		by_part[parts[probe]] = contacts[probe]
@@ -4838,7 +4840,7 @@ func update_level(delta: float) -> void :
 		geometry.advance_collapse(delta)
 	if greater_owned.has(&"hollow_tiles"):
 		geometry.advance_hollow(delta, infection.infected_material if is_instance_valid(infection) else null)
-	if check_void():
+	if not online.dead and check_void():
 		return
 
 	var probes:= PackedVector3Array([head.global_position])
@@ -4888,7 +4890,11 @@ func update_level(delta: float) -> void :
 		var contacts := {}
 		baby.tantrum_enabled = greater_owned.has(&"tantrum")
 		if online.active() and baby.attack_rng:
-			online.ttb.step(babies.find(baby),delta,probes,contacts)
+			var index := babies.find(baby)
+			online.ttb.step(index,delta,probes,contacts)
+			online.check_contacts(str(index),baby,&"baby")
+			if online.guest() or online.dead:
+				continue
 		else:
 			baby.advance(delta, waist, probes, contacts, babies.size())
 		if damage_is_lethal(contacts, parts, &"baby"):
@@ -5030,6 +5036,10 @@ func update_level(delta: float) -> void :
 					water_gravity_remaining = 15.0
 				mart.water_inside = inside
 				continue
+			if online.active() and mart.has_meta("ttb"):
+				online.check_contacts(mart.get_meta("ttb"),mart,&"mart")
+				if online.guest() or online.dead:
+					continue
 			if damage_is_lethal(sphere_probe_hits(probes, mart.global_position, mart.radius()), parts, &"mart"):
 				end_run(&"mart_death")
 				return
@@ -5097,7 +5107,7 @@ func update_level(delta: float) -> void :
 	for part in parts.slice(body_probes.size()):
 		hand_pickup_bonus.append(2.0 * BONUS_SCALE if hand_panic_remaining[part] > 0.0 else 0.0)
 	var spirit_range := spirit.pickup_bonus(self)
-	if not online.guest():
+	if not online.guest() and not online.dead:
 		geometry.collect_near(body_probes, hand_probes, collection_radius, delta, 0.0 if prisoner else 0.5 * gift_magnet_stacks * BONUS_SCALE,
 		bonus_range * BONUS_SCALE + spirit_range, hand_pickup_bonus, 2.0 * BONUS_SCALE if body_panic_remaining > 0.0 else 0.0, port.spring_step_reach, spirit_range)
 	apply_bell_visuals()
@@ -5116,7 +5126,8 @@ func update_level(delta: float) -> void :
 	if fire_hazards:
 		fire_hazards.advance(delta, waist if not spirit.active and body_panic_remaining <= 0.0 else Vector3.INF,
 			vulnerable_debuff_probes(probes, parts), photosensitivity_mode, spirit.active)
-	try_beacon(waist)
+	if not online.dead:
+		try_beacon(waist)
 
 
 func apply_gong_shockwave(origin: Vector3, bell: Node3D) -> void :

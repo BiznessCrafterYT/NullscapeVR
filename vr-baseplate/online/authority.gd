@@ -1,6 +1,6 @@
 extends RefCounted
 
-const VERSION := 1
+const VERSION := 2
 const VOTE_SECONDS := 12.0
 var host := ""
 var members := {}

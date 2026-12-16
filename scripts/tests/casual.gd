@@ -49,6 +49,9 @@ func run():
 	game.double_jump_purchase_level = 10
 	assert(Prices.CASUAL.size() == 37)
 	for id in Prices.CASUAL:
+		if id == &"shark_tail":
+			assert(game.base_offer(id).is_empty())
+			game.booster_upgrades[&"ninja_belt"] = true
 		game.gift_magnet_stacks = 1
 		if id in [&"radar", &"more_altars"]: game.traversal_upgrades.erase(id)
 		for i in Prices.CASUAL[id].size():

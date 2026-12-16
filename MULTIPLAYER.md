@@ -22,7 +22,7 @@ The default release without configuration supports Solo and LAN. For online buil
 
 The transport associates input with its connection and checks protocol version on every packet. The host applies pickups from peer poses using the game's Gih collision logic. It replicates checkpoints and the stage, economy, level seed, tile warnings, selected equipment, votes and enemy leases. Head and hand poses and continuous enemy updates are sent separately from physics. Pose and lease sanity checks are limited. This is not cheat-proof.
 
-Baby and Voidbound Baby transfer at idle completion. Mart and Water Planet chasers use two-second steering boundaries outside dance, with host-side merges. Other enemy types still use local behavior, with some host position corrections. Client-specific attacks, projectiles, late joins, dynamic spawns, player damage, individual statuses, all Altar side effects, and checkpoint recovery for those systems are incomplete. Spectating and reviving are partial. Migration shows a temporary intermission and retains the current level in memory. It cannot restore a run after every participant leaves. The performance ranking uses rolling FPS and engine timings with a two-second low threshold and four-second recovery. Lobby-owner promotion and connection recovery require live EOS tests.
+Baby and Voidbound Baby transfer at idle completion. Mart and Water Planet chasers use two-second steering boundaries outside dance, with host-side merges. The host checks Baby and Mart contacts against peer probes and sends sequenced hits to the affected device for shield and hand responses. Other enemy types still use local behavior, with some host position corrections. Client-specific attacks, projectiles, late joins, dynamic spawns, player damage, individual statuses, all Altar side effects, and checkpoint recovery for those systems are incomplete. Spectating and reviving are partial. Migration shows a temporary intermission and retains the current level in memory. It cannot restore a run after every participant leaves. The performance ranking uses rolling FPS and engine timings with a two-second low threshold and four-second recovery. Lobby-owner promotion and connection recovery require live EOS tests.
 
 ## Test
 
@@ -31,6 +31,8 @@ Use Godot 4.7.2 from the repository root.
 ~~~sh
 godot --headless --xr-mode off --path vr-baseplate --import
 timeout 45 godot --headless --xr-mode off --path vr-baseplate -s ../scripts/tests/multiplayer.gd
+timeout 45 godot --headless --xr-mode off --path vr-baseplate -s ../scripts/tests/migration.gd
+timeout 45 godot --headless --xr-mode off --path vr-baseplate -s ../scripts/tests/migration.gd -- --vote
 ~~~
 
 Check the log for assertion or script errors as well as exit status. The test runs three local ENet peers in one headless process. It does not exercise real controllers, internet relay, or ARM hardware.

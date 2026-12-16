@@ -72,6 +72,10 @@ func run():
 	for extreme in [true, false]:
 		Rules.extreme = extreme
 		for id in Prices.ROWS:
+			if id == &"shark_tail":
+				game.booster_upgrades.erase(&"ninja_belt")
+				assert(game.base_offer(id).is_empty())
+				game.booster_upgrades[&"ninja_belt"] = true
 			if id == &"shadow_cloak": continue
 			game.gift_magnet_stacks = 1
 			if id == &"radar": game.traversal_upgrades.erase(id)

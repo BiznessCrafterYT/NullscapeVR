@@ -34,6 +34,10 @@ var frame_seq := 0
 var last_sync := 0
 var dead := false
 var promotion_attempted := false
+var hit_sequence := 0
+var last_hit := 0
+var next_contact := {}
+var contact_points := {}
 var saved_motion := Vector3.ZERO
 var reconnect_at := 0
 
@@ -65,6 +69,7 @@ func playing() -> bool:
 
 func changed() -> void:
 	if not active():
+		dead = false
 		promotion_attempted = false
 		if frozen:
 			resume()
@@ -94,6 +99,7 @@ func changed() -> void:
 		if wire.is_host():
 			resume_at = Time.get_ticks_msec()+2500
 			sequence = last_sync
+			hit_sequence = last_snapshot.get("hits",0)
 			for key in rules.assignments:
 				var a: Dictionary = rules.assignments[key]
 				a.owner = wire.local
@@ -132,6 +138,8 @@ func resume() -> void:
 		game.geometry.show()
 		if wire.is_host():
 			game.geometry.remove_meta(&"replica")
+			for id in rules.members:
+				rules.members[id].erase("sample")
 		game.rig.global_position = saved_position
 		game.rig.velocity = saved_motion
 	frozen = false
@@ -149,11 +157,16 @@ func begin() -> void:
 		world_seed = randi()
 		initial = Check.read(game,Check.RUN)
 	rules.vote = {}
+	rules.cooldown = 0.
 	rules.activated.clear()
 	rules.assignments.clear()
 	ttb.reset()
 	targets.clear()
 	dead = false
+	last_hit = 0
+	hit_sequence = 0
+	next_contact.clear()
+	contact_points.clear()
 	hold = -1.
 	for m in rules.members.values():
 		m.alive = true
@@ -247,6 +260,7 @@ func checkpoint() -> void:
 	var mode := "play" if game.in_level else ("start" if game.run_start_pending else "shop")
 	var msg := {op="checkpoint",mode=mode,round=round_id,seq=sequence,run=Check.read(game,Check.RUN),members=rules.members,vote=rules.vote,serial=rules.serial,cooldown=rules.cooldown,activated=rules.activated,host_altars=rules.host_altars}
 	if game.in_level:
+		msg.hits = hit_sequence
 		msg.world = Check.world(game.geometry)
 		msg.initial = initial
 		msg.world_seed = world_seed
@@ -278,6 +292,8 @@ func restore(msg: Dictionary) -> void:
 		game.enter_level()
 		return
 	rules.members = msg.members
+	if rules.members.has(wire.local) and not rules.members[wire.local].alive:
+		dead = true
 	rules.vote = msg.vote
 	rules.serial = msg.serial
 	rules.cooldown = msg.cooldown
@@ -331,11 +347,16 @@ func receive(id: String, m: Dictionary) -> void:
 			ttb.receive(id,m)
 		elif m.op == "merge" and playing() and m.get("round")==round_id and m.get("key") is String and m.key.begins_with("mart/"):
 			ttb.remove_mart(m.key)
+		elif m.op == "contact" and playing() and m.get("round") == round_id and m.get("seq",0) > last_hit and not dead:
+			last_hit = m.seq
+			var parts := PackedInt32Array([-1,-1,-1,0,1])
+			if game.damage_is_lethal(m.hits,parts,m.cause):
+				game.end_run(&"mart_death" if m.cause == &"mart" else &"")
 		elif m.op == "respawn" and m.get("round") == round_id and playing():
 			game.reset_level_spawn()
 			dead = false
 		return
-	if not rules.members.has(id) or m.get("round") != round_id:
+	if frozen or not rules.members.has(id) or m.get("round") != round_id:
 		return
 	# No remote selection/purchase commands exist. All input is attributed to its transport peer.
 	match m.op:
@@ -384,7 +405,7 @@ func collect(id: String) -> void:
 		dirty = true
 
 func knockout(id: String) -> void:
-	if not rules.members[id].alive:
+	if not rules.members.has(id) or not rules.members[id].alive:
 		return
 	dirty = true
 	if game.hope_lives > 0:
@@ -395,6 +416,8 @@ func knockout(id: String) -> void:
 			wire.send(id,{op="respawn",round=round_id})
 	else:
 		rules.members[id].alive = false
+		if id == wire.local:
+			dead = true
 
 func local_death() -> bool:
 	if not playing() or not active():
@@ -538,3 +561,34 @@ func _process(delta: float) -> void:
 		check_time += delta
 		if dirty or check_time >= 0.35:
 			checkpoint()
+
+
+# Validate replicated contact geometry centrally. The target applies the normal
+# shield, Spirit, invulnerability and hand-loss rules exactly once per event.
+func check_contacts(key: String, actor, cause: StringName) -> void:
+	if not wire.is_host():
+		return
+	var a: Dictionary = rules.assignments.get(key,{})
+	if not a:
+		return
+	var now := Time.get_ticks_msec()
+	var start: Vector3 = contact_points.get(key,actor.global_position)
+	contact_points[key] = actor.global_position
+	for id in rules.eligible():
+		if id == wire.local or not poses.has(id) or (a.personal and a.target!=id):
+			continue
+		var pair: String = key+":"+id
+		if now < next_contact.get(pair,0):
+			continue
+		var p: Dictionary = poses[id]
+		var points := PackedVector3Array([p.head.origin,waist(id),p.head.origin-Vector3.UP*p.depth,p.left.origin,p.right.origin])
+		var hits := {}
+		if cause == &"baby":
+			actor.touches(start,actor.global_position,points,hits)
+		else:
+			hits = game.sphere_probe_hits(points,actor.global_position,actor.radius())
+		if not hits:
+			continue
+		next_contact[pair] = now+120
+		hit_sequence += 1
+		wire.send(id,{op="contact",round=round_id,seq=hit_sequence,hits=hits,cause=cause})
