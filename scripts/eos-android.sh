@@ -5,7 +5,10 @@ set -euo pipefail
 project="$1"
 build="$project/android/build"
 mkdir -p "$build"
-unzip -qo "$HOME/.local/share/godot/export_templates/4.7.2.stable/android_source.zip" -d "$build"
+version=4.7.2.stable
+unzip -qo "$HOME/.local/share/godot/export_templates/$version/android_source.zip" -d "$build"
+printf '%s\n' "$version" > "$project/android/.build_version"
+chmod +x "$build/gradlew"
 touch "$project/android/.gdignore"
 mkdir -p "$build/libs" "$build/res/values"
 cp "$project"/addons/epic-online-services-godot/bin/android/*.aar "$build/libs/"
