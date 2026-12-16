@@ -21,6 +21,7 @@ const REACH := 600.0
 const FLASH := 0.1
 const WINDUP := 3.0
 const EXTRA := 1.0
+const DRIFT_SPEED := 1.0
 const VOLLEY_GAP := 2.0
 # Linear emissive RGB from the GLB Eyes material.
 const ORANGE := Color(0.9473015666, 0.0382043086, 0.0)
@@ -31,6 +32,7 @@ var hull := Node3D.new()
 var bounds: AABB
 var marker := MeshInstance3D.new()
 class Row extends MultiMeshInstance3D:
+	var drift := Vector3.ZERO
 	var fire_started := false
 	var previous := {}
 	var struck := {}
@@ -39,6 +41,7 @@ var dimensional_beams := false
 var beams := Row.new()
 var followup: Row
 var aimed: Row
+var supersonic_lasers := false
 var efficient_coolant := false
 var volleys := 1
 var alternate := false
@@ -136,6 +139,13 @@ func warn(row: Row, player: Vector3, look: Vector3, extra: bool) -> void:
 	if row == followup and alternate:
 		# Roll the lane offsets onto world Y, keeping the cylinders horizontal.
 		row.global_basis = row.global_basis * Basis(Vector3.BACK, PI * 0.5)
+	row.drift = Vector3.ZERO
+	if supersonic_lasers:
+		var sideways := axis.cross(Vector3.UP).normalized()
+		if sideways.is_zero_approx():
+			sideways = Vector3.RIGHT
+		var direction := Vector3.UP if row == followup and alternate else sideways
+		row.drift = direction * (DRIFT_SPEED if randf() < 0.5 else -DRIFT_SPEED)
 	row.multimesh.visible_instance_count = count
 	for i in count:
 		var offset := (i - (count - 1) * 0.5) * GAP
@@ -230,6 +240,10 @@ func advance_beams(row: Row, old: float, now: float, frame_end: float, fire_at: 
 		row.global_position = Vector3(player.x, row.global_position.y, player.z)
 	else:
 		row.global_position.y = player.y
+	# Move the shared visual and collision frame only during the warning.
+	var drift_step := row.drift * maxf(0.0, minf(now, fire_at) - old)
+	row.global_position += drift_step
+	var local_step := row.global_basis.transposed() * drift_step
 	var surface := row.material_override as StandardMaterial3D
 	var offset := FIRE.get_length() - 3.80 + now - fire_at
 	if not row.fire_started and offset >= 0.0:
@@ -243,7 +257,8 @@ func advance_beams(row: Row, old: float, now: float, frame_end: float, fire_at: 
 		var point := row.to_local(probes[i])
 		var key := i - 3 if i < 3 else parts[i]
 		if now >= fire_at and old < fire_at + FLASH and not row.struck.has(parts[i]):
-			var start: Vector3 = row.previous.get(key, point)
+			# Express both samples in the final lane position when a frame spans ignition.
+			var start: Vector3 = row.previous.get(key, point + local_step) - local_step
 			var a := start.lerp(point, clampf((fire_at - old) / duration, 0.0, 1.0))
 			var b := start.lerp(point, clampf((now - old) / duration, 0.0, 1.0))
 			if crosses(row, a, b):

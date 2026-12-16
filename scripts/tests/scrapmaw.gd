@@ -35,6 +35,8 @@ func run():
 	assert(game.greater_owned.has(&"dimensional_beams") and not game.greater_pool().any(blueprint))
 	game.greater_owned.clear()
 	game.enemy_counts.scrapmaw = 0
+	var supersonic := func(o): return o.id == &"supersonic_lasers"
+	assert(not game.normal_pool().any(supersonic))
 	var coolant := func(o): return o.id == &"efficient_coolant"
 	assert(not game.normal_pool().any(coolant))
 	game.level_number = 24
@@ -46,6 +48,11 @@ func run():
 	game.record_enemy_selection(&"scrapmaw")
 	assert(game.enemy_counts.scrapmaw == 1)
 	assert(game.normal_pool().any(coolant))
+	assert(game.normal_pool().any(supersonic))
+	game.add_permanent_curse(&"supersonic_lasers")
+	assert(game.normal_stacks.has(&"supersonic_lasers") and not game.normal_pool().any(supersonic))
+	game.remove_permanent_curse(&"supersonic_lasers")
+	assert(game.normal_pool().any(supersonic))
 	game.add_permanent_curse(&"efficient_coolant")
 	assert(game.normal_stacks.has(&"efficient_coolant") and not game.normal_pool().any(coolant))
 	game.remove_permanent_curse(&"efficient_coolant")
@@ -159,6 +166,31 @@ func run():
 					assert(m.advance(1.0,p,look,points,PARTS,false).has(0))
 					m.advance(0.1,p,look,points,PARTS,false)
 			assert(not m.active())
+		m.supersonic_lasers = true
+		m.begin(p)
+		points.fill(p)
+		for i in 4:
+			var fire_at := 6.5 + 2.0 * i
+			m.advance(fire_at - 0.5 - m.elapsed,p,look,points,PARTS,false)
+			var row = m.beams if i % 2 == 0 else m.followup
+			assert(is_equal_approx(row.drift.length(), 1.0))
+			assert(is_equal_approx(absf(row.drift.y), float(i % 2)))
+			assert(row.global_position.is_equal_approx(p + row.drift * 2.5))
+			points[3] = p + row.drift * 7.0
+			points[4] = p + row.drift * 4.0
+			assert(m.advance(0.49,p,look,points,PARTS,false).is_empty())
+			assert(m.advance(0.02,p,look,points,PARTS,false).keys() == [3])
+			m.advance(0.05,p,look,points,PARTS,false)
+			assert(row.global_position.is_equal_approx(p + row.drift * 3.0))
+			points.fill(p)
+			m.advance(0.05,p,look,points,PARTS,false)
+			if Rules.extreme:
+				points[3] = p + m.aimed.drift
+				assert(m.advance(1.0,p,look,points,PARTS,false).keys() == [3])
+				assert(m.aimed.global_position.is_equal_approx(points[3]))
+				points.fill(p)
+				m.advance(0.1,p,look,points,PARTS,false)
+		assert(not m.active())
 		m.queue_free()
 	var spot := Vector3(3,2,1)
 	Mist.red_mist(stage, spot)
