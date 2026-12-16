@@ -21,7 +21,7 @@ const REACH := 600.0
 const FLASH := 0.1
 const WINDUP := 3.0
 const EXTRA := 1.0
-const SECOND_DELAY := 2.0
+const VOLLEY_GAP := 2.0
 # Linear emissive RGB from the GLB Eyes material.
 const ORANGE := Color(0.9473015666, 0.0382043086, 0.0)
 
@@ -37,7 +37,11 @@ class Row extends MultiMeshInstance3D:
 
 var dimensional_beams := false
 var beams := Row.new()
-var vertical: Row
+var followup: Row
+var aimed: Row
+var efficient_coolant := false
+var volleys := 1
+var alternate := false
 var material := StandardMaterial3D.new()
 var landing := Vector3.ZERO
 var heading := Vector3.FORWARD
@@ -105,6 +109,15 @@ func local_sound(clip: AudioStream, anchor: Node3D) -> AudioStreamPlayer3D:
 
 func begin(player: Vector3) -> void:
 	elapsed = 0.0
+	# Freeze the pattern at the horn so expiring temporary curses cannot cancel a visible warning.
+	alternate = dimensional_beams
+	volleys = (2 if alternate else 1) * (2 if efficient_coolant else 1)
+	if volleys > 1 and not followup:
+		followup = Row.new()
+		setup_row(followup, material.duplicate())
+	if Rules.extreme and not aimed:
+		aimed = Row.new()
+		setup_row(aimed, material.duplicate())
 	cooldown = interval()
 	var side := Vector3.FORWARD.rotated(Vector3.UP, randi_range(0, 3) * PI / 2.0)
 	landing = player + side * DISTANCE
@@ -120,7 +133,7 @@ func warn(row: Row, player: Vector3, look: Vector3, extra: bool) -> void:
 	var count := 1 if extra else COUNT
 	var up := Vector3.RIGHT if absf(axis.y) > 0.99 else Vector3.UP
 	row.global_transform = Transform3D(Basis.looking_at(axis, up), player)
-	if row == vertical:
+	if row == followup and alternate:
 		# Roll the lane offsets onto world Y, keeping the cylinders horizontal.
 		row.global_basis = row.global_basis * Basis(Vector3.BACK, PI * 0.5)
 	row.multimesh.visible_instance_count = count
@@ -175,57 +188,45 @@ func advance(delta: float, player: Vector3, look: Vector3, probes: PackedVector3
 		hull.global_position = landing
 		marker.hide()
 		drills = local_sound(DRILLS, hull)
-		warn(beams, player, look, false)
 	if elapsed < departure:
 		for i in probes.size():
 			if bounds.has_point(hull.to_local(probes[i])):
 				hits[i] = Vector3.ZERO
-	if old < departure:
-		advance_beams(beams, old, minf(elapsed, departure), elapsed, arrival + WINDUP, player, probes, parts, hits)
 	if old < departure and elapsed >= departure:
 		if is_instance_valid(drills):
 			drills.queue_free()
 		global_sound(DEPART)
 		local_sound(LEAVE, marker)
-		beams.hide()
-		material.albedo_color = ORANGE.linear_to_srgb()
-		if Rules.extreme:
-			warn(beams, player, look, true)
 	if elapsed >= departure:
 		hull.global_position = landing + heading * DISTANCE * minf(1.0, (elapsed - departure) / DASH)
 		if elapsed >= departure + DASH:
 			hull.hide()
-	if Rules.extreme and elapsed >= departure and old < departure + EXTRA + FLASH:
-		advance_beams(beams, maxf(old, departure), minf(elapsed, departure + EXTRA + FLASH), elapsed,
-			departure + EXTRA, player, probes, parts, hits)
-	var finish := departure + (EXTRA + FLASH if Rules.extreme else DASH)
-	if dimensional_beams:
-		var warning := arrival + SECOND_DELAY
-		var second_fire := warning + WINDUP
-		var second_end := second_fire + FLASH
+	# A three-second warning overlaps the previous volley. Two reusable
+	# rows suffice because each row is free again before its fourth second.
+	for i in volleys:
+		var warning := arrival + i * VOLLEY_GAP
+		var fire_at := warning + WINDUP
+		var end := fire_at + FLASH
+		var row := beams if i % 2 == 0 else followup
 		if old < warning and elapsed >= warning:
-			if not vertical:
-				vertical = Row.new()
-				setup_row(vertical, material.duplicate())
-			warn(vertical, player, look, false)
-		if elapsed >= warning and old < second_end:
-			advance_beams(vertical, maxf(old, warning), minf(elapsed, second_end), elapsed,
-				second_fire, player, probes, parts, hits)
-		finish = second_end
+			warn(row, player, look, false)
+		if elapsed >= warning and old < end:
+			advance_beams(row, maxf(old, warning), minf(elapsed, end), elapsed,
+				fire_at, player, probes, parts, hits)
 		if Rules.extreme:
-			finish += EXTRA + FLASH
-			if old < second_end and elapsed >= second_end:
-				warn(beams, player, look, true)
-			if elapsed >= second_end:
-				advance_beams(beams, maxf(old, second_end), minf(elapsed, finish), elapsed,
-					second_end + EXTRA, player, probes, parts, hits)
+			if old < end and elapsed >= end:
+				warn(aimed, player, look, true)
+			if elapsed >= end and old < end + EXTRA + FLASH:
+				advance_beams(aimed, maxf(old, end), minf(elapsed, end + EXTRA + FLASH), elapsed,
+					end + EXTRA, player, probes, parts, hits)
+	var finish := maxf(departure + DASH, departure + (volleys - 1) * VOLLEY_GAP + (EXTRA + FLASH if Rules.extreme else 0.0))
 	if elapsed >= finish:
 		elapsed = -1.0
 	return hits
 
 func advance_beams(row: Row, old: float, now: float, frame_end: float, fire_at: float, player: Vector3,
 		probes: PackedVector3Array, parts: PackedInt32Array, hits: Dictionary) -> void:
-	if row == vertical:
+	if row == followup and alternate:
 		row.global_position = Vector3(player.x, row.global_position.y, player.z)
 	else:
 		row.global_position.y = player.y

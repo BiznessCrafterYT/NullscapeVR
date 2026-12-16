@@ -23,6 +23,7 @@ const HOARDING_ENEMIES := [&"bell", &"flesh", &"telefragger", &"husk", &"operato
 const HOARDING_STACKS := [&"bigger_trihs", &"jackpot", &"volatile_implosions", &"big_baby",
 	&"baby_steps", &"bigger_blast", &"bigger_marts", &"bloodier_meat", &"horse_skipping", &"leo"]
 const ENEMY_CURSES := {
+	&"scrapmaw": [&"efficient_coolant"],
 	&"bell": [&"more_ringing", &"concussion", &"mighty_gong", &"concussive_blast", &"resonating_shockwaves", &"alluring_arrangement"],
 	&"flesh": [&"bloodier_meat", &"airborne_flesh"],
 	&"telefragger": [&"ambush", &"accurate_telefragger"],
@@ -1038,7 +1039,7 @@ func intermission_stages() -> Array[Dictionary]:
 			stages.append({"kind": &"enemy", "title": "Choose Enemy", "pool": enemies})
 	if medal_curses.pending:
 		var medal_offers: Array[Dictionary] = []
-		for offer in normal_pool():
+		for offer in normal_pool(false, true):
 			if MEDAL_CURSES.VALUES.has(offer.id):
 				var label: String = offer.get("detail", "")
 				offer.detail = "%s%s+%d Golden Gihs · %d levels" % [label, "\n" if not label.is_empty() else "",
@@ -1051,7 +1052,7 @@ func intermission_stages() -> Array[Dictionary]:
 			]})
 			stages.append({"kind": &"medal_curse", "title": "Choose Medal Curse", "pool": medal_offers})
 	if curse_shop:
-		var curses := normal_pool()
+		var curses := normal_pool(false, true)
 		if not curses.is_empty():
 			stages.append({"kind": &"curse", "title": "Choose Curse", "pool": curses})
 	if PERFECTION.has_regular_upgrade_shop(level_number) or level_number == perfection_discount_level:
@@ -1385,8 +1386,13 @@ func chaos_pool(wished: bool) -> Array[Dictionary]:
 	return pool
 
 
-func normal_pool(chaos := false) -> Array[Dictionary]:
+func normal_pool(chaos := false, defer_scrapmaw := false) -> Array[Dictionary]:
 	var curses: Array[Dictionary] = []
+	if not normal_stacks.has(&"efficient_coolant") and (enemy_counts[&"scrapmaw"] > 0 or defer_scrapmaw):
+		curses.append({"id": &"efficient_coolant", "title": "Blueprint: Efficient Coolant",
+			"requires_enemy": &"scrapmaw", "requires_permanent": true,
+			"detail": "Scrapmaw leaves after the first volley. The beam pattern repeats with 2s between volleys.",
+			"icon": preload("res://scrapmaw/EfficientCoolant.png")})
 	if not more_ringing:
 		curses.append({"id": &"more_ringing", "title": "More Ringing", 
 			"detail": "Enemies ring Bell · 25% shorter cooldown", 
@@ -2084,7 +2090,7 @@ func apply_curse(curse: StringName) -> void:
 	if curse in [&"run", &"barotrauma", &"minefield", &"concussive_blast", &"seahorse",
 		&"jumping_instruments", &"resonating_shockwaves", &"alluring_arrangement", &"encore",
 		&"leo", &"sagittarius", &"lost_embers", &"scorched_earth", &"incendiary_shrapnel", &"magic_missile",
-		&"camouflage", &"ambush", &"accurate_telefragger", &"beacon_mart"]:
+		&"camouflage", &"ambush", &"accurate_telefragger", &"beacon_mart", &"efficient_coolant"]:
 		normal_stacks[curse] = mini(normal_stacks.get(curse, 0) + 1, curse_stack_cap(curse, 2 if curse == &"minefield" else 1))
 		return
 	if curse in [&"fragile_gihs", &"lap_two"]:
@@ -4804,6 +4810,7 @@ func update_level(delta: float) -> void :
 			return
 	var hold_attacks := event_delay > 0.0 and level_events.has(&"maw_attack")
 	if is_instance_valid(scrapmaw):
+		scrapmaw.efficient_coolant = normal_stacks.has(&"efficient_coolant")
 		scrapmaw.dimensional_beams = greater_owned.has(&"dimensional_beams")
 		var hits := scrapmaw.advance(delta, waist, -head.global_basis.z, probes, parts, scrapmaw_blocked())
 		if damage_is_lethal(hits, parts, &"scrapmaw"):

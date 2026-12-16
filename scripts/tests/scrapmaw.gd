@@ -35,6 +35,8 @@ func run():
 	assert(game.greater_owned.has(&"dimensional_beams") and not game.greater_pool().any(blueprint))
 	game.greater_owned.clear()
 	game.enemy_counts.scrapmaw = 0
+	var coolant := func(o): return o.id == &"efficient_coolant"
+	assert(not game.normal_pool().any(coolant))
 	game.level_number = 24
 	assert(not game.available_enemies(true,true,true).any(func(o): return o.id == &"scrapmaw"))
 	assert(not game.encounter_can_spawn(&"scrapmaw", true))
@@ -43,6 +45,11 @@ func run():
 	game.record_enemy_selection(&"scrapmaw")
 	game.record_enemy_selection(&"scrapmaw")
 	assert(game.enemy_counts.scrapmaw == 1)
+	assert(game.normal_pool().any(coolant))
+	game.add_permanent_curse(&"efficient_coolant")
+	assert(game.normal_stacks.has(&"efficient_coolant") and not game.normal_pool().any(coolant))
+	game.remove_permanent_curse(&"efficient_coolant")
+	assert(game.normal_pool().any(coolant))
 	assert(not game.available_enemies(true).any(func(o): return o.id == &"scrapmaw"))
 	var stage := Node3D.new()
 	root.add_child(stage)
@@ -94,10 +101,10 @@ func run():
 		assert(m.advance(0.02,p,look,points,PARTS,false).keys() == [3])
 		assert(m.advance(0.08,p,look,points,PARTS,false).is_empty())
 		m.advance(0.02,p,look,points,PARTS,false)
-		assert(m.beams.visible == Rules.extreme)
+		assert(not m.beams.visible and is_instance_valid(m.aimed) == Rules.extreme)
 		if Rules.extreme:
-			assert(m.beams.multimesh.visible_instance_count == 1)
-			assert((-m.beams.global_basis.z).is_equal_approx(look))
+			assert(m.aimed.multimesh.visible_instance_count == 1)
+			assert((-m.aimed.global_basis.z).is_equal_approx(look))
 			assert(m.advance(0.98,p,look,points,PARTS,false).is_empty())
 			assert(m.advance(0.02,p,look,points,PARTS,false).has(0))
 		m.advance(0.51,p,look,points,PARTS,false)
@@ -106,28 +113,51 @@ func run():
 		m.begin(p)
 		points.fill(p)
 		m.advance(5.51,p,look,points,PARTS,false)
-		assert(m.vertical.visible and m.vertical.multimesh.visible_instance_count == 50)
-		assert(m.vertical.global_basis.x.is_equal_approx(Vector3.UP))
-		assert(is_zero_approx(m.vertical.global_basis.z.y))
+		assert(m.followup.visible and m.followup.multimesh.visible_instance_count == 50)
+		assert(m.followup.global_basis.x.is_equal_approx(Vector3.UP))
+		assert(is_zero_approx(m.followup.global_basis.z.y))
 		var center := p
 		m.advance(1.0,p,look,points,PARTS,false)
-		assert(m.beams.visible and m.vertical.visible)
-		assert(m.beams.material_override.albedo_color != m.vertical.material_override.albedo_color)
+		assert(m.beams.visible and m.followup.visible)
+		assert(m.beams.material_override.albedo_color != m.followup.material_override.albedo_color)
 		m.advance(1.3,p,look,points,PARTS,false)
 		assert(m.active() and not m.beams.visible)
 		p += Vector3(50,4,75)
 		points.fill(p)
 		points[3].y = center.y
 		assert(m.advance(0.68,p,look,points,PARTS,false).is_empty())
-		assert(m.vertical.global_position.is_equal_approx(Vector3(p.x,center.y,p.z)))
+		assert(m.followup.global_position.is_equal_approx(Vector3(p.x,center.y,p.z)))
 		var hits = m.advance(0.02,p,look,points,PARTS,false)
 		assert(hits.has(0) and not hits.has(3))
 		m.advance(0.1,p,look,points,PARTS,false)
-		assert(not m.vertical.visible and m.active() == Rules.extreme)
+		assert(not m.followup.visible and m.active() == Rules.extreme)
 		if Rules.extreme:
-			assert(m.beams.visible and m.beams.multimesh.visible_instance_count == 1)
+			assert(m.aimed.visible and m.aimed.multimesh.visible_instance_count == 1)
 			assert(m.advance(1.0,p,look,points,PARTS,false).has(0))
 			m.advance(0.2,p,look,points,PARTS,false)
+			assert(not m.active())
+		m.efficient_coolant = true
+		for combined in [false, true]:
+			m.dimensional_beams = combined
+			m.begin(p)
+			points.fill(p)
+			var count := 4 if combined else 2
+			for i in count:
+				var fire_at := 6.5 + 2.0 * i
+				m.advance(fire_at - 0.05 - m.elapsed,p,look,points,PARTS,false)
+				var row = m.beams if i % 2 == 0 else m.followup
+				assert(row.visible and m.hull.visible == (i == 0))
+				assert(row.global_basis.x.is_equal_approx(Vector3.UP) == (combined and i % 2 == 1))
+				points[3] = p + row.global_basis.x * 4.0
+				assert(m.advance(0.04,p,look,points,PARTS,false).is_empty())
+				assert(m.advance(0.02,p,look,points,PARTS,false).has(3))
+				points.fill(p)
+				m.advance(0.1,p,look,points,PARTS,false)
+				assert(not row.visible)
+				if Rules.extreme:
+					assert(m.aimed.visible)
+					assert(m.advance(1.0,p,look,points,PARTS,false).has(0))
+					m.advance(0.1,p,look,points,PARTS,false)
 			assert(not m.active())
 		m.queue_free()
 	var spot := Vector3(3,2,1)
