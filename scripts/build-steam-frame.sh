@@ -15,9 +15,16 @@ out="$bundle/slot-a"
 mkdir -p "$out" "$stage/game" "$root/dist"
 # Stage separately so generating this build never changes Quest version fields.
 tar -C "$root/vr-baseplate" --exclude=.godot --exclude=android-updater -cf - . | tar -C "$stage/game" -xf -
+if [[ -n "${NULLSCAPE_EOS_OVERLAY:-}" ]]; then
+    cp -a "$NULLSCAPE_EOS_OVERLAY/." "$stage/game/"
+    test -s "$stage/game/online/eos_bridge.gd"
+fi
 sed -i -e 's/^config\/name=.*/config\/name="NullscapeVR"/' \
   -e "s/^config\\/version=.*/config\\/version=\\\"$version-frame\\\"/" "$stage/game/project.godot"
 "$editor" --headless --xr-mode off --path "$stage/game" --import
+if [[ -n "${NULLSCAPE_EOS_OVERLAY:-}" ]]; then
+    timeout 45 "$editor" --headless --xr-mode off --path "$stage/game" -s "$root/scripts/tests/eos_export.gd"
+fi
 "$editor" --headless --xr-mode off --path "$stage/game" --export-release "Steam Frame" "$out/NullscapeVR.arm64"
 chmod +x "$out/NullscapeVR.arm64"
 LC_ALL=C readelf -h "$out/NullscapeVR.arm64" | grep -E 'Machine: +AArch64'

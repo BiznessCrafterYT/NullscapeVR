@@ -5,11 +5,13 @@ import json
 import os
 from pathlib import Path
 import re
+import tempfile
+import shutil
 import urllib.request
 import zipfile
 
-ROOT = Path("vr-baseplate")
-ADDON = ROOT / "addons/epic-online-services-godot"
+SOURCE = Path("vr-baseplate")
+ADDON = "addons/epic-online-services-godot"
 SHA = "0b7a2819676b1a3db5fe3e3be19a30dafaf7379d"
 ASSETS = {
     "linux": "dd27d379e4c098701da100def979637f38e80de23c74e061a45309a3481dd4fa",
@@ -17,7 +19,7 @@ ASSETS = {
 }
 
 
-def install(platform, digest):
+def install(root, platform, digest):
     url = ("https://github.com/3ddelano/epic-online-services-godot/releases/download/"
            f"3.0.0/epic-online-services-godot-{platform}-{SHA}.zip")
     data = urllib.request.urlopen(url, timeout=120).read()
@@ -31,7 +33,7 @@ def install(platform, digest):
             relative = entry[len(prefix):]
             if platform == "android" and not relative.startswith("bin/android/"):
                 continue
-            path = ADDON / relative
+            path = root / ADDON / relative
             path.parent.mkdir(exist_ok=True, parents=True)
             path.write_bytes(archive.read(entry))
 
@@ -57,27 +59,38 @@ def main():
         elif not re.fullmatch(r"[a-zA-Z0-9_.~-]+", value):
             raise ValueError(f"Invalid EOS field {key}")
         config[key] = value
+    # Only these generated files overlay the clean, versioned sources.
+    root = Path(tempfile.mkdtemp(prefix="nullscape-eos-", dir=os.environ["RUNNER_TEMP"]))
+    (root / "online").mkdir()
+    for filename in ["project.godot", "export_presets.cfg", "quest-manifest.xml"]:
+        shutil.copyfile(SOURCE / filename, root / filename)
     for platform, digest in ASSETS.items():
-        install(platform, digest)
-    plugin = (ADDON / "plugin.gd").read_text()
-    with (ROOT / "project.godot").open("a") as project:
+        install(root, platform, digest)
+    plugin = (root / ADDON / "plugin.gd").read_text()
+    with (root / "project.godot").open("a") as project:
         print("\n[autoload]", file=project)
         for name, path in re.findall(r'add_autoload_singleton\("([^"]+)", "([^"]+)"\)', plugin):
             print(f'{name}="*{path}"', file=project)
         print("\n[eosg]", file=project)
         for k in keys:
             print(f"credentials/{k}={json.dumps(config[k])}", file=project)
-    (ROOT / "online/eos_bridge.gd").write_text(Path("scripts/eos_bridge.gd.in").read_text())
+    (root / "online/eos_bridge.gd").write_text(Path("scripts/eos_bridge.gd.in").read_text())
     # The SDK's JNI bootstrap and dependencies require a Gradle template.
-    presets = ROOT / "export_presets.cfg"
+    presets = root / "export_presets.cfg"
     presets.write_text(presets.read_text().replace("use_gradle_build=false", "use_gradle_build=true"))
-    manifest = ROOT / "quest-manifest.xml"
+    manifest = root / "quest-manifest.xml"
     manifest.write_text(manifest.read_text().replace("<uses-sdk", """
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
     <uses-sdk""").replace("<receiver", """<meta-data android:name="org.godotengine.plugin.v2.EOSG"
             android:value="com.godot.game.EOSGAndroidPlugin" />
         <receiver"""))
+
+
+    if "org.godotengine.plugin.v2.EOSG" not in manifest.read_text() or "use_gradle_build=true" not in presets.read_text():
+        raise ValueError("Quest EOS bootstrap missing")
+    with open(os.environ["GITHUB_ENV"], "a") as env:
+        print(f"NULLSCAPE_EOS_OVERLAY={root}", file=env)
 
 
 if __name__ == "__main__":

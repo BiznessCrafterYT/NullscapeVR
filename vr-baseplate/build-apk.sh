@@ -12,6 +12,15 @@ loader_digest=8495a9cb5f792d53effbee25825557227dee2192f15455fbd2214037d0d3b97c
 stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 
+scripts_dir="$project_dir/../scripts"
+if [[ -n "${NULLSCAPE_EOS_OVERLAY:-}" ]]; then
+    mkdir "$stage/game"
+    tar -C "$project_dir" --exclude=.godot --exclude=android/build -cf - . | tar -C "$stage/game" -xf -
+    project_dir="$stage/game"
+    cp -a "$NULLSCAPE_EOS_OVERLAY/." "$project_dir/"
+    test -s "$project_dir/online/eos_bridge.gd"
+fi
+
 if [[ ! -f "$debug_key" ]]; then
     echo "Existing NullscapeVR signing key required (VR_DEBUG_KEYSTORE)." >&2
     exit 1
@@ -55,7 +64,8 @@ jar cf "$stage/updater.jar" -C "$stage/updater-classes" .
 "$godot_bin" --headless --xr-mode off --path "$project_dir" --editor --import --quit
 "$godot_bin" --headless --xr-mode off --path "$project_dir" --quit-after 8
 if [[ -f "$project_dir/online/eos_bridge.gd" ]]; then
-    bash "$project_dir/../scripts/eos-android.sh" "$project_dir"
+    timeout 45 "$godot_bin" --headless --xr-mode off --path "$project_dir" -s "$scripts_dir/tests/eos_export.gd"
+    bash "$scripts_dir/eos-android.sh" "$project_dir"
 fi
 "$godot_bin" --headless --xr-mode off --path "$project_dir" --export-debug Quest "$stage/game.apk"
 if [[ -f "$project_dir/online/eos_bridge.gd" ]]; then
