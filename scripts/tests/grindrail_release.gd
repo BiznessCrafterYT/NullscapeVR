@@ -49,16 +49,31 @@ func run() -> void:
 	assert(not rails.riding and rails.active_hand == -1)
 	var launch: Vector3 = game.rig.velocity
 	assert(is_equal_approx(launch.x, speed) and launch.y > 0.0)
-	for i in 90:
-		if i > 0:
-			game.port.gravity_scale = 1.0
-			assert(not game.step_grindrails(DT))
-		game.port.step(DT)
-		assert(game.rig.velocity.is_equal_approx(launch))
-	game.port.gravity_scale = 1.0
+	# Normal gravity acts immediately while rail momentum carries forward.
+	game.port.step(DT)
+	assert(is_equal_approx(game.rig.velocity.y, launch.y - 9.8 * DT))
+	assert(is_equal_approx(game.rig.velocity.x, speed))
 	assert(not game.step_grindrails(DT))
 	game.port.step(DT)
-	assert(game.rig.velocity.y < launch.y)
+	# A fresh grip while still overlapping bypasses the automatic delay.
+	assert(rails.auto_grab_delay > 0.9)
+	game.port.air_jumps = 1
+	tracker.set_input(&"grip", 1.0)
+	assert(game.step_grindrails(DT))
+	assert(rails.jump_gripped and rails.active_hand == 0 and rails.auto_grab_delay == 0.0)
+	assert(game.port.air_jumps == 1)
+	tracker.set_input(&"grip", 0.0)
+	assert(not game.step_grindrails(DT))
+	game.port.step(DT)
+	# Keep the hand in reach and check automatic attachment at one second.
+	game.rig.global_position += center - game.port.left_hand.global_position
+	for i in 89:
+		assert(not game.step_grindrails(DT))
+	assert(game.step_grindrails(DT))
+	assert(not rails.jump_gripped)
+	rails.detach()
+	game.rig.global_position += Vector3.UP
+	assert(not game.step_grindrails(DT))
 	# A held grip on entry also arms release, including reverse travel.
 	game.rig.global_position += center - game.port.left_hand.global_position
 	game.rig.velocity = Vector3.LEFT * 4.0

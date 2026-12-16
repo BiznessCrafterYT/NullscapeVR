@@ -4400,24 +4400,16 @@ func step_grindrails(delta: float) -> bool:
 					rig.velocity += grindrails.release_impulse()
 			grindrails.detach(released and can_ride)
 			port.hand_release_time = 0.10
-			if not released or not can_ride:
-				return false
-	if grindrails.launch_remaining > 0.0:
-		# Keep normal collision and input processing. Only suspend gravity
-		# for the portion of this physics tick within the launch window.
-		if (rig.is_on_floor() and grindrails.launch_remaining < 1.0) or port.bonked:
-			grindrails.launch_remaining = 0.0
-		else:
-			var coast := minf(delta, grindrails.launch_remaining)
-			grindrails.launch_remaining = maxf(0.0, grindrails.launch_remaining - coast)
-			if is_zero_approx(grindrails.launch_remaining):
-				grindrails.launch_remaining = 0.0
-			port.gravity_scale *= 1.0 - coast / delta
 			return false
+	grindrails.auto_grab_delay = maxf(0.0, grindrails.auto_grab_delay - delta)
 	if not grindrails.riding and medal_allows_grip_traversal() and not port.bonked:
 		for i in hands.size():
 			var target: Node3D = port.left_hand if i == 0 else port.right_hand
-			if hand_visuals[i].visible and not is_instance_valid(port.tria_anchors[i]) and not is_instance_valid(port.springer_anchors[i]) and not grindrails.regrab_blocked[i] and grindrails.try_grab(i, target.global_position, rig.velocity):
+			if not hand_visuals[i].visible or is_instance_valid(port.tria_anchors[i]) or is_instance_valid(port.springer_anchors[i]):
+				continue
+			# Check the edge before port.step consumes it as a possible air jump.
+			var grab_pressed: bool = not port.grip_held[i] and hands[i].get_float(&"grip") >= 0.65
+			if grindrails.try_grab(i, target.global_position, rig.velocity, grab_pressed):
 				port.is_moving = false
 				port.patch_hand = -1
 				port.charge_button = 0
