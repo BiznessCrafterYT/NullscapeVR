@@ -459,7 +459,7 @@ var gih_wrist:= Label3D.new()
 
 
 func _ready() -> void :
-	if OS.has_feature("android"):
+	if OS.has_feature("android") or OS.has_feature("steam_frame"):
 		load_player_settings()
 	apply_jump_upgrades()
 	port.air_jump_used.connect(on_air_jump_used)
@@ -558,7 +558,8 @@ func _ready() -> void :
 	make_intermission(true)
 	head.add_child(update_prompt)
 	if not desktop_preview:
-		update_prompt.check(str(ProjectSettings.get_setting("application/config/version")))
+		if OS.has_feature("android"):
+			update_prompt.check(str(ProjectSettings.get_setting("application/config/version")))
 		menu_panel.text = "Reach both hands straight up\nand hold them there briefly."
 		menu_panel.show()
 
