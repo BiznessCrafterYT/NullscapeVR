@@ -14,6 +14,24 @@ func run() -> void:
 	game.port = Rig.new()
 	game.base_jump_multiplier = 2.0
 	game.base_max_jump_speed = 10.0
+	# Shop prerequisites use ownership even for upgrades disabled by Prisoner.
+	for player_class in Game.MENU_CLASSES:
+		game.selected_class = player_class
+		game.level_number = 15
+		assert(game.upgrade_offer(&"shark_tail").is_empty())
+		game.grant_upgrade(&"ninja_belt")
+		game.level_number = 14
+		assert(game.upgrade_offer(&"shark_tail").is_empty())
+		game.level_number = 15
+		assert(game.upgrade_offer(&"shark_tail").cost == 1000)
+		Game.MODPACKS.casual = true
+		assert(game.upgrade_offer(&"shark_tail").cost == 650)
+		Game.MODPACKS.casual = false
+		Game.MODPACKS.extreme = true
+		assert(game.upgrade_offer(&"shark_tail").cost == 1200)
+		Game.MODPACKS.extreme = false
+		game.debug_edit_upgrade(&"ninja_belt", -1)
+		assert(game.upgrade_offer(&"shark_tail").is_empty())
 	game.level_number = 35
 	game.selected_class = "Prisoner"
 	game.apply_jump_upgrades()

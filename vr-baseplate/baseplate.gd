@@ -1592,6 +1592,8 @@ func eligible_upgrade(id: StringName, ignore_requirements: bool) -> Dictionary:
 	if BOOSTER_UPGRADES.has(id):
 		if id in FLIGHT_UPGRADES and level_number < BOOSTER_UPGRADES[id].level:
 			return {}
+		if not ignore_requirements and id == &"shark_tail" and not booster_upgrades.has(&"ninja_belt"):
+			return {}
 		if not ignore_requirements and id == &"enhancing_thew" and not (booster_upgrades.has(&"ninja_belt") and booster_upgrades.has(&"matrix_tetrahedron")):
 			return {}
 		if not ignore_requirements and id == &"pocket_bell" and (double_jump_purchase_level < 0 or double_jump_purchase_level >= level_number):
