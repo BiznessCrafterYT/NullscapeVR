@@ -407,9 +407,9 @@ var generated_route_tile_count := 0
 var paycheck_stacks:= 1
 var business_stacks:= 0
 const MOVEMENT_UPGRADES:= {
-	&"weight_band": {"title": "Weight Band", "cost": 80, "cap": 3, "level": 1, "bonus": 10}, 
-	&"adrenaline": {"title": "Adrenaline", "cost": 50, "cap": 1, "level": 1, "bonus": 20}, 
-	&"tough_glove": {"title": "Tough Glove", "cost": 1250, "cap": 1, "level": 15, "bonus": 50}, 
+	&"weight_band": {"title": "Weight Band", "cost": 80, "cap": 3, "level": 1, "bonus": 5},
+	&"adrenaline": {"title": "Adrenaline", "cost": 50, "cap": 1, "level": 1, "bonus": 10},
+	&"tough_glove": {"title": "Tough Glove", "cost": 1250, "cap": 1, "level": 15, "bonus": 25},
 }
 var movement_upgrade_stacks: Dictionary = {}
 var gift_magnet_stacks:= 0
