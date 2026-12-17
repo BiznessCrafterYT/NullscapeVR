@@ -1,9 +1,9 @@
 extends RefCounted
 
 const DETAILS := {
-	&"ninja_belt": "A relocates your statue every 30s · 70s stamina · drain doubles every 100m",
+	&"ninja_belt": "A relocates your statue every 30s · 30s stamina · drain doubles every 50m",
 	&"shark_tail": "Enter Spirit form in midair",
-	&"miniature_hourglass": "Freeze your statue · halve relocation cooldown · drain doubles every 150m",
+	&"miniature_hourglass": "Freeze your statue · halve relocation cooldown · drain doubles every 75m",
 	&"enhancing_thew": "Fling: Y drops straight down, A keeps speed · hold for stronger gravity",
 	&"shield": "Blocks a hit in your body only · Spirit has its own shield",
 }
@@ -202,8 +202,8 @@ func recharge(delta: float) -> void:
 
 
 static func drain_rate(distance: float, belt: bool, hourglass: bool) -> float:
-	var interval := 150.0 if hourglass else (100.0 if belt else 80.0)
-	return pow(2.0, distance / interval) / (70.0 if belt else 60.0)
+	var interval := 75.0 if hourglass else (50.0 if belt else 40.0)
+	return pow(2.0, distance / interval) / (20.0 + (10.0 if belt else 0.0))
 
 
 func advance(game, delta: float, ability: bool, alt: bool, tail: bool, alt_held: bool, tail_held: bool) -> bool:

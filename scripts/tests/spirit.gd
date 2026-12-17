@@ -12,10 +12,12 @@ func _initialize() -> void:
 
 
 func run() -> void:
-	assert(is_equal_approx(Spirit.drain_rate(0, false, false), 1.0 / 60.0))
-	assert(is_equal_approx(Spirit.drain_rate(160, false, false), 4.0 / 60.0))
-	assert(is_equal_approx(Spirit.drain_rate(100, true, false), 2.0 / 70.0))
-	assert(is_equal_approx(Spirit.drain_rate(150, true, true), 2.0 / 70.0))
+	assert(is_equal_approx(Spirit.drain_rate(0, false, false), 1.0 / 20.0))
+	assert(is_equal_approx(Spirit.drain_rate(80, false, false), 4.0 / 20.0))
+	assert(is_equal_approx(Spirit.drain_rate(50, true, false), 2.0 / 30.0))
+	assert(is_equal_approx(Spirit.drain_rate(75, true, true), 2.0 / 30.0))
+	assert(is_equal_approx(Spirit.drain_rate(40, false, false), 2.0 / 20.0))
+	assert(is_equal_approx(Spirit.drain_rate(75, false, true), 2.0 / 20.0))
 	assert(Spirit.fling_vector(Vector3(3,-4,0), Vector3.FORWARD).is_equal_approx(Vector3.RIGHT * 5))
 	assert(Spirit.fling_vector(Vector3.DOWN, Vector3.LEFT) == Vector3.LEFT)
 	var game = preload("res://baseplate.tscn").instantiate()
