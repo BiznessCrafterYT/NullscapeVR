@@ -5506,7 +5506,7 @@ func update_movement_bars() -> void:
 	flight_bar.visible = port.flight_capacity > 0.0 and hand_visuals[1].visible
 	if not flight_bar.visible:
 		return
-	flight_bar.transform = Transform3D(orientation, outward * (0.13 if capacity > 0 else 0.105))
+	flight_bar.transform = Transform3D(orientation.scaled(Vector3.ONE * 0.8), outward * 0.13)
 	# Use both slots as the scale even when only one wing is equipped.
 	var full_time := FLIGHT_SECONDS_PER_WING * FLIGHT_UPGRADES.size()
 	var remaining := clampf(port.flight_remaining, 0.0, port.flight_capacity)
