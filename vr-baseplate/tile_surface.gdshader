@@ -1,5 +1,7 @@
 shader_type spatial;
 
+// #FAFDFE in sRGB. Godot converts source colors for the active renderer.
+uniform vec4 tile_white : source_color = vec4(0.980392157, 0.992156863, 0.996078431, 1.0);
 uniform bool fleshed = false;
 uniform sampler2D flesh_texture : source_color, repeat_enable, filter_linear_mipmap;
 uniform float whitening = 0.0;
@@ -35,10 +37,10 @@ void fragment() {
 	float edges = max(1.0 - smoothstep(0.0, footprint.x, abs(fract(square.x + 0.5) - 0.5)),
 		1.0 - smoothstep(0.0, footprint.y, abs(fract(square.y + 0.5) - 0.5)));
 	float blend = max(edges, smoothstep(0.25, 1.0, max(footprint.x, footprint.y)));
-	ALBEDO = vec3(mix(mix(1.0, mix(checker, 0.5, blend), top), 1.0, whitening));
+	ALBEDO = tile_white.rgb * mix(mix(1.0, mix(checker, 0.5, blend), top), 1.0, whitening);
 	if (icy) {
 		vec3 blue = mix(vec3(0.24, 0.62, 0.89), vec3(0.68, 0.89, 1.0), mix(checker, 0.5, blend));
-		ALBEDO = mix(mix(vec3(0.42, 0.72, 0.92), blue, top), vec3(1.0), whitening);
+		ALBEDO = mix(mix(vec3(0.42, 0.72, 0.92), blue, top), tile_white.rgb, whitening);
 	}
 	if (fleshed) {
 		vec3 n = abs(normalize(cross(dFdx(tile_position), dFdy(tile_position))));
@@ -46,7 +48,7 @@ void fragment() {
 		ALBEDO = texture(flesh_texture, plane / 1.3716).rgb;
 	}
 	if (fanny_pack_tint.a > 0.0) {
-		ALBEDO = mix(fanny_pack_tint.rgb, vec3(1.0), whitening);
+		ALBEDO = mix(fanny_pack_tint.rgb, tile_white.rgb, whitening);
 	}
 	if (breaking_age >= 0.0) {
 		vec3 n = abs(normalize(cross(dFdx(tile_position), dFdy(tile_position))));
@@ -65,6 +67,6 @@ void fragment() {
 		float unlit_mask = max(black_outline, white_tile);
 		ALBEDO *= 1.0 - unlit_mask;
 		SPECULAR = 0.5 * (1.0 - unlit_mask);
-		EMISSION = vec3(mix(white_tile, white_line, black_outline));
+		EMISSION = tile_white.rgb * mix(white_tile, white_line, black_outline);
 	}
 }

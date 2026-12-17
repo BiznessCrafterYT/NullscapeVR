@@ -1911,6 +1911,7 @@ func collapse_tile(tile: Node3D) -> void:
 	passage_tiles.erase(tile)
 	fanny_pack_tiles.erase(tile)
 	var fade := StandardMaterial3D.new()
+	fade.albedo_color = Color("#FAFDFE")
 	fade.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	fade.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	var bounds := AABB()
@@ -1950,7 +1951,7 @@ func collapse_tile(tile: Node3D) -> void:
 		var expanded := original.scaled_local(Vector3.ONE * growth)
 		expanded.origin += original.basis * (pivot * (1.0 - growth))
 		tile.transform = expanded
-		fade.albedo_color = Color(1.0, 1.0, 1.0, 1.0 - progress)
+		fade.albedo_color.a = 1.0 - progress
 	, 0.0, 1.0, COLLAPSE_FADE_SECONDS)
 	tween.tween_callback(tile.queue_free)
 
