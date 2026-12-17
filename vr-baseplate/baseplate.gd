@@ -306,6 +306,7 @@ var cleanse_cooldown:= 0.0
 const CLEANSE_COOLDOWN:= 30.0
 const HOURGLASS_CLEANSE_COOLDOWN:= 15.0
 var double_jump_purchase_level:= -1
+const FLIGHT_SECONDS_PER_WING := 1.5
 const FLIGHT_UPGRADES := [&"quixotic_wing", &"transient_pennon"]
 const BOOSTER_UPGRADES:= {
 	&"quixotic_wing": {"title": "Quixotic Wing", "level": 30, "cost": 25000, "detail": "+1.5 s Flight · Hold both triggers to fly", "icon": preload("res://icons/FlightWing.png")},
@@ -463,6 +464,7 @@ var golden_gihs:= 0
 var golden_multiplier:= float(INITIAL_GOLDEN_MULTIPLIER)
 var golden_remainder:= 0.0
 var wrist_anchors: Array[Node3D] = [Node3D.new(), Node3D.new()]
+var flight_bar: MeshInstance3D
 var gih_wrist:= Label3D.new()
 
 
@@ -484,6 +486,7 @@ func _ready() -> void :
 		hand_visuals[i].add_child(wrist_anchors[i])
 	update_wrist_frames()
 	spirit.setup(self)
+	flight_bar = spirit.panel(wrist_anchors[1], preload("res://spirit/stamina.gdshader"), Vector2(0.16, 0.016))
 	shield_material.cull_mode = BaseMaterial3D.CULL_FRONT
 	shield_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	shield_material.emission_enabled = true
@@ -1824,7 +1827,7 @@ func sync_class_equipment() -> void:
 	port.max_air_jumps = 0 if prisoner else jumps
 	port.air_jumps = mini(port.air_jumps, port.max_air_jumps)
 	var wings := int(booster_upgrades.has(&"quixotic_wing")) + int(booster_upgrades.has(&"transient_pennon"))
-	var capacity := 0.0 if prisoner else 1.5 * wings
+	var capacity := 0.0 if prisoner else FLIGHT_SECONDS_PER_WING * wings
 	if capacity > port.flight_capacity:
 		port.add_flight_time(capacity - port.flight_capacity)
 	else:
@@ -5472,6 +5475,19 @@ func update_wrist_frames() -> void:
 		anchor.global_basis = facing
 
 
+func update_flight_bar() -> void:
+	flight_bar.visible = port.flight_capacity > 0.0 and hand_visuals[1].visible
+	if not flight_bar.visible:
+		return
+	var vertical: bool = not spirit.vertical
+	flight_bar.position = (Vector3.RIGHT if vertical else Vector3.DOWN) * 0.105
+	flight_bar.basis = Basis(Vector3.BACK, PI * 0.5 if vertical else 0.0)
+	# Use both slots as the scale even when only one wing is equipped.
+	var full_time := FLIGHT_SECONDS_PER_WING * FLIGHT_UPGRADES.size()
+	var remaining := clampf(port.flight_remaining, 0.0, port.flight_capacity)
+	flight_bar.material_override.set_shader_parameter("charge", remaining / full_time)
+
+
 func update_gih_wrist() -> void:
 	var to_wrist := gih_wrist.global_position - head.global_position
 	var forward := -head.global_basis.z.normalized()
@@ -5613,6 +5629,7 @@ func apply_hazard_overtuning(duration: float) -> void:
 func _process(delta: float) -> void :
 	update_wrist_frames()
 	update_gih_wrist()
+	update_flight_bar()
 	if online.frozen:
 		return
 	fire_status.advance(delta, rig.is_on_floor(), photosensitivity_mode)
