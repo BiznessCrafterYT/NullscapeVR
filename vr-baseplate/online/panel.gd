@@ -9,16 +9,100 @@ var digit := 0
 var entering := false
 var private_code := ""
 
+const LOBBY_POSITION := Vector3(0, 0.75, 1.9)
+const ROW_HEIGHT := 0.082
+var board := Node3D.new()
+var heading: Label3D
+var rows: Array[Label3D] = []
+var center := 2.0
+var target := 2.0
+var scrolling: Tween
+var count := 0
+var last_choices: Array = []
+var last_cursor := -1
+
+func make_label(y: float) -> Label3D:
+	var label := Label3D.new()
+	label.position.y = y
+	label.font_size = font_size
+	label.pixel_size = pixel_size * 0.8
+	label.outline_size = 0
+	label.modulate = Color("#152138")
+	board.add_child(label)
+	return label
+
+func fit_label(label: Label3D, value: String) -> void:
+	if label.text == value:
+		return
+	label.text = value
+	var width := 0.0
+	for line in value.split("\n"):
+		width = maxf(width, ThemeDB.fallback_font.get_string_size(line, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size).x)
+	label.pixel_size = minf(pixel_size * 0.8, 1.68 / maxf(width, 1.0))
+
+func render_choices(choices: Array) -> void:
+	if last_cursor == cursor and last_choices == choices:
+		return
+	last_choices = choices.duplicate()
+	last_cursor = cursor
+	var next := (choices.size() - 1) * 0.5
+	if choices.size() > 5:
+		next = clampf(clampf(target, cursor - 2, cursor + 2), 2, choices.size() - 3)
+	if count != choices.size() or absf(next - target) > 2.0:
+		# Snap when switching pages or wrapping between ends of a long list.
+		if scrolling:
+			scrolling.kill()
+		center = next
+		target = next
+	elif next != target:
+		target = next
+		if scrolling:
+			scrolling.kill()
+		scrolling = create_tween().set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		scrolling.tween_method(layout_rows, center, target, 0.25)
+	count = choices.size()
+	while rows.size() < count:
+		rows.append(make_label(0))
+	for i in count:
+		fit_label(rows[i], ("▶  " if cursor == i else "") + choices[i])
+		rows[i].modulate = Color("#0055AD") if i == cursor else Color("#152138")
+	layout_rows(center)
+
+func layout_rows(at: float) -> void:
+	center = at
+	for i in rows.size():
+		var distance := i - center
+		var factor := clampf(1.5 - absf(distance) * 0.25, 0.0, 1.0)
+		rows[i].visible = i < count and factor > 0.001
+		if rows[i].visible:
+			rows[i].position.y = -distance * ROW_HEIGHT
+			rows[i].scale = Vector3.ONE * factor
+
 func setup(session) -> void:
 	net = session
-	position = Vector3(0,1.55,1.9)
+	position = LOBBY_POSITION
 	rotation.y = PI
 	font_size = 40
 	pixel_size = 0.0018
 	outline_size = 9
 	modulate = Color("#b3f5ff")
 
+	add_child(board)
+	var pillar := MeshInstance3D.new()
+	var block := BoxMesh.new()
+	block.size = Vector3(1.84, 1.5, 0.24)
+	var white := StandardMaterial3D.new()
+	white.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	white.albedo_color = Color.WHITE
+	block.material = white
+	pillar.mesh = block
+	pillar.position = Vector3(0, 0, -0.13)
+	board.add_child(pillar)
+	heading = make_label(0.56)
+	fit_label(make_label(-0.53), "Left stick · select     A · confirm")
+
 func notice(message: String) -> void:
+	board.hide()
 	text = message
 	show()
 	global_position = net.game.head.global_position-net.game.head.global_basis.z*1.5
@@ -32,7 +116,9 @@ func _process(_delta: float) -> void:
 	visible = net.game.run_start_pending
 	if not visible:
 		return
-	position = Vector3(0,1.55,1.9)
+	board.show()
+	text = ""
+	position = LOBBY_POSITION
 	rotation = Vector3(0,PI,0)
 	var w = net.wire
 	var choices := ["Host public","Find public","Host code room","Enter code","Host Wi-Fi","Find Wi-Fi"]
@@ -55,16 +141,15 @@ func _process(_delta: float) -> void:
 		else:
 			cursor = posmod(cursor-int(signf(axis.y)),choices.size())
 	stick = axis.length()>0.35
-	text = "MULTIPLAYER   ·   "+w.status
+	var title: String = "MULTIPLAYER   ·   "+w.status
 	if net.active():
-		text += "\n%s   ·   %d players" % ["★ Host" if w.is_host() else "Waiting for host",net.rules.members.size()]
+		title += "\n%s   ·   %d players" % ["★ Host" if w.is_host() else "Waiting for host",net.rules.members.size()]
 		if private_code:
-			text += "   ·   "+private_code
+			title += "   ·   "+private_code
 	if entering:
-		text += "\nCode  "+digits+"   ◀ ▶ change digit"
-	for i in range(maxi(0,cursor-5),mini(choices.size(),maxi(7,cursor+2))):
-		text += "\n"+("▶  " if cursor == i else "    ")+choices[i]
-	text += "\nLeft stick · select     A · confirm"
+		title += "\nCode  "+digits+"   ◀ ▶ change digit"
+	fit_label(heading, title)
+	render_choices(choices)
 	if facing and pressed and not held and not w.busy:
 		choose(cursor)
 		cursor = 0
