@@ -464,6 +464,9 @@ var golden_gihs:= 0
 var golden_multiplier:= float(INITIAL_GOLDEN_MULTIPLIER)
 var golden_remainder:= 0.0
 var wrist_anchors: Array[Node3D] = [Node3D.new(), Node3D.new()]
+var jump_strip := Node3D.new()
+var jump_bars: Array[MeshInstance3D] = []
+var jump_bar_count := 0
 var flight_bar: MeshInstance3D
 var gih_wrist:= Label3D.new()
 
@@ -486,6 +489,7 @@ func _ready() -> void :
 		hand_visuals[i].add_child(wrist_anchors[i])
 	update_wrist_frames()
 	spirit.setup(self)
+	wrist_anchors[1].add_child(jump_strip)
 	flight_bar = spirit.panel(wrist_anchors[1], preload("res://spirit/stamina.gdshader"), Vector2(0.16, 0.016))
 	shield_material.cull_mode = BaseMaterial3D.CULL_FRONT
 	shield_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -880,7 +884,7 @@ func refresh_menu() -> void :
 		"Skip to Level   ‹ %d ›" % debug_level,
 		"Enemies  ›", "Curses  ›", "Greater Curses  ›", "Delusions  ›", "Upgrades  ›", "Events  ›",
 	]
-	rows.append("Spirit stamina   ‹ %s ›" % ["Right · vertical" if spirit.vertical else "Bottom · horizontal"])
+	rows.append("Spirit stamina   ‹ %s ›" % ["Left · vertical" if spirit.vertical else "Bottom · horizontal"])
 	if menu_row == 5 and not forced_altar.is_empty():
 		rows[5] += "  (Queued: %s)" % forced_altar
 	var focus := menu_row
@@ -5475,13 +5479,34 @@ func update_wrist_frames() -> void:
 		anchor.global_basis = facing
 
 
-func update_flight_bar() -> void:
+func update_movement_bars() -> void:
+	var capacity: int = port.max_air_jumps
+	var vertical: bool = not spirit.vertical
+	var outward := Vector3.LEFT if vertical else Vector3.DOWN
+	var orientation := Basis(Vector3.BACK, PI * 0.5 if vertical else 0.0)
+	# Keep the same total width, including the gaps, as one stamina bar.
+	if capacity != jump_bar_count:
+		jump_bar_count = capacity
+		while jump_bars.size() < capacity:
+			jump_bars.append(spirit.panel(jump_strip, preload("res://spirit/stamina.gdshader"), Vector2(0.16, 0.016)))
+		var gap := 0.004
+		var width := (0.16 - gap * (capacity - 1)) / maxi(1, capacity)
+		for i in jump_bars.size():
+			var segment := jump_bars[i]
+			segment.visible = i < capacity
+			if segment.visible:
+				segment.scale.x = width / 0.16
+				segment.position.x = (i - (capacity - 1) * 0.5) * (width + gap)
+	jump_strip.visible = capacity > 0 and hand_visuals[1].visible
+	if jump_strip.visible:
+		jump_strip.transform = Transform3D(orientation, outward * 0.105)
+		for i in capacity:
+			jump_bars[i].material_override.set_shader_parameter("charge", 1.0 if i < port.air_jumps else 0.0)
+
 	flight_bar.visible = port.flight_capacity > 0.0 and hand_visuals[1].visible
 	if not flight_bar.visible:
 		return
-	var vertical: bool = not spirit.vertical
-	flight_bar.position = (Vector3.RIGHT if vertical else Vector3.DOWN) * 0.105
-	flight_bar.basis = Basis(Vector3.BACK, PI * 0.5 if vertical else 0.0)
+	flight_bar.transform = Transform3D(orientation, outward * (0.13 if capacity > 0 else 0.105))
 	# Use both slots as the scale even when only one wing is equipped.
 	var full_time := FLIGHT_SECONDS_PER_WING * FLIGHT_UPGRADES.size()
 	var remaining := clampf(port.flight_remaining, 0.0, port.flight_capacity)
@@ -5629,7 +5654,7 @@ func apply_hazard_overtuning(duration: float) -> void:
 func _process(delta: float) -> void :
 	update_wrist_frames()
 	update_gih_wrist()
-	update_flight_bar()
+	update_movement_bars()
 	if online.frozen:
 		return
 	fire_status.advance(delta, rig.is_on_floor(), photosensitivity_mode)

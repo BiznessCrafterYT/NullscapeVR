@@ -55,7 +55,7 @@ func present(game) -> void:
 	var hand: MeshInstance3D = game.hand_visuals[1]
 	bar.visible = hand.visible
 	if bar.visible:
-		bar.position = (Vector3.RIGHT if vertical else Vector3.DOWN) * 0.105
+		bar.position = (Vector3.LEFT if vertical else Vector3.DOWN) * 0.105
 		bar.basis = Basis(Vector3.BACK, PI * 0.5 if vertical else 0.0)
 		bar.material_override.set_shader_parameter("charge", charge)
 	vignette.visible = charge < 0.3
