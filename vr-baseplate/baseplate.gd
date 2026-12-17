@@ -451,6 +451,13 @@ var selected_class:= "Booster"
 var prisoner: bool:
 	get: return selected_class == "Prisoner"
 var menu_panel: Label3D
+var menu_list := Node3D.new()
+var menu_labels: Array[Label3D] = []
+var menu_center := 2.0
+var menu_target := 2
+var menu_scroll: Tween
+var menu_rows: Array[String] = []
+var warning_index := -1
 var update_prompt := preload("res://update_check.gd").new()
 var golden_gihs:= 0
 var golden_multiplier:= float(INITIAL_GOLDEN_MULTIPLIER)
@@ -484,6 +491,9 @@ func _ready() -> void :
 	menu_panel.render_priority = 120
 	menu_panel.position = Vector3(0, 0.03, -1.0)
 	head.add_child(menu_panel)
+	menu_panel.add_child(menu_list)
+	menu_list.position.y = -menu_panel.position.y
+	menu_list.hide()
 	tactile_warning_label = Label3D.new()
 	tactile_warning_label.font_size = 28
 	tactile_warning_label.pixel_size = menu_panel.pixel_size
@@ -491,9 +501,9 @@ func _ready() -> void :
 	tactile_warning_label.no_depth_test = true
 	tactile_warning_label.render_priority = 121
 	tactile_warning_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	tactile_warning_label.width = 650
+	tactile_warning_label.width = 1120
 	tactile_warning_label.modulate = Color(1.0, 0.86, 0.56)
-	head.add_child(tactile_warning_label)
+	menu_list.add_child(tactile_warning_label)
 	tactile_warning_label.hide()
 	debug_grid = DEBUG_GRID.new()
 	head.add_child(debug_grid)
@@ -691,6 +701,11 @@ func _physics_process(delta: float) -> void :
 			classes_open = false
 			menu_row = 0
 			menu_axis_held = 0
+			if menu_scroll:
+				menu_scroll.kill()
+			menu_center = 2.0
+			menu_target = 2
+			menu_rows.clear()
 			debug_level = level_number
 			refresh_menu()
 	if debug_grid.active() and not menu_panel.visible:
@@ -847,26 +862,90 @@ func refresh_menu() -> void :
 	classes += ("▴" if classes_open else "▾") if run_start_pending else "(locked for run)"
 	var photosensitivity:= "Photosensitivity Mode   ‹ %s ›" % ("On" if photosensitivity_mode else "Off")
 	var tactile := "Tactilesensitive Mode   ‹ %s ›" % ["Off", "On", "Super On"][tactilesensitive_mode]
-	menu_panel.text = "Options\n\n%s%s\n%s%s\n%s%s\n%s%s" % [
-		"› " if menu_row == 0 else "", colors, "› " if menu_row == 1 else "", photosensitivity,
-		"› " if menu_row == 2 and not tactile_warning_selected else "", tactile, "› " if menu_row == 3 else "", classes]
-	if classes_open:
-		for i in MENU_CLASSES.size():
-			menu_panel.text += "\n    %s%s%s" % [
-				"› " if i == class_cursor else "", MENU_CLASSES[i], " ✓" if MENU_CLASSES[i] == selected_class else ""]
-
-	var debug_options := [
+	menu_list.visible = not debug_grid.active()
+	if not menu_list.visible:
+		return
+	var rows: Array[String] = [
+		colors, photosensitivity, tactile, classes,
 		"Infinite Gihconomy   " + ("On" if infinite_gihconomy else "Off"),
 		"Force an Altar   ‹ %s ›" % DEBUG_ALTARS[debug_altar],
 		"Skip to Level   ‹ %d ›" % debug_level,
 		"Enemies  ›", "Curses  ›", "Greater Curses  ›", "Delusions  ›", "Upgrades  ›", "Events  ›",
 	]
-	for index in debug_options.size():
-		menu_panel.text += "\n%s%s" % ["› " if menu_row == index + 4 else "", debug_options[index]]
-	menu_panel.text += "\n%sSpirit stamina   ‹ %s ›" % ["› " if menu_row == 13 else "", "Right · vertical" if spirit.vertical else "Bottom · horizontal"]
+	rows.append("Spirit stamina   ‹ %s ›" % ["Right · vertical" if spirit.vertical else "Bottom · horizontal"])
 	if menu_row == 5 and not forced_altar.is_empty():
-		menu_panel.text += "\nQueued altar: " + forced_altar
-	layout_tactile_warning()
+		rows[5] += "  (Queued: %s)" % forced_altar
+	var focus := menu_row
+	if classes_open:
+		for i in MENU_CLASSES.size():
+			rows.insert(4 + i, "    %s%s" % [MENU_CLASSES[i], " ✓" if MENU_CLASSES[i] == selected_class else ""])
+		focus = 4 + class_cursor
+	warning_index = -1
+	if tactilesensitive_mode == 1 and (tactile_warning_remaining > 0.0 or tactile_warning_selected):
+		warning_index = 2 if tactile_warning_direction < 0 else 3
+		rows.insert(warning_index, TACTILE_WARNING)
+		if tactile_warning_selected:
+			focus = warning_index
+		elif focus >= warning_index:
+			focus += 1
+	rows[focus] = "› " + rows[focus]
+	menu_panel.text = ""
+	if rows == menu_rows and focus >= menu_target - 2 and focus <= menu_target + 2:
+		return
+	menu_rows = rows
+
+	while menu_labels.size() <= menu_rows.size():
+		var label := Label3D.new()
+		label.font_size = menu_panel.font_size
+		label.pixel_size = menu_panel.pixel_size * 0.8
+		label.outline_size = menu_panel.outline_size
+		label.no_depth_test = true
+		label.render_priority = menu_panel.render_priority
+		menu_list.add_child(label)
+		menu_labels.append(label)
+	menu_labels[0].text = "Options"
+	menu_labels[0].position.y = 0.55
+	for i in menu_rows.size():
+		if i == warning_index:
+			tactile_warning_label.text = rows[i]
+		else:
+			menu_labels[i + 1].text = rows[i]
+	# Keep the window still until focus crosses one of its two edges.
+	var target := clampi(clampi(menu_target, focus - 2, focus + 2), 2, menu_rows.size() - 3)
+	if target != menu_target:
+		menu_target = target
+		if menu_scroll:
+			menu_scroll.kill()
+		menu_scroll = create_tween()
+		menu_scroll.set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+		menu_scroll.tween_method(layout_menu_rows, menu_center, float(target), 0.25)
+	layout_menu_rows(menu_center)
+
+
+func layout_menu_rows(center: float) -> void:
+	menu_center = center
+	tactile_warning_label.hide()
+	for i in menu_labels.size() - 1:
+		var label := menu_labels[i + 1]
+		if i >= menu_rows.size():
+			label.hide()
+			continue
+		var distance := float(i) - center
+		var size_factor := clampf(1.0 - 0.25 * (absf(distance) - 2.0), 0.0, 1.0)
+		if size_factor <= 0.001:
+			label.hide()
+			continue
+		if i == warning_index:
+			label.hide()
+			label = tactile_warning_label
+		# Reserve extra space above and below the wrapped warning.
+		var y := -distance * 0.082
+		if warning_index >= 0:
+			var weight := clampf(1.0 - 0.25 * (absf(warning_index - center) - 2.0), 0.0, 1.0)
+			y += 0.06 * weight * (clampf(center - warning_index, -1.0, 1.0) - signf(i - warning_index))
+		label.position.y = y
+		label.scale = Vector3.ONE * size_factor * (0.8 if i == warning_index else 1.0)
+		label.show()
 
 
 func load_player_settings() -> void:
@@ -914,7 +993,10 @@ func run_debug_action() -> void :
 	if online.guest():
 		return
 	if menu_row >= 7 and menu_row <= 12:
+		# Provide a text snapshot for the blurred backdrop.
+		menu_panel.text = "Options\n\n" + "\n".join(menu_rows)
 		debug_grid.open_group(menu_row - 7)
+		menu_panel.text = ""
 		return
 	match menu_row:
 		4:
@@ -6102,24 +6184,6 @@ func update_tactile_warning(delta: float) -> void:
 			refresh_menu()
 	elif not tactile_warning_selected:
 		tactile_warning_label.hide()
-
-
-func layout_tactile_warning() -> void:
-	if not is_instance_valid(tactile_warning_label):
-		return
-	var visible_warning := tactilesensitive_mode == 1 and (tactile_warning_remaining > 0.0 or tactile_warning_selected) and menu_panel.visible and not debug_grid.active()
-	tactile_warning_label.visible = visible_warning
-	if not visible_warning:
-		return
-	# Reserve five blank lines in the primary label for the separate small-text label.
-	var lines := menu_panel.text.split("\n")
-	var insertion := 4 if tactile_warning_direction < 0 else 5
-	for i in 5:
-		lines.insert(insertion, "")
-	menu_panel.text = "\n".join(lines)
-	tactile_warning_label.text = ("› " if tactile_warning_selected else "") + TACTILE_WARNING
-	var line_height := float(menu_panel.font_size) * menu_panel.pixel_size * 1.2
-	tactile_warning_label.position = menu_panel.position + Vector3(0.0, (float(lines.size() - 1) * 0.5 - float(insertion + 2)) * line_height, 0.015)
 
 
 func make_run_start(game_over: bool) -> void:
