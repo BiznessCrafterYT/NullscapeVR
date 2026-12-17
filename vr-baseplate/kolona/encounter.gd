@@ -161,13 +161,12 @@ func roll_interval() -> float:
 	return randf_range(25.0, 35.0) if stacks >= STACK_CAP else randf_range(35.0, 50.0)
 
 
-func present(anchor: Vector3, camera: Camera3D, fleshed: bool) -> void:
+func present(camera: Camera3D, fleshed: bool) -> void:
 	wrist.visible = is_active()
 	announcement.visible = phase == Phase.WARNING
 	if not is_active():
 		return
 	var basis := camera.global_basis.orthonormalized()
-	wrist.global_transform = Transform3D(basis, anchor + Vector3.UP * 0.1)
 	flesh.visible = fleshed
 	flesh.frame = floori(animation_time / 0.2) % flesh.hframes
 	fire.frame = floori(animation_time / 0.2) % fire.hframes

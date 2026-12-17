@@ -137,7 +137,7 @@ func advance_voidbound(still: bool) -> void :
 		sprite.texture = VBO_ACTIVE if still else VBO_KILLING
 
 
-func place_sprite(anchor: Vector3, camera_basis: Basis, frame: int) -> void :
+func place_sprite(frame: int) -> void :
 	if not sprite.visible:
 		return
 	if displayed_tick != tick:
@@ -149,5 +149,4 @@ func place_sprite(anchor: Vector3, camera_basis: Basis, frame: int) -> void :
 	var angle_index:= mini(floori(float(frame_age) / FRAMES_PER_ANGLE), ANGLES.size() - 1)
 	var angle: float = ANGLES[angle_index]
 	var roll:= deg_to_rad(angle if tick % 2 != 0 else - angle)
-	var basis:= (camera_basis * Basis(Vector3.BACK, roll)).scaled(Vector3.ONE * maxf(zoom, 0.01))
-	sprite.global_transform = Transform3D(basis, anchor + Vector3.UP * 0.1)
+	sprite.basis = Basis(Vector3.BACK, roll).scaled(Vector3.ONE * maxf(zoom, 0.01))

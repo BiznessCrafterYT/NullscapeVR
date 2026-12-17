@@ -79,8 +79,8 @@ func setup(game) -> void:
 	game.head.add_child(overlay)
 	overlay.position = Vector3(0.0, 0.0, -0.7)
 	overlay.hide()
-	meter_back = make_meter(game.hands[0], METER_EMPTY)
-	meter_front = make_meter(game.hands[0], METER_FULL)
+	meter_back = make_meter(game.wrist_anchors[0], METER_EMPTY)
+	meter_front = make_meter(game.wrist_anchors[0], METER_FULL)
 	meter_front.region_enabled = true
 	meter_front.centered = false
 	meter_front.position.z += 0.002
@@ -120,7 +120,7 @@ func make_meter(parent: Node3D, texture: Texture2D) -> Sprite3D:
 	sprite.texture = texture
 	sprite.pixel_size = 0.00065
 	sprite.shaded = false
-	sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	sprite.billboard = BaseMaterial3D.BILLBOARD_DISABLED
 	parent.add_child(sprite)
 	sprite.position = Vector3(-0.13, 0.0, 0.0)
 	return sprite

@@ -83,8 +83,8 @@ func setup(game) -> void:
 	add_child(glow)
 	hunk.hide()
 	glow.hide()
-	meter_back = make_meter(game.hands[0])
-	meter_front = make_meter(game.hands[0])
+	meter_back = make_meter(game.wrist_anchors[0])
+	meter_front = make_meter(game.wrist_anchors[0])
 	meter_front.position.z += 0.002
 	meter_back.hide()
 	meter_front.hide()
@@ -94,7 +94,7 @@ func make_meter(parent: Node3D) -> Sprite3D:
 	s.texture = METER
 	s.region_enabled = true
 	s.pixel_size = 0.00025
-	s.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	s.billboard = BaseMaterial3D.BILLBOARD_DISABLED
 	s.shaded = false
 	parent.add_child(s)
 	s.position = Vector3(-0.13, 0.0, 0.0)

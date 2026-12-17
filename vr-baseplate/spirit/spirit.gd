@@ -31,7 +31,7 @@ var vignette: MeshInstance3D
 
 
 func setup(game) -> void:
-	bar = panel(game, preload("res://spirit/stamina.gdshader"), Vector2(0.16, 0.016))
+	bar = panel(game.wrist_anchors[1], preload("res://spirit/stamina.gdshader"), Vector2(0.16, 0.016))
 	vignette = panel(game.head, preload("res://spirit/vignette.gdshader"), Vector2.ONE)
 	vignette.position.z = -0.5
 	vignette.extra_cull_margin = 4.0
@@ -55,9 +55,8 @@ func present(game) -> void:
 	var hand: MeshInstance3D = game.hand_visuals[1]
 	bar.visible = hand.visible
 	if bar.visible:
-		var facing: Basis = game.head.global_basis
-		bar.global_position = hand.global_position + facing * (Vector3.RIGHT if vertical else Vector3.DOWN) * 0.105
-		bar.global_basis = facing * Basis(Vector3.BACK, PI * 0.5 if vertical else 0.0)
+		bar.position = (Vector3.RIGHT if vertical else Vector3.DOWN) * 0.105
+		bar.basis = Basis(Vector3.BACK, PI * 0.5 if vertical else 0.0)
 		bar.material_override.set_shader_parameter("charge", charge)
 	vignette.visible = charge < 0.3
 	if vignette.visible:

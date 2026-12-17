@@ -462,6 +462,7 @@ var update_prompt := preload("res://update_check.gd").new()
 var golden_gihs:= 0
 var golden_multiplier:= float(INITIAL_GOLDEN_MULTIPLIER)
 var golden_remainder:= 0.0
+var wrist_anchors: Array[Node3D] = [Node3D.new(), Node3D.new()]
 var gih_wrist:= Label3D.new()
 
 
@@ -479,6 +480,9 @@ func _ready() -> void :
 	setup_death_black()
 	setup_concussion_stars()
 	head.add_child(fire_status)
+	for i in wrist_anchors.size():
+		hand_visuals[i].add_child(wrist_anchors[i])
+	update_wrist_frames()
 	spirit.setup(self)
 	shield_material.cull_mode = BaseMaterial3D.CULL_FRONT
 	shield_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -550,7 +554,8 @@ func _ready() -> void :
 	gih_wrist.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	gih_wrist.modulate = Color("#ffe49b")
 	gih_wrist.hide()
-	add_child(gih_wrist)
+	wrist_anchors[1].add_child(gih_wrist)
+	gih_wrist.position = Vector3.UP * 0.1
 
 	xr = XRServer.find_interface("OpenXR") as OpenXRInterface
 	if xr and xr.is_initialized():
@@ -3101,6 +3106,7 @@ func spawn_enemy(kind: StringName, at := Vector3.INF, bell_delay:= 0.0, mart_bod
 			kolona.stacks = maxi(1, enemy_counts[&"kolona"])
 			kolona.lost_embers = normal_stacks.has(&"lost_embers")
 			geometry.add_child(kolona)
+			attach_left_indicator(kolona, kolona.wrist)
 			kolona.warning.connect($SoundEffects.play_cue.bind(&"kolona_warning"))
 			kolona.counting_started.connect(on_kolona_counting)
 			kolona.attack_started.connect(on_kolona_attack)
@@ -3110,6 +3116,7 @@ func spawn_enemy(kind: StringName, at := Vector3.INF, bell_delay:= 0.0, mart_bod
 			operator_encounter = OPERATOR.new()
 			operator_encounter.voidbound = malfunction
 			geometry.add_child(operator_encounter)
+			attach_left_indicator(operator_encounter, operator_encounter.sprite)
 			operator_encounter.appeared.connect(on_operator_appeared)
 			operator_encounter.survived.connect(on_operator_survived)
 			operator_encounter.failed.connect(on_operator_failed)
@@ -4452,7 +4459,6 @@ func update_tracking(delta: float, medal_blocks_abilities: bool) -> void :
 	just_raised = not arms_up and raised_hands == hands.size()
 	arms_up = raised_hands == hands.size()
 	update_wing_momentum(delta, medal_blocks_abilities)
-	update_gih_wrist()
 
 
 func update_wing_momentum(delta: float, medal_blocks_abilities: bool) -> void:
@@ -5452,19 +5458,24 @@ func update_marts(delta: float, target: Vector3) -> void:
 			loser.queue_free()
 			break
 
-func update_gih_wrist() -> void :
-	var wrist:= gih_wrist
-	const index:= 1
-	wrist.hide()
-	if not hand_visuals[index].visible:
-		return
-	var hand:= hand_visuals[index]
-	wrist.global_position = hand.global_position + Vector3.UP * 0.1
-	var to_wrist:= wrist.global_position - head.global_position
-	if not to_wrist.is_zero_approx():
-		wrist.global_basis = head.global_basis
-	var forward:= - head.global_transform.basis.z.normalized()
-	wrist.visible = to_wrist.length_squared() < 1.21 and forward.dot(to_wrist.normalized()) > 0.92
+func attach_left_indicator(encounter: Node, indicator: Node3D) -> void:
+	indicator.reparent(wrist_anchors[0], false)
+	indicator.position = Vector3.UP * 0.1
+	encounter.tree_exiting.connect(indicator.queue_free, CONNECT_ONE_SHOT)
+
+
+func update_wrist_frames() -> void:
+	# Inherit translation from the collision-resolved hand, even after a late
+	# movement step. Only the reading plane follows the headset.
+	var facing := head.global_basis.orthonormalized()
+	for anchor in wrist_anchors:
+		anchor.global_basis = facing
+
+
+func update_gih_wrist() -> void:
+	var to_wrist := gih_wrist.global_position - head.global_position
+	var forward := -head.global_basis.z.normalized()
+	gih_wrist.visible = hand_visuals[1].visible and to_wrist.length_squared() < 1.21 and forward.dot(to_wrist.normalized()) > 0.92
 
 
 func on_gihs_changed(_total: int) -> void :
@@ -5600,6 +5611,8 @@ func apply_hazard_overtuning(duration: float) -> void:
 
 
 func _process(delta: float) -> void :
+	update_wrist_frames()
+	update_gih_wrist()
 	if online.frozen:
 		return
 	fire_status.advance(delta, rig.is_on_floor(), photosensitivity_mode)
@@ -5610,9 +5623,9 @@ func _process(delta: float) -> void :
 			radar.advance(delta, self)
 	if is_instance_valid(kolona):
 		var fleshed: bool = infection and infection.severity > 0
-		kolona.present(hand_visuals[0].global_position, head, fleshed)
+		kolona.present(head, fleshed)
 	if is_instance_valid(operator_encounter):
-		operator_encounter.place_sprite(hand_visuals[0].global_position, head.global_basis, Engine.get_process_frames())
+		operator_encounter.place_sprite(Engine.get_process_frames())
 	altar_result_time = maxf(0.0, altar_result_time - delta)
 	update_progression_notice(delta)
 	var notice_visible := progression_time > 0.0 and not update_prompt.visible
