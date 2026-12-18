@@ -2102,6 +2102,8 @@ func enter_level() -> void :
 		if online.guest():
 			geometry.set_meta(&"replica",true)
 	add_child(geometry)
+	if greater_owned.has(&"hollow_tiles"):
+		geometry.prepare_hollow()
 	generated_route_tile_count = geometry.route_tiles.size()
 	if level_number >= TILE_GROWTH_TRANSITION_LEVEL:
 		# The growth curve carries the unscaled budget and any generation retry overage.

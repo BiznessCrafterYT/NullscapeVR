@@ -5,16 +5,64 @@ const REFORMS := [preload("res://icbm/TileReform1.ogg"), preload("res://icbm/Til
 const REPAIR_SECONDS := 15.0
 const COLLISION_RESOLUTION := 0.16
 const MAX_DEPTH := 12
+const CELL_SIZE := 16.0
 var level: Node3D
 var clock := 0.0
 var events: Array[Vector4] = []
 var pending: Array[Dictionary] = []
+var cells := {}
+var bounds_by_body := {}
+var cached_faces := {}
 var changed_bodies := {}
+var event_image: Image
 var hidden_gems := {}
 var event_texture: ImageTexture
 var dirty := false
 var revision := 0
 var material_revisions := {}
+
+
+func setup(owner_level: Node3D) -> void:
+	level = owner_level
+	for tile in level.get_node("Chunks").get_children():
+		index_tile(tile)
+
+
+func cell(point: Vector3) -> Vector3i:
+	return Vector3i((point / CELL_SIZE).floor())
+
+
+func index_tile(tile: Node3D, remove := false) -> void:
+	if not remove and tile.has_meta(&"collapsed"):
+		return
+	for body in tile.get_children():
+		if not body is StaticBody3D or body.get_child_count() < 2:
+			continue
+		var visual := body.get_child(1) as MeshInstance3D
+		if not visual or not visual.mesh or not body.get_child(0) is CollisionShape3D:
+			continue
+		var bounds := visual.global_transform * visual.get_aabb()
+		if remove:
+			cached_faces.erase(body)
+			changed_bodies.erase(body)
+			bounds_by_body.erase(body)
+		else:
+			bounds_by_body[body] = bounds
+		var first := cell(bounds.position)
+		var last := cell(bounds.end)
+		for x in range(first.x, last.x + 1):
+			for y in range(first.y, last.y + 1):
+				for z in range(first.z, last.z + 1):
+					var key := Vector3i(x,y,z)
+					if remove:
+						if cells.has(key):
+							cells[key].erase(body)
+							if cells[key].is_empty():
+								cells.erase(key)
+						continue
+					if not cells.has(key):
+						cells[key] = []
+					cells[key].append(body)
 
 
 func cue(stream: AudioStream, center: Vector3) -> void:
@@ -32,44 +80,81 @@ func blast(center: Vector3, radius: float) -> void:
 	events.append(event)
 	pending.append({"event": event, "at": clock + REPAIR_SECONDS})
 	rebuild_region(center, radius)
-	update_gems()
+	update_gems(center, radius)
 	dirty = true
 	cue(BREAK, center)
 	sync_material(level.tile_material)
 
 
 func advance(delta: float, flesh_material: ShaderMaterial) -> void:
+	if not event_texture:
+		return
 	clock += delta
+	if pending.is_empty():
+		if event_texture and is_instance_valid(flesh_material):
+			sync_material(flesh_material)
+		return
 	while not pending.is_empty() and float(pending[0].at) <= clock:
 		var repair: Vector4 = pending.pop_front().event
-		events.append(Vector4(repair.x, repair.y, repair.z, -repair.w))
 		var center := Vector3(repair.x, repair.y, repair.z)
-		rebuild_region(center, repair.w)
-		update_gems()
 		dirty = true
 		cue(REFORMS.pick_random(), center)
-	if pending.is_empty() and not events.is_empty():
-		events.clear()
-		for body in changed_bodies.keys():
-			if is_instance_valid(body):
-				restore_body(body)
-		changed_bodies.clear()
-		update_gems()
-		dirty = true
+		if pending.is_empty():
+			events.clear()
+			for body in changed_bodies:
+				if is_instance_valid(body):
+					restore_body(body)
+			changed_bodies.clear()
+			for gem in hidden_gems.keys():
+				if is_instance_valid(gem) and not gem.get_parent().has_meta(&"collapsed"):
+					gem.remove_meta(&"hollow_hidden")
+					gem.show()
+			hidden_gems.clear()
+		elif float(pending.back().at) > clock:
+			# Repairs override earlier blasts even in their overlapping volume.
+			# Retain a repair only while it can mask a still-live earlier cut.
+			events.erase(repair)
+			events.append(Vector4(repair.x, repair.y, repair.z, -repair.w))
+			prune_repairs()
+			rebuild_region(center, repair.w)
+			update_gems(center, repair.w)
 	sync_material(level.tile_material)
 	if is_instance_valid(flesh_material):
 		sync_material(flesh_material)
+
+
+func prune_repairs() -> void:
+	for i in range(events.size()-1, -1, -1):
+		var mask := events[i]
+		if mask.w >= 0.0:
+			continue
+		var needed := false
+		for j in i:
+			var cut := events[j]
+			if cut.w > 0.0:
+				var offset := Vector3(cut.x-mask.x, cut.y-mask.y, cut.z-mask.z)
+				if offset.length_squared() <= (cut.w-mask.w) ** 2:
+					needed = true
+					break
+		if not needed:
+			events.remove_at(i)
 
 
 func sync_material(material: ShaderMaterial) -> void:
 	if dirty:
 		dirty = false
 		revision += 1
-		var image := Image.create(maxi(1, events.size()), 1, false, Image.FORMAT_RGBAF)
-		for i in events.size():
-			var e := events[i]
-			image.set_pixel(i, 0, Color(e.x, e.y, e.z, e.w))
-		event_texture = ImageTexture.create_from_image(image)
+		if not events.is_empty():
+			var grow := not event_image or event_image.get_width() < events.size()
+			if grow:
+				event_image = Image.create(maxi(4, nearest_po2(events.size())), 1, false, Image.FORMAT_RGBAF)
+			for i in events.size():
+				var e := events[i]
+				event_image.set_pixel(i, 0, Color(e.x, e.y, e.z, e.w))
+			if grow:
+				event_texture = ImageTexture.create_from_image(event_image)
+			else:
+				event_texture.update(event_image)
 	if material_revisions.get(material, -1) == revision:
 		return
 	material_revisions[material] = revision
@@ -85,9 +170,11 @@ func point_cut(point: Vector3) -> bool:
 	return false
 
 
-func update_gems() -> void:
-	for gem: Node3D in level.pickups:
-		if not is_instance_valid(gem) or gem.get_parent().has_meta(&"collapsed"):
+func update_gems(center: Vector3, radius: float) -> void:
+	var nearby := {}
+	level.query_pickup_cells(AABB(center,Vector3.ZERO).grow(radius), nearby)
+	for gem: Node3D in nearby:
+		if not is_instance_valid(gem) or level.trihs.has(gem) or gem.has_meta(&"passage_gold") or gem.get_parent().has_meta(&"collapsed"):
 			continue
 		var rest: Vector3 = gem.get_parent().to_global(gem.get_meta(&"rest_position"))
 		var cut := point_cut(rest)
@@ -110,23 +197,27 @@ func update_gems() -> void:
 
 
 func rebuild_region(center: Vector3, radius: float) -> void:
-	var area := AABB(center - Vector3.ONE * radius, Vector3.ONE * radius * 2.0)
-	for tile in level.get_node("Chunks").get_children():
-		if tile.has_meta(&"collapsed"):
-			continue
-		for body in tile.get_children():
-			if not body is StaticBody3D or body.get_child_count() < 2:
-				continue
-			var visual := body.get_child(1) as MeshInstance3D
-			var collision := body.get_child(0) as CollisionShape3D
-			if not visual or not collision or not visual.mesh:
-				continue
-			var bounds: AABB = visual.global_transform * visual.get_aabb()
-			if not area.intersects(bounds.grow(0.001)):
-				continue
-			if not changed_bodies.has(body):
-				changed_bodies[body] = collision.shape
-			rebuild_body(body, visual, collision, bounds)
+	var first := cell(center - Vector3.ONE * radius)
+	var last := cell(center + Vector3.ONE * radius)
+	var seen := {}
+	var radius_sq := radius * radius
+	for x in range(first.x, last.x + 1):
+		for y in range(first.y, last.y + 1):
+			for z in range(first.z, last.z + 1):
+				var key := Vector3i(x,y,z)
+				if not cells.has(key):
+					continue
+				for body in cells[key]:
+					if not is_instance_valid(body) or seen.has(body) or body.get_parent().has_meta(&"collapsed"):
+						continue
+					seen[body] = true
+					var bounds: AABB = bounds_by_body[body]
+					if center.distance_squared_to(center.clamp(bounds.position, bounds.end)) > radius_sq:
+						continue
+					var collision := body.get_child(0) as CollisionShape3D
+					if not changed_bodies.has(body):
+						changed_bodies[body] = collision.shape
+					rebuild_body(body, body.get_child(1), collision, bounds)
 
 
 func restore_body(body: StaticBody3D) -> void:
@@ -139,22 +230,38 @@ func restore_body(body: StaticBody3D) -> void:
 
 func rebuild_body(body: StaticBody3D, visual: MeshInstance3D, collision: CollisionShape3D, bounds: AABB) -> void:
 	var local_events: Array[Vector4] = []
+	var fully_cut := false
 	for e in events:
 		var center := Vector3(e.x, e.y, e.z)
-		if center.distance_squared_to(center.clamp(bounds.position, bounds.end)) <= e.w * e.w:
+		if center.distance_squared_to(center.clamp(bounds.position, bounds.end)) > e.w * e.w:
+			continue
+		# A sphere containing the farthest box corner contains every triangle.
+		var farthest := (bounds.get_center() - center).abs() + bounds.size * 0.5
+		fully_cut = farthest.length_squared() <= e.w * e.w
+		if fully_cut:
+			local_events.clear()
+		if e.w > 0.0 or not local_events.is_empty():
 			local_events.append(e)
 	if local_events.is_empty():
 		restore_body(body)
+		changed_bodies.erase(body)
 		return
-	var original := visual.mesh.get_faces()
+	if fully_cut:
+		collision.disabled = true
+		return
+	if not cached_faces.has(body):
+		# Keep the cache bounded on long rounds with many scattered impacts.
+		if cached_faces.size() >= 64:
+			cached_faces.erase(cached_faces.keys()[0])
+		cached_faces[body] = visual.global_transform * visual.mesh.get_faces()
+	var original: PackedVector3Array = cached_faces[body]
 	var faces := PackedVector3Array()
 	for i in range(0, original.size(), 3):
-		clip_triangle(visual.to_global(original[i]), visual.to_global(original[i+1]), visual.to_global(original[i+2]), local_events, faces, 0)
+		clip_triangle(original[i], original[i+1], original[i+2], local_events, faces, 0)
 	if faces.is_empty():
 		collision.disabled = true
 		return
-	for i in faces.size():
-		faces[i] = body.to_local(faces[i])
+	faces = body.global_transform.affine_inverse() * faces
 	var shape := ConcavePolygonShape3D.new()
 	shape.backface_collision = true
 	shape.set_faces(faces)
@@ -169,18 +276,28 @@ func clip_triangle(a: Vector3, b: Vector3, c: Vector3, cuts: Array[Vector4], out
 		var e := cuts[i]
 		var center := Vector3(e.x, e.y, e.z)
 		var radius_squared := e.w * e.w
-		var closest := closest_on_triangle(center, a, b, c)
-		if closest.distance_squared_to(center) > radius_squared:
-			continue
-		if a.distance_squared_to(center) <= radius_squared and b.distance_squared_to(center) <= radius_squared and c.distance_squared_to(center) <= radius_squared:
+		var inside_a := a.distance_squared_to(center) <= radius_squared
+		var inside_b := b.distance_squared_to(center) <= radius_squared
+		var inside_c := c.distance_squared_to(center) <= radius_squared
+		if not (inside_a or inside_b or inside_c):
+			var nearest := center.clamp(a.min(b).min(c), a.max(b).max(c))
+			if nearest.distance_squared_to(center) > radius_squared:
+				continue
+			if closest_on_triangle(center,a,b,c).distance_squared_to(center) > radius_squared:
+				continue
+		if inside_a and inside_b and inside_c:
 			if e.w < 0.0:
-				output.append_array(PackedVector3Array([a,b,c]))
+				output.append(a)
+				output.append(b)
+				output.append(c)
 			return
 		var longest := maxf(a.distance_squared_to(b), maxf(b.distance_squared_to(c), c.distance_squared_to(a)))
 		if depth >= MAX_DEPTH or longest <= COLLISION_RESOLUTION ** 2:
 			# Do not leave an invisible collidable sliver on a cut boundary.
 			if e.w < 0.0 and not point_cut((a+b+c)/3.0):
-				output.append_array(PackedVector3Array([a,b,c]))
+				output.append(a)
+				output.append(b)
+				output.append(c)
 			return
 		var ab := (a+b)*0.5
 		var bc := (b+c)*0.5
@@ -190,7 +307,9 @@ func clip_triangle(a: Vector3, b: Vector3, c: Vector3, cuts: Array[Vector4], out
 		clip_triangle(ca, bc, c, cuts, output, depth+1)
 		clip_triangle(ab, bc, ca, cuts, output, depth+1)
 		return
-	output.append_array(PackedVector3Array([a,b,c]))
+	output.append(a)
+	output.append(b)
+	output.append(c)
 
 
 static func closest_on_triangle(p: Vector3, a: Vector3, b: Vector3, c: Vector3) -> Vector3:
@@ -200,8 +319,8 @@ static func closest_on_triangle(p: Vector3, a: Vector3, b: Vector3, c: Vector3) 
 		if (b-a).cross(projected-a).dot(n) >= 0.0 and (c-b).cross(projected-b).dot(n) >= 0.0 and (a-c).cross(projected-c).dot(n) >= 0.0:
 			return projected
 	var best := Geometry3D.get_closest_point_to_segment(p,a,b)
-	for edge in [[b,c],[c,a]]:
-		var q := Geometry3D.get_closest_point_to_segment(p,edge[0],edge[1])
-		if q.distance_squared_to(p) < best.distance_squared_to(p):
-			best = q
-	return best
+	var q := Geometry3D.get_closest_point_to_segment(p,b,c)
+	if q.distance_squared_to(p) < best.distance_squared_to(p):
+		best = q
+	q = Geometry3D.get_closest_point_to_segment(p,c,a)
+	return q if q.distance_squared_to(p) < best.distance_squared_to(p) else best

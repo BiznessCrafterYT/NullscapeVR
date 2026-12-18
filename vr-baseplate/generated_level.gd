@@ -1936,6 +1936,8 @@ func show_collapse_warning(tile: Node3D, elapsed: float, seconds: float) -> void
 func collapse_tile(tile: Node3D) -> void:
 	tile_removed.emit()
 	tile.set_meta(&"collapsed", true)
+	if is_instance_valid(hollow):
+		hollow.index_tile(tile, true)
 	route_tiles.erase(tile)
 	passage_tiles.erase(tile)
 	fanny_pack_tiles.erase(tile)
@@ -2077,6 +2079,8 @@ func passage_clear(point: Vector3, surfaces: Array[AABB], width: float) -> bool:
 func add_passage_tile(world_point: Vector3, width: float) -> Node3D:
 	var tile := tile_at("Passage", to_local(world_point) / TILE_FOOT, Vector3.RIGHT)
 	slab(tile, 0, 0, WALK_Y, width / TILE_FOOT.x, width / TILE_FOOT.z)
+	if is_instance_valid(hollow):
+		hollow.index_tile(tile)
 	passage_tiles.append(tile)
 	passage_bounds.append(AABB(world_point + Vector3(-width * 0.5, -0.46, -width * 0.5), Vector3(width, 2.5, width)))
 	tint_fanny_pack_tile(tile, PASSAGE.PILLAR_COLOR)
@@ -2097,11 +2101,15 @@ func add_passage_tile(world_point: Vector3, width: float) -> Node3D:
 	return tile
 
 
-func hollow_blast(center: Vector3, radius: float) -> void:
+func prepare_hollow() -> void:
 	if not is_instance_valid(hollow):
 		hollow = HOLLOW.new()
 		add_child(hollow)
-		hollow.level = self
+		hollow.setup(self)
+
+
+func hollow_blast(center: Vector3, radius: float) -> void:
+	prepare_hollow()
 	hollow.blast(center, radius)
 
 
