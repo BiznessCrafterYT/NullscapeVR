@@ -21,7 +21,7 @@ const DUALITY := preload("res://duality_altar.gd")
 const HOARDING_ENEMIES := [&"bell", &"flesh", &"telefragger", &"husk", &"operator", &"kolona",
 	&"cadence", &"guardian", &"sigil", &"baby", &"icbm", &"springer", &"mart"]
 const HOARDING_STACKS := [&"bigger_trihs", &"jackpot", &"volatile_implosions", &"big_baby",
-	&"baby_steps", &"bigger_blast", &"bigger_marts", &"horse_skipping", &"leo"]
+	&"baby_steps", &"bigger_blast", &"bigger_marts", &"bloodier_meat", &"horse_skipping", &"leo"]
 const ENEMY_CURSES := {
 	&"scrapmaw": [&"efficient_coolant", &"supersonic_lasers", &"cross_beams"],
 	&"bell": [&"more_ringing", &"concussion", &"mighty_gong", &"concussive_blast", &"resonating_shockwaves", &"alluring_arrangement"],
@@ -1554,7 +1554,7 @@ func normal_pool(chaos := false, defer_scrapmaw := false) -> Array[Dictionary]:
 	for offer in [
 		{"id":&"weaker_jump_pads","title":"Weaker Jump Pads","level":1,"detail":"Jump Pads and Grapple Points launch 40% slower","icon":preload("res://icons/WeakerJumpPads.png")},
 		{"id": &"bloodier_meat", "title": "Bloodier Meat", "level": 5, "requires_enemy": &"flesh",
-			"detail": "Flesh infection radius increases from 12 m to 24 m", "icon": preload("res://icons/BloodierMeat.png")},
+			"detail": "+12 m Flesh radius per stack before progression", "icon": preload("res://icons/BloodierMeat.png")},
 		{"id": &"airborne_flesh", "title": "Airborne Flesh", "level": 5, "requires_enemy": &"flesh",
 			"requires_additional_enemy": &"springer", "detail": "Flesh infects fully enclosed Jump Pads, Grapple Points, and Springers",
 			"icon": preload("res://icons/AirborneFlesh.png")},
@@ -2603,7 +2603,7 @@ func sync_live_curse_state(old_savory: int, preserve_generation := false) -> voi
 		geometry.update_live_trihs((1 << more_trihs) if level_number >= PROGRESSION.unlock(PROGRESSION.TRIPMINES) else 0, 1.0 + 0.3 * normal_stacks.get(&"bigger_trihs", 0))
 		geometry.update_live_beacon_mirage(normal_stacks.has(&"beacon_mirage"))
 	if infection:
-		infection.bloodier_meat = normal_stacks.has(&"bloodier_meat")
+		infection.bloodier_meat = normal_stacks.get(&"bloodier_meat", 0)
 		infection.airborne_flesh = normal_stacks.has(&"airborne_flesh")
 		infection.mass_infection = greater_owned.has(&"mass_infection")
 	if traversal:
@@ -3268,9 +3268,10 @@ func on_operator_failed() -> void :
 func ensure_infection() -> void :
 	if infection == null:
 		infection = INFECTION.new()
+		infection.configure_level(level_number)
 		infection.debuff_immune = pickup_debuff_immunity()
 		infection.debuff_duration_multiplier = debuff_duration_multiplier()
-		infection.bloodier_meat = normal_stacks.has(&"bloodier_meat")
+		infection.bloodier_meat = normal_stacks.get(&"bloodier_meat", 0)
 		infection.airborne_flesh = normal_stacks.has(&"airborne_flesh")
 		infection.mass_infection = greater_owned.has(&"mass_infection")
 		geometry.add_child(infection)
@@ -5190,8 +5191,6 @@ func update_level(delta: float) -> void :
 			protects_contact = protects_contact or not debuff_contact_matches(probes, parts, bell.gift_bounds().grow(0.055).has_point)
 		var chained: bool = bell.is_joined()
 		var contact: int = bell.player_contact(probes, overtuned_bells > 0, protects_contact)
-		if infection and contact != BELL.Contact.NONE:
-			infection.cleanse(bell.global_position + Vector3.UP * bell.sprite_height(), BELL.GONG_RADIUS)
 		match contact:
 			BELL.Contact.FATAL:
 				var contacts := {}
@@ -5205,8 +5204,7 @@ func update_level(delta: float) -> void :
 			BELL.Contact.RING:
 				if not chained and not protects_contact:
 					apply_concussion_from_bell()
-				if infection and infection.clear_player():
-					apply_jump_upgrades()
+				cleanse_bell_ring(waist)
 				if not chained:
 					flash_bell_ring()
 				else:
@@ -5225,7 +5223,7 @@ func update_level(delta: float) -> void :
 		for bell in bells:
 			if bell.enemy_contact(enemy_touches_bell(bell)):
 				if infection:
-					infection.cleanse(bell.global_position + Vector3.UP * bell.sprite_height(), BELL.GONG_RADIUS)
+					infection.cleanse(bell.global_position + Vector3.UP * bell.sprite_height(), traversal, springers)
 				if not bell.is_joined():
 					flash_bell_ring()
 				geometry.collect_in_bounds(bell.gift_bounds())
@@ -5260,20 +5258,28 @@ func update_level(delta: float) -> void :
 		try_beacon(waist)
 
 
+func cleanse_bell_ring(center: Vector3) -> void:
+	if infection:
+		infection.cleanse(center, traversal, springers)
+		if infection.clear_player():
+			apply_jump_upgrades()
+
+
 func apply_gong_shockwave(origin: Vector3, bell: Node3D) -> void :
 	if bell.is_joined():
 		return
-	if infection:
-		infection.cleanse(origin, BELL.GONG_RADIUS)
-
-	var offset:= head.global_position - Vector3.UP * (body_depth * 0.5) - origin
+	var center := head.global_position - Vector3.UP * (body_depth * 0.5)
+	var offset := center - origin
 	if offset.length_squared() > BELL.GONG_RADIUS * BELL.GONG_RADIUS:
+		if infection:
+			infection.cleanse(origin, traversal, springers)
 		return
 	match bell.apply_ring_status(false, overtuned_bells > 0, pickup_debuff_immunity() or body_panic_remaining > 0.0):
 		BELL.Contact.FATAL:
 			if not shield_blocks_hit():
 				start_bell_death()
 		BELL.Contact.RING:
+			cleanse_bell_ring(center)
 			if body_panic_remaining <= 0.0:
 				apply_concussion_from_bell()
 			flash_bell_ring()

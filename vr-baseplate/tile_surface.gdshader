@@ -53,8 +53,8 @@ void fragment() {
 		int index = flesh_range.x + i;
 		vec4 sphere = texelFetch(flesh_spheres, ivec2(index % 256, index / 256), 0);
 		vec3 offset = tile_position - sphere.xyz;
-		if (dot(offset, offset) <= sphere.w) {
-			infected = true;
+		if (dot(offset, offset) <= abs(sphere.w)) {
+			infected = sphere.w > 0.0;
 			break;
 		}
 	}
