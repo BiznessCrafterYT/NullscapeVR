@@ -7,7 +7,7 @@ var stick := false
 var digits := ""
 var digit := 0
 var entering := false
-var private_code := ""
+const OPTIONS := ["Host public","Random Server","Server Catalog","Host code room","Enter code","Host Wi-Fi","Find Wi-Fi"]
 
 const LOBBY_POSITION := Vector3(0, 0.75, 1.9)
 const ROW_HEIGHT := 0.082
@@ -121,10 +121,12 @@ func _process(_delta: float) -> void:
 	position = LOBBY_POSITION
 	rotation = Vector3(0,PI,0)
 	var w = net.wire
-	var choices := ["Host public","Find public","Host code room","Enter code","Host Wi-Fi","Find Wi-Fi"]
+	var choices := OPTIONS.duplicate()
 	if net.active():
 		choices = ["Leave lobby"]
 		if w.is_host():
+			if w.lobby:
+				choices.push_front("Lock Server" if w.room_code.is_empty() else "Unlock Server")
 			choices.push_front("Host Altars · "+("On" if net.rules.host_altars else "Off"))
 	elif entering:
 		choices = ["Digit  "+str(digit),"Backspace","Cancel"]
@@ -144,8 +146,8 @@ func _process(_delta: float) -> void:
 	var title: String = "MULTIPLAYER   ·   "+w.status
 	if net.active():
 		title += "\n%s   ·   %d players" % ["★ Host" if w.is_host() else "Waiting for host",net.rules.members.size()]
-		if private_code:
-			title += "   ·   "+private_code
+		if w.lobby:
+			title += "   ·   Unlocked" if w.room_code.is_empty() else "   ·   Locked   ·   Code "+w.room_code
 	if entering:
 		title += "\nCode  "+digits+"   ◀ ▶ change digit"
 	fit_label(heading, title)
@@ -161,10 +163,11 @@ func choose(i: int) -> void:
 		if w.is_host() and i == 0:
 			net.rules.host_altars = not net.rules.host_altars
 			net.dirty = true
+		elif w.is_host() and w.lobby and i == 1:
+			w.toggle_lock()
 		else:
 			w.leave()
 			net.game.intermission_shop.read_only = false
-			private_code = ""
 		return
 	if entering:
 		if i == 0:
@@ -177,22 +180,19 @@ func choose(i: int) -> void:
 		else:
 			entering = false
 		return
-	private_code = ""
 	match i:
 		0: w.online("create")
-		1: w.online("search")
-		2:
-			private_code = "%08d" % (Crypto.new().generate_random_bytes(4).decode_u32(0)%100000000)
-			w.online("create",private_code)
-		3:
+		1: w.online("random")
+		2: w.online("search")
+		3: w.online("create",w.new_code())
+		4:
 			entering = true
 			digits = ""
-		4: w.start_lan()
-		5: w.scan_lan()
+		5: w.start_lan()
+		6: w.scan_lan()
 		_:
-			var room = w.rooms[i-6]
+			var room = w.rooms[i-OPTIONS.size()]
 			if room.has("ip"):
 				w.start_lan(room.ip)
 			else:
-				private_code = room.code
 				w.online("join",room.code,room.room)

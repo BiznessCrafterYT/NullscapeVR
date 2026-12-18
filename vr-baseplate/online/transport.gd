@@ -102,6 +102,41 @@ func connected(id: int) -> void:
 		routes[host_id] = 1
 		send(host_id,{op="hello",ticket=ticket,proof=proof(local)})
 
+static func new_code() -> String:
+	return "%08d" % (Crypto.new().generate_random_bytes(4).decode_u32(0) % 100000000)
+
+static func bucket_for(code: String) -> String:
+	return BUCKET if code.is_empty() else BUCKET + "-" + code.sha256_text().left(32)
+
+func toggle_lock() -> void:
+	if busy or not lobby or not is_host():
+		return
+	var current = lobby
+	var token := generation
+	var old_bucket: String = current.bucket_id
+	var next_code := new_code() if room_code.is_empty() else ""
+	busy = true
+	status = "Updating server…"
+	current.bucket_id = bucket_for(next_code)
+	var saved: bool = await current.update_async()
+	if token != generation or lobby != current:
+		return
+	busy = false
+	if not is_host():
+		return
+	if not saved:
+		current.bucket_id = old_bucket
+		status = "Access update failed"
+		return
+	room_code = next_code
+	rooms.clear()
+	status = "Hosting"
+	# Only admitted peers get the new code, including a future host.
+	broadcast({op="access",code=room_code})
+
+func accepts_proof(uid: String, value: Variant) -> bool:
+	return lobby.bucket_id == bucket_for(room_code) and value == proof(uid)
+
 func proof(uid: String) -> String:
 	return (room_code + ":" + lobby.lobby_id + ":" + uid).sha256_text() if lobby and room_code else ""
 
@@ -149,7 +184,7 @@ func _process(delta: float) -> void:
 			continue
 		var uid: String = pending[id]
 		if msg.get("op") == "hello" and is_host() and not routes.values().has(id):
-			if lobby and msg.get("proof") != proof(uid):
+			if lobby and not accepts_proof(uid,msg.get("proof")):
 				peer.disconnect_peer(id)
 				var member = lobby.get_member_by_product_user_id(uid)
 				if member:
@@ -173,11 +208,14 @@ func _process(delta: float) -> void:
 				addresses[uid] = peer.get_peer(id).get_remote_address()
 				tickets[uid] = Crypto.new().generate_random_bytes(24).hex_encode()
 			routes[uid] = id
-			send(uid,{op="welcome",ticket=tickets.get(uid,"")})
+			send(uid,{op="welcome",ticket=tickets.get(uid,""),code=room_code})
 			changed.emit()
 		elif routes.get(uid) != id:
 			continue
+		elif lobby and msg.get("op") == "access" and uid == host_id:
+			room_code = msg.code
 		elif msg.get("op") == "welcome" and uid == host_id:
+			room_code = msg.get("code",room_code)
 			ticket = msg.get("ticket","")
 			status = "Connected"
 			changed.emit()
@@ -227,6 +265,42 @@ func discover(delta: float) -> void:
 			rooms.append({name="Wi-Fi "+parts[1],ip=ip,seen=Time.get_ticks_msec()})
 	rooms = rooms.filter(func(r): return Time.get_ticks_msec()-r.seen < 3500).slice(0,20)
 
+func join_room(service, room, bucket: String, token: int):
+	if not room or room.bucket_id != bucket or room.available_slots <= 0:
+		return null
+	var joined = await service.join_async(room)
+	# Search results can become stale between selection and EOS admission.
+	if joined and (token != generation or joined.bucket_id != bucket):
+		await joined.leave_async()
+		return null
+	return joined
+
+func search_rooms(service, code: String, random_join: bool, token: int):
+	var bucket := bucket_for(code)
+	var found = await service.search_by_bucket_id_async(bucket)
+	if token != generation:
+		return null
+	if found == null:
+		status = "Server search failed"
+		return null
+	var candidates := []
+	for entry in found:
+		if entry.bucket_id == bucket and entry.available_slots > 0:
+			candidates.append(entry)
+	if not random_join:
+		for entry in candidates:
+			rooms.append({name="Lobby "+entry.lobby_id.right(6),room=entry,code=code})
+		status = "Found %d servers" % rooms.size() if code.is_empty() else ("Select server below" if rooms else "Code unavailable")
+		return null
+	candidates.shuffle()
+	for entry in candidates:
+		status = "Joining random server…"
+		var joined = await join_room(service,entry,BUCKET,token)
+		if joined or token != generation:
+			return joined
+	status = "No open servers available"
+	return null
+
 func online(action: String, code := "", room = null) -> void:
 	if busy or peer:
 		return
@@ -252,29 +326,22 @@ func online(action: String, code := "", room = null) -> void:
 		return
 	if token != generation:
 		return
-	var bucket := BUCKET if code.is_empty() else BUCKET+"-"+code.sha256_text().left(32)
+	var bucket := bucket_for(code)
 	var result
 	if action == "create":
 		result = await bridge.create(bucket)
 	elif action == "join":
-		if room.bucket_id == bucket:
-			result = await service.join_async(room)
+		result = await join_room(service,room,bucket,token)
 	else:
-		var found = await service.search_by_bucket_id_async(bucket)
-		if token != generation:
-			return
-		for entry in (found if found else []):
-			if entry.bucket_id == bucket and entry.available_slots > 0:
-				rooms.append({name="Lobby "+entry.lobby_id.right(6),room=entry,code=code})
-		status = "Found %d lobbies" % rooms.size()
-		busy = false
+		result = await search_rooms(service,code,action == "random",token)
+	if token != generation:
+		if result:
+			result.leave_async()
 		return
 	busy = false
 	if not result:
-		status = "Lobby unavailable"
-		return
-	if token != generation:
-		result.leave_async()
+		if action in ["create","join"]:
+			status = "Server unavailable"
 		return
 	lobby = result
 	room_code = code
