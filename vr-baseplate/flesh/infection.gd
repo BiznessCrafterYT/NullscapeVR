@@ -2,77 +2,97 @@ extends Node3D
 
 const PROGRESSION := preload("res://progression_events.gd")
 
-const GRID := preload("res://chunk_grid.gd")
+const BASE_RADIUS := 12.0
+const LIFETIME := 10.0
+const ROW_WIDTH := 256
+const SAMPLE_STEP := 0.1
+const CONTACT_RADIUS := 0.45
 const APPLY := preload("res://flesh/Flesh_Effect_Apply.ogg")
 const HEAVY := preload("res://flesh/Heavy_fleshed.ogg")
 const END := preload("res://flesh/Flesh_Effect_End.ogg")
 const ICE := [preload("res://flesh/Flesh_-_ice1.ogg"), preload("res://flesh/Flesh_-_ice2.ogg"), preload("res://flesh/Flesh_-_ice3.ogg")]
 var tiles := {}
-var pending := {}
 var immune_until := {}
 var severity := 0
 var remaining := 0.0
 var immunity := 0.0
 var clock := 0.0
 var spread_at := 0.0
+var next_expiry := INF
 var shape := SphereShape3D.new()
 var query := PhysicsShapeQueryParameters3D.new()
-var infected_material := ShaderMaterial.new()
+var sphere_image: Image
+var sphere_texture: ImageTexture
+var dirty := false
 var redwashed_pads := {}
-var tile_spread_multiplier := 1.0
+var bloodier_meat := false
 var airborne_flesh := false
 var mass_infection := false
 
 func _ready() -> void:
 	query.shape = shape
 	query.collision_mask = 1
-	infected_material.shader = preload("res://tile_surface.gdshader")
-	infected_material.set_shader_parameter("fleshed", true)
-	infected_material.set_shader_parameter("flesh_texture", preload("res://flesh/red.png"))
+	get_parent().tile_material.set_shader_parameter("flesh_texture", preload("res://flesh/red.png"))
 
-func nearby(point: Vector3, radius: float, measure_distance := false) -> Dictionary:
+
+func nearby(point: Vector3, radius: float) -> Dictionary:
 	shape.radius = radius
 	query.transform.origin = point
 	var result := {}
-	for hit in get_world_3d().direct_space_state.intersect_shape(query, 256):
-		var tile = hit.collider.get_parent()
-		if tile.get_parent() == get_parent().get_node("Chunks"):
-			if measure_distance:
-				var distance := surface_distance_squared(hit.collider, point)
-				result[tile] = minf(result.get(tile, INF), distance)
-			else:
+	var chunks := get_parent().get_node("Chunks")
+	var limit := 256
+	while true:
+		var hits := get_world_3d().direct_space_state.intersect_shape(query, limit)
+		for hit in hits:
+			var tile: Node = hit.collider.get_parent()
+			if tile and tile.get_parent() == chunks and not tile.has_meta(&"collapsed"):
 				result[tile] = true
+		if hits.size() < limit:
+			break
+		limit *= 2
 	return result
 
-func surface_distance_squared(body: StaticBody3D, point: Vector3) -> float:
-	var local := body.to_local(point)
-	var shape_resource = body.get_child(0).shape
-	if shape_resource is BoxShape3D:
-		var half_size: Vector3 = shape_resource.size * 0.5
-		return local.distance_squared_to(local.clamp(-half_size, half_size))
-	# The spawn platform uses a concave mesh with vertices baked to world scale.
-	var mesh: Mesh = body.get_child(1).mesh
-	if not mesh.has_meta("infection_faces"):
-		mesh.set_meta("infection_faces", mesh.get_faces())
-	var faces: PackedVector3Array = shape_resource.get_faces() if shape_resource is ConcavePolygonShape3D else mesh.get_meta("infection_faces")
-	var center := mesh.get_aabb().get_center()
-	var best := INF
-	var inside: bool = shape_resource is ConvexPolygonShape3D
-	for i in range(0, faces.size(), 3):
-		var a := faces[i]
-		var b := faces[i + 1]
-		var c := faces[i + 2]
-		var normal := (b - a).cross(c - a).normalized()
-		var height := normal.dot(local - a)
-		if height * normal.dot(center - a) < 0.0:
-			inside = false
-		var proj := local - normal * height
-		if (b-a).cross(proj-a).dot(normal) >= 0 and (c-b).cross(proj-b).dot(normal) >= 0 and (a-c).cross(proj-c).dot(normal) >= 0:
-			best = minf(best, height * height)
-		else:
-			for edge in [[a,b], [b,c], [c,a]]:
-				best = minf(best, local.distance_squared_to(Geometry3D.get_closest_point_to_segment(local, edge[0], edge[1])))
-	return 0.0 if inside else best
+
+func set_range(tile: Node3D, span: Vector2i) -> void:
+	for body in tile.get_children():
+		if body is StaticBody3D:
+			body.get_child(1).set_instance_shader_parameter(&"flesh_range", span)
+
+
+func upload() -> void:
+	if not dirty:
+		return
+	dirty = false
+	var data := PackedVector4Array()
+	for tile in tiles:
+		if not is_instance_valid(tile) or tile is MeshInstance3D or tile.has_meta(&"collapsed"):
+			continue
+		var state: Dictionary = tiles[tile]
+		if state.whole_until > clock:
+			set_range(tile, Vector2i(0,-1))
+			continue
+		var start := data.size()
+		var patches: Array = state.patches
+		# Newest first, so large freshly covered areas exit after one lookup.
+		for i in range(patches.size()-1,-1,-1):
+			data.append(patches[i].sphere)
+		set_range(tile, Vector2i(start,data.size()-start))
+	if data.is_empty():
+		return
+	var rows := ceili(float(data.size()) / ROW_WIDTH)
+	var grow := not sphere_image or sphere_image.get_height() < rows
+	if grow:
+		sphere_image = Image.create(ROW_WIDTH,nearest_po2(rows),false,Image.FORMAT_RGBAF)
+	for i in data.size():
+		var v := data[i]
+		@warning_ignore("integer_division")
+		sphere_image.set_pixel(i % ROW_WIDTH,i / ROW_WIDTH,Color(v.x,v.y,v.z,v.w))
+	if grow:
+		sphere_texture = ImageTexture.create_from_image(sphere_image)
+		get_parent().tile_material.set_shader_parameter("flesh_spheres",sphere_texture)
+	else:
+		sphere_texture.update(sphere_image)
+
 
 func paint(tile: Node3D, infected: bool) -> void:
 	if not is_instance_valid(tile) or tile.has_meta(&"collapsed"):
@@ -88,11 +108,7 @@ func paint(tile: Node3D, infected: bool) -> void:
 			redwashed_pads[kind] = redwashed
 		tile.material_override = redwashed_pads[kind] if infected else clean
 		return
-	for body in tile.get_children():
-		if body is StaticBody3D:
-			var visual := body.get_child(1) as MeshInstance3D
-			var clean_material: Material = null if visual.has_meta(&"spawn_artwork") else get_parent().tile_material
-			visual.material_override = infected_material if infected else clean_material
+	set_range(tile, Vector2i(0,-1 if infected else 0))
 
 func sound(clip: AudioStream, point: Variant = null) -> void:
 	var player = AudioStreamPlayer.new() if point == null else AudioStreamPlayer3D.new()
@@ -110,9 +126,8 @@ func cleanse(point: Vector3, radius: float) -> void:
 		if is_instance_valid(surface) and surface is MeshInstance3D and surface.global_position.distance_squared_to(point) <= radius * radius:
 			targets[surface] = true
 	for tile in targets:
-		if tiles.has(tile) or pending.has(tile):
+		if tiles.has(tile):
 			immune_until[tile] = clock + 2.0
-			pending.erase(tile)
 		if tiles.erase(tile):
 			paint(tile, false)
 
@@ -122,7 +137,6 @@ func cleanse_all_tiles() -> void:
 			paint(tile, false)
 			immune_until[tile] = clock + 2.0
 	tiles.clear()
-	pending.clear()
 
 
 func clear_player() -> bool:
@@ -134,7 +148,7 @@ func clear_player() -> bool:
 	sound(END)
 	return true
 
-func advance(delta: float, level: int, enemies: Array, probes: PackedVector3Array, traversal: Node3D = null, local_immunity := false, ignore_tiles := false) -> void:
+func advance(delta: float, level: int, enemies: Array, probes: PackedVector3Array, traversal: Node3D = null, local_immunity := false, ignore_tiles := false, springers: Array = []) -> void:
 	clock += delta
 	var duration := 1.5 if level >= PROGRESSION.unlock(PROGRESSION.STRONGER_FLESH) else 1.0
 	if severity > 0:
@@ -148,44 +162,21 @@ func advance(delta: float, level: int, enemies: Array, probes: PackedVector3Arra
 		for point in probes:
 			if enemy.global_position.distance_squared_to(point) <= enemy.RADIUS ** 2:
 				contact = 2
+	if clock >= next_expiry or clock >= spread_at:
+		expire()
 	if clock >= spread_at:
-		spread_at = clock + 0.1
-		for tile in tiles.keys():
-			if not is_instance_valid(tile) or tiles[tile].until <= clock:
-				tiles.erase(tile)
-				if is_instance_valid(tile):
-					paint(tile, false)
-			elif mass_infection and tiles[tile].rank == 1 and clock >= float(tiles[tile].infected_at) + 2.0:
-				tiles[tile].rank = 2
-				sound(HEAVY, tile.global_position)
-		var exposed := {}
-		var heavy := {}
+		spread_at = clock + SAMPLE_STEP
+		var radius := BASE_RADIUS * (2.0 if bloodier_meat else 1.0)
 		for enemy in enemies:
+			var center: Vector3 = enemy.global_position
 			if airborne_flesh:
-				infect_airborne_contacts(enemy.global_position, enemy.RADIUS, traversal, duration)
-			var distances := nearby(enemy.global_position, tile_spread_radius(level), true)
-			for tile in distances:
-				exposed[tile] = minf(exposed.get(tile, INF), distances[tile])
-				if level >= PROGRESSION.unlock(PROGRESSION.HEAVY_FLESH) and distances[tile] <= enemy.RADIUS ** 2:
-					heavy[tile] = true
-		for tile in pending.keys():
-			if not exposed.has(tile):
-				pending.erase(tile)
-		for tile in immune_until.keys():
-			if clock >= immune_until[tile]:
-				immune_until.erase(tile)
-		for tile in exposed:
-			if tiles.has(tile):
-				if heavy.has(tile):
-					infect_tile(tile, 2, duration)
-			elif not immune_until.has(tile) and not pending.has(tile):
-				pending[tile] = clock + randf_range(2.0, 3.0)
-		var ordered := pending.keys()
-		ordered.sort_custom(func(a, b): return exposed[a] < exposed[b])
-		for tile in ordered:
-			if clock < pending[tile]:
-				break
-			infect_tile(tile, 2 if heavy.has(tile) else 1, duration)
+				infect_airborne_contacts(center, radius, traversal, springers)
+			var heavy := {}
+			if level >= PROGRESSION.unlock(PROGRESSION.HEAVY_FLESH):
+				heavy = nearby(center, enemy.RADIUS)
+			for tile in nearby(center, radius):
+				stamp(tile,center,radius,2 if heavy.has(tile) else 1)
+	upload()
 	if immunity > 0:
 		return
 	if ignore_tiles:
@@ -193,10 +184,9 @@ func advance(delta: float, level: int, enemies: Array, probes: PackedVector3Arra
 		return
 	var touched := {}
 	for point in probes:
-		touched.merge(nearby(point, 0.065))
-	for tile in touched:
-		if tiles.has(tile):
-			contact = maxi(contact, tiles[tile].rank)
+		for tile in nearby(point,0.065):
+			contact = maxi(contact, rank_at(tile,point))
+			touched[tile] = point
 	if airborne_flesh and traversal:
 		var pads: Dictionary = traversal.touching
 		if local_immunity:
@@ -208,25 +198,46 @@ func advance(delta: float, level: int, enemies: Array, probes: PackedVector3Arra
 			if tiles.has(pad):
 				contact = maxi(contact, tiles[pad].rank)
 	infect_player(contact, duration)
-	if severity > 0:
+	# A carrier can spread infection at contact without turning the remainder
+	# of a partially covered tile red the instant a player steps into it.
+	if severity > 0 and not touched.is_empty():
 		for tile in touched:
-			if immune_until.get(tile, 0.0) <= clock:
-				infect_tile(tile, severity, duration)
-
-func tile_spread_radius(level: int) -> float:
-	return GRID.CHUNK_SIZE.x * (3.0 if level >= PROGRESSION.unlock(PROGRESSION.STRONGER_FLESH) else 1.5) * tile_spread_multiplier
+			if not tiles.has(tile):
+				stamp(tile,touched[tile],CONTACT_RADIUS,severity)
+		upload()
 
 
-func infect_airborne_contacts(point: Vector3, radius: float, traversal: Node3D, duration: float) -> void:
+static func fully_inside(mesh: MeshInstance3D, center: Vector3, radius: float) -> bool:
+	# Accept enclosed bounds cheaply. Near the boundary, check the actual
+	# vertices so empty corners of the box cannot disqualify a rounded mesh.
+	var box := mesh.global_transform * mesh.get_aabb()
+	var r2 := radius * radius
+	if center.distance_squared_to(center.clamp(box.position,box.end)) > r2:
+		return false
+	if ((box.get_center()-center).abs()+box.size*0.5).length_squared() <= r2:
+		return true
+	var source := mesh.mesh
+	if not source.has_meta(&"flesh_vertices"):
+		var vertices := PackedVector3Array()
+		for i in source.get_surface_count():
+			vertices.append_array(source.surface_get_arrays(i)[Mesh.ARRAY_VERTEX])
+		source.set_meta(&"flesh_vertices",vertices)
+	var points: PackedVector3Array = source.get_meta(&"flesh_vertices")
+	var pose := mesh.global_transform
+	for vertex in points:
+		if center.distance_squared_to(pose * vertex) > r2:
+			return false
+	return not points.is_empty()
+
+
+func infect_airborne_contacts(point: Vector3, radius: float, traversal: Node3D, springers: Array) -> void:
 	if traversal:
-		for pad in traversal.pads_touching(point, radius):
-			if immune_until.get(pad, 0.0) <= clock:
-				infect_tile(pad, 1, duration)
-	shape.radius = radius
-	query.transform.origin = point
-	for hit in get_world_3d().direct_space_state.intersect_shape(query, 256):
-		if hit.collider.is_in_group(&"springers"):
-			hit.collider.apply_flesh()
+		for pad in traversal.pads_touching(point,radius):
+			if immune_until.get(pad,0.0) <= clock and fully_inside(pad,point,radius):
+				infect_tile(pad,1)
+	for springer in springers:
+		if is_instance_valid(springer) and not springer.infected and fully_inside(springer.visual,point,radius):
+			springer.apply_flesh()
 
 
 var debuff_duration_multiplier := 1.0
@@ -242,12 +253,96 @@ func infect_player(rank: int, duration: float) -> bool:
 	return true
 
 
-func infect_tile(tile: Node3D, rank: int, duration: float) -> void:
-	if tiles.has(tile) and tiles[tile].rank >= rank:
+func expire() -> void:
+	next_expiry = INF
+	for tile in immune_until.keys():
+		if clock >= immune_until[tile]:
+			immune_until.erase(tile)
+	for tile in tiles.keys():
+		if not is_instance_valid(tile) or tile.has_meta(&"collapsed"):
+			tiles.erase(tile)
+			dirty = true
+			continue
+		var state: Dictionary = tiles[tile]
+		if state.whole_until > 0.0 and state.whole_until <= clock:
+			state.whole_until = 0.0
+			dirty = true
+		while not state.patches.is_empty() and state.patches.front().until <= clock:
+			state.patches.pop_front()
+			dirty = true
+		if state.whole_until > clock:
+			next_expiry = minf(next_expiry,state.whole_until)
+		if not state.patches.is_empty():
+			next_expiry = minf(next_expiry,state.patches.front().until)
+		if state.whole_until == 0.0 and state.patches.is_empty():
+			tiles.erase(tile)
+			paint(tile,false)
+		elif mass_infection and state.rank == 1 and clock >= state.infected_at + 2.0:
+			state.rank = 2
+			sound(HEAVY,tile.global_position)
+
+
+func rank_at(tile: Node3D, point: Vector3) -> int:
+	if not tiles.has(tile):
+		return 0
+	var state: Dictionary = tiles[tile]
+	if state.whole_until > clock:
+		return state.rank
+	var patches: Array = state.patches
+	for i in range(patches.size()-1,-1,-1):
+		var v: Vector4 = patches[i].sphere
+		if point.distance_squared_to(Vector3(v.x,v.y,v.z)) <= v.w:
+			return state.rank
+	return 0
+
+
+func state_for(tile: Node3D, rank: int) -> Dictionary:
+	if not tiles.has(tile):
+		tiles[tile] = {"rank":0,"infected_at":clock,"whole_until":0.0,"patches":[]}
+	var state: Dictionary = tiles[tile]
+	if rank > state.rank:
+		state.rank = rank
+		sound(HEAVY if rank == 2 else APPLY,tile.global_position)
+		if rank == 1:
+			sound(ICE.pick_random(),tile.global_position)
+	return state
+
+
+func stamp(tile: Node3D, center: Vector3, radius: float, rank: int) -> void:
+	if immune_until.get(tile,0.0) > clock:
 		return
-	pending.erase(tile)
-	paint(tile, true)
-	tiles[tile] = {"rank": rank, "until": clock + 10 * duration, "infected_at": clock}
-	sound(HEAVY if rank == 2 else APPLY, tile.global_position)
-	if rank == 1:
-		sound(ICE.pick_random(), tile.global_position)
+	var state := state_for(tile,rank)
+	next_expiry = minf(next_expiry,clock+LIFETIME)
+	# A fresh sphere enclosing the entire tile supersedes all older patches.
+	# Cache its bounds only for the lifetime of this infection.
+	if not state.has("bounds"):
+		var bounds := AABB()
+		for body in tile.get_children():
+			if body is StaticBody3D:
+				var visual := body.get_child(1) as MeshInstance3D
+				var part := visual.global_transform * visual.get_aabb()
+				bounds = bounds.merge(part) if bounds.has_surface() else part
+		state.bounds = bounds
+	var box: AABB = state.bounds
+	if box.has_surface() and ((box.get_center()-center).abs()+box.size*0.5).length_squared() <= radius*radius:
+		if state.whole_until == 0.0:
+			dirty = true
+		state.whole_until = clock + LIFETIME
+		state.patches.clear()
+		return
+	var sphere := Vector4(center.x,center.y,center.z,radius*radius)
+	var patches: Array = state.patches
+	if not patches.is_empty() and patches.back().sphere == sphere:
+		patches.back().until = clock + LIFETIME
+		return
+	patches.append({"sphere":sphere,"until":clock+LIFETIME})
+	dirty = true
+
+
+# Explicit whole-object sources: altar effects, Springer landings and pads.
+func infect_tile(tile: Node3D, rank: int) -> void:
+	var state := state_for(tile,rank)
+	if state.whole_until == 0.0:
+		paint(tile,true)
+	next_expiry = minf(next_expiry,clock+LIFETIME)
+	state.whole_until = clock + LIFETIME

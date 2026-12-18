@@ -21,7 +21,7 @@ const DUALITY := preload("res://duality_altar.gd")
 const HOARDING_ENEMIES := [&"bell", &"flesh", &"telefragger", &"husk", &"operator", &"kolona",
 	&"cadence", &"guardian", &"sigil", &"baby", &"icbm", &"springer", &"mart"]
 const HOARDING_STACKS := [&"bigger_trihs", &"jackpot", &"volatile_implosions", &"big_baby",
-	&"baby_steps", &"bigger_blast", &"bigger_marts", &"bloodier_meat", &"horse_skipping", &"leo"]
+	&"baby_steps", &"bigger_blast", &"bigger_marts", &"horse_skipping", &"leo"]
 const ENEMY_CURSES := {
 	&"scrapmaw": [&"efficient_coolant", &"supersonic_lasers", &"cross_beams"],
 	&"bell": [&"more_ringing", &"concussion", &"mighty_gong", &"concussive_blast", &"resonating_shockwaves", &"alluring_arrangement"],
@@ -1076,7 +1076,7 @@ func available_enemies(ignore_caps := false, ignore_level := false, bypass_unloc
 	for enemy in [
 		{"id": &"bell", "title": "Bell", "detail": "Ringing it launches you", 
 			"icon": preload("res://bell/Bell.png"), "min_level": 1, "cap": ENEMY_CAP}, 
-		{"id": &"flesh", "title": "Flesh", "detail": "Infects nearby tiles", 
+		{"id": &"flesh", "title": "Flesh", "detail": "Infects tile surfaces within 12 m for 10 seconds", 
 			"icon": preload("res://flesh/icon.png"), "min_level": FLESH_MIN_LEVEL, "cap": 2}, 
 		{"id": &"telefragger", "title": "Telefragger", "detail": "Teleports ahead of you", 
 			"icon": preload("res://telefragger/icon.png"), "min_level": 8, "cap": 2}, 
@@ -1554,9 +1554,9 @@ func normal_pool(chaos := false, defer_scrapmaw := false) -> Array[Dictionary]:
 	for offer in [
 		{"id":&"weaker_jump_pads","title":"Weaker Jump Pads","level":1,"detail":"Jump Pads and Grapple Points launch 40% slower","icon":preload("res://icons/WeakerJumpPads.png")},
 		{"id": &"bloodier_meat", "title": "Bloodier Meat", "level": 5, "requires_enemy": &"flesh",
-			"detail": "Flesh infects tiles from 3× farther away", "icon": preload("res://icons/BloodierMeat.png")},
+			"detail": "Flesh infection radius increases from 12 m to 24 m", "icon": preload("res://icons/BloodierMeat.png")},
 		{"id": &"airborne_flesh", "title": "Airborne Flesh", "level": 5, "requires_enemy": &"flesh",
-			"requires_additional_enemy": &"springer", "detail": "Flesh infects Jump Pads, Grapple Points, and Springers",
+			"requires_additional_enemy": &"springer", "detail": "Flesh infects fully enclosed Jump Pads, Grapple Points, and Springers",
 			"icon": preload("res://icons/AirborneFlesh.png")},
 		{"id":&"problem_child","title":"Problem Child","level":5,"requires_enemy":&"baby","detail":"40% chance to feint before a dash","icon":preload("res://baby/ProblemChildIcon.png")},
 		{"id":&"big_baby","title":"Big Baby","level":1,"requires_enemy":&"baby","detail":"25% bigger · 15 m dashes","icon":preload("res://baby/BigBaby.png")},
@@ -2603,7 +2603,7 @@ func sync_live_curse_state(old_savory: int, preserve_generation := false) -> voi
 		geometry.update_live_trihs((1 << more_trihs) if level_number >= PROGRESSION.unlock(PROGRESSION.TRIPMINES) else 0, 1.0 + 0.3 * normal_stacks.get(&"bigger_trihs", 0))
 		geometry.update_live_beacon_mirage(normal_stacks.has(&"beacon_mirage"))
 	if infection:
-		infection.tile_spread_multiplier = 1.0 + 2.0 * normal_stacks.get(&"bloodier_meat", 0)
+		infection.bloodier_meat = normal_stacks.has(&"bloodier_meat")
 		infection.airborne_flesh = normal_stacks.has(&"airborne_flesh")
 		infection.mass_infection = greater_owned.has(&"mass_infection")
 	if traversal:
@@ -3270,7 +3270,7 @@ func ensure_infection() -> void :
 		infection = INFECTION.new()
 		infection.debuff_immune = pickup_debuff_immunity()
 		infection.debuff_duration_multiplier = debuff_duration_multiplier()
-		infection.tile_spread_multiplier = 1.0 + 2.0 * normal_stacks.get(&"bloodier_meat", 0)
+		infection.bloodier_meat = normal_stacks.has(&"bloodier_meat")
 		infection.airborne_flesh = normal_stacks.has(&"airborne_flesh")
 		infection.mass_infection = greater_owned.has(&"mass_infection")
 		geometry.add_child(infection)
@@ -3619,7 +3619,7 @@ func apply_chance_effect(effect: StringName, origin: Vector3, source_tile: Node3
 			if source_tile != null:
 				tiles.push_front(source_tile)
 			for i in ceili(tiles.size() * 0.5):
-				infection.infect_tile(tiles[i], 1, 1.5 if level_number >= PROGRESSION.unlock(PROGRESSION.STRONGER_FLESH) else 1.0)
+				infection.infect_tile(tiles[i], 1)
 			var count := 4 if high else 1
 			for i in count:
 				var offset := Vector3.ZERO if i == 0 else Vector3.FORWARD.rotated(Vector3.UP, TAU * (i - 1) / 3.0) * 1.5
@@ -4871,7 +4871,7 @@ func update_springers(delta: float, probes: PackedVector3Array, waist: Vector3, 
 			elif springer.infected and infection:
 				var tile := springer.landing_tile
 				if is_instance_valid(tile) and infection.immune_until.get(tile, 0.0) <= infection.clock:
-					infection.infect_tile(tile, 1, duration)
+					infection.infect_tile(tile, 1)
 			var contacts := {}
 			for i in probes.size():
 				if springer.impact_contains(probes[i]):
@@ -4969,7 +4969,7 @@ func update_level(delta: float) -> void :
 	if not online.guest():
 		geometry.advance_collapse(delta)
 	if greater_owned.has(&"hollow_tiles"):
-		geometry.advance_hollow(delta, infection.infected_material if is_instance_valid(infection) else null)
+		geometry.advance_hollow(delta, null)
 	if not online.dead and check_void():
 		return
 
@@ -5142,7 +5142,7 @@ func update_level(delta: float) -> void :
 		for enemy in flesh_enemies:
 			enemy.global_position = enemy.global_position.move_toward(waist, 2.0 * delta)
 		var old_rank:= infection.severity
-		infection.advance(delta, level_number, flesh_enemies, vulnerable_debuff_probes(probes, parts), traversal, has_local_panic(), spirit.active)
+		infection.advance(delta, level_number, flesh_enemies, vulnerable_debuff_probes(probes, parts), traversal, has_local_panic(), spirit.active, springers)
 		if infection.severity != old_rank:
 			apply_jump_upgrades()
 	for enemy in telefraggers:

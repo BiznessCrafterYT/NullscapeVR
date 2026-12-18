@@ -24,7 +24,7 @@ const NOTICES := [
 	[[SEAMINES], "#FF6900", "More familiar remnants make their way here...", "Seamines now appear."],
 	[HUSKS, "#61009E", "The sound of footsteps echoes behind you...", "More Husks join the congaline."],
 	[[HEAVY_FLESH], "#C80000", "A sickly sweet odor fills the air, the hivemind grows stronger...", "Flesh can now convert light flesh to heavy flesh."],
-	[[STRONGER_FLESH], "#C80000", "A sickly sweet odor fills the air, the hivemind grows stronger...", "Flesh has further range and effect duration."],
+	[[STRONGER_FLESH], "#C80000", "A sickly sweet odor fills the air, the hivemind grows stronger...", "Flesh debuffs on players last 50% longer."],
 	[ICBMS, "#78B922", "The sound of sirens blaring pierce your ears...", "More ICBMs now appear."],
 	[[HIGHRISE], "#CB0000", "The smell of metal and smoke lingers...", "Highrise tiles can begin to appear."],
 	[SPRINGERS, "#A8A8A8", "The ground beneath you rumbles...", "More Springers now appear."],

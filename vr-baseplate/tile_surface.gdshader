@@ -2,7 +2,10 @@ shader_type spatial;
 
 // #FAFDFE in sRGB. Godot converts source colors for the active renderer.
 uniform vec4 tile_white : source_color = vec4(0.980392157, 0.992156863, 0.996078431, 1.0);
-uniform bool fleshed = false;
+// Zero means clean, negative means a whole-tile effect, otherwise a
+// contiguous range of world-space spheres for just this tile.
+instance uniform ivec2 flesh_range = ivec2(0);
+uniform sampler2D flesh_spheres : filter_nearest, repeat_disable;
 uniform sampler2D flesh_texture : source_color, repeat_enable, filter_linear_mipmap;
 uniform float whitening = 0.0;
 uniform sampler2D hollow_events : filter_nearest, repeat_disable;
@@ -42,13 +45,23 @@ void fragment() {
 		vec3 blue = mix(vec3(0.24, 0.62, 0.89), vec3(0.68, 0.89, 1.0), mix(checker, 0.5, blend));
 		ALBEDO = mix(mix(vec3(0.42, 0.72, 0.92), blue, top), tile_white.rgb, whitening);
 	}
-	if (fleshed) {
+	if (fanny_pack_tint.a > 0.0) {
+		ALBEDO = mix(fanny_pack_tint.rgb, tile_white.rgb, whitening);
+	}
+	bool infected = flesh_range.y < 0;
+	for (int i = 0; i < flesh_range.y; i++) {
+		int index = flesh_range.x + i;
+		vec4 sphere = texelFetch(flesh_spheres, ivec2(index % 256, index / 256), 0);
+		vec3 offset = tile_position - sphere.xyz;
+		if (dot(offset, offset) <= sphere.w) {
+			infected = true;
+			break;
+		}
+	}
+	if (infected) {
 		vec3 n = abs(normalize(cross(dFdx(tile_position), dFdy(tile_position))));
 		vec2 plane = n.y >= max(n.x, n.z) ? tile_position.xz : (n.x > n.z ? tile_position.zy : tile_position.xy);
 		ALBEDO = texture(flesh_texture, plane / 1.3716).rgb;
-	}
-	if (fanny_pack_tint.a > 0.0) {
-		ALBEDO = mix(fanny_pack_tint.rgb, tile_white.rgb, whitening);
 	}
 	if (breaking_age >= 0.0) {
 		vec3 n = abs(normalize(cross(dFdx(tile_position), dFdy(tile_position))));
