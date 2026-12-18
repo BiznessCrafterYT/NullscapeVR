@@ -4,10 +4,16 @@ const MODEL := preload("res://pylons/Pylon.glb")
 const SOUND := preload("res://pylons/activate.ogg")
 const PINK := Color("#FF5298")
 const DURATION := 13.5
-const AUDIO_LOCK := 12.5
 const BEAM_AT := DURATION + 1.5
 const COUNT := 4
-const HALF_SIDE := 2.5
+# The GLB has asymmetric stairs. This yaw gives equal X and Z spans.
+const MODEL_YAW := 1.19727734
+const MODEL_WIDTH := 3.540586
+const MODEL_CENTER := Vector3(-0.085218, 0.011795, -0.026260)
+const WIDTH := 25.0
+const SCALE_FACTOR := WIDTH / MODEL_WIDTH
+const HALF_HEIGHT := 4.902968 * SCALE_FACTOR * 0.5
+const HALF_BOX := Vector3(WIDTH * 0.5, HALF_HEIGHT, WIDTH * 0.5) + Vector3.ONE * 2.5
 
 var sites := PackedVector3Array()
 var timers := PackedFloat64Array([0,0,0,0])
@@ -31,19 +37,20 @@ static func choose_sites(bounds: Array[AABB]) -> PackedVector3Array:
 	for point in hull:
 		rect = rect.expand(point)
 	var candidates := PackedVector3Array()
+	var margins := PackedFloat32Array()
 	var gaps := PackedFloat32Array()
 	for x in 19:
 		for z in 19:
 			var p := rect.position + rect.size * Vector2(x+1,z+1) / 20.0
 			if not Geometry2D.is_point_in_polygon(p, hull):
 				continue
-			var inside := true
+			var margin := INF
 			for edge in range(1,hull.size()):
-				if p.distance_squared_to(Geometry2D.get_closest_point_to_segment(p,hull[edge-1],hull[edge])) < 9.0:
-					inside = false
-					break
-			if not inside:
-				continue
+				var a := hull[edge-1]
+				var b := hull[edge]
+				var normal := (b-a).orthogonal().normalized().abs()
+				var distance := p.distance_to(Geometry2D.get_closest_point_to_segment(p,a,b))
+				margin = minf(margin, distance - WIDTH * 0.5 * (normal.x + normal.y))
 			var nearest := INF
 			var top := -INF
 			var local_top := -INF
@@ -54,10 +61,11 @@ static func choose_sites(bounds: Array[AABB]) -> PackedVector3Array:
 				if d < nearest:
 					nearest = d
 					top = box.end.y
-				if d < 30.0*30.0:
+				if d < 43.0*43.0:
 					local_top = maxf(local_top,box.end.y)
-			var y := maxf(top + 32.0, local_top + 29.0)
-			if y <= top + 72.0:
+			var y := maxf(top, local_top) + 26.0 + HALF_HEIGHT
+			if y + HALF_HEIGHT <= top + 75.0:
+				margins.append(margin)
 				candidates.append(Vector3(p.x,y,p.y))
 				gaps.append(sqrt(nearest))
 	var result := PackedVector3Array()
@@ -68,15 +76,27 @@ static func choose_sites(bounds: Array[AABB]) -> PackedVector3Array:
 			var point := candidates[j]
 			var flat := Vector2(point.x,point.z)
 			var spread := flat.length()
+			var clearance := INF
 			for used in result:
+				var delta := (point-used).abs()
+				clearance = minf(clearance,maxf(delta.x,delta.z))
 				spread = minf(spread, flat.distance_to(Vector2(used.x,used.z)))
-			if spread < 6.0:
+			if spread < 5.0:
 				continue
-			var score := spread + minf(gaps[j],28.0)
-			if gaps[j] >= 28.0:
-				score += rect.size.length()
-				if spread >= 28.0:
-					score += rect.size.length()
+			# Prefer disjoint activation boxes and keep the footprint inside the
+			# hull. On undersized debug maps maximize the available separation.
+			var priority := rect.size.length() + 50.0
+			var score := spread + minf(gaps[j],43.0) + minf(margins[j],0.0)
+			if clearance >= 2.0 * HALF_BOX.x:
+				score += 8.0 * priority
+			elif clearance >= WIDTH:
+				score += 4.0 * priority
+			else:
+				score += clearance * 3.0
+			if margins[j] >= 0.0:
+				score += 2.0 * priority
+			if gaps[j] >= 43.0:
+				score += priority
 			if score > best:
 				best = score
 				choice = j
@@ -105,22 +125,26 @@ func spawn(points: PackedVector3Array, sky: float) -> void:
 		return
 	sites = points
 	ceiling = sky
+	var shape: ConcavePolygonShape3D
 	for point in sites:
-		var model := MODEL.instantiate() as Node3D
-		add_child(model)
-		model.global_position = point
-		# Bake Blender's nonuniform scales into the static collision faces.
 		var solid := StaticBody3D.new()
-		model.add_child(solid)
-		var triangles := PackedVector3Array()
-		for part in model.find_children("*","MeshInstance3D"):
-			var mesh := part as MeshInstance3D
-			var relative := model.global_transform.affine_inverse() * mesh.global_transform
-			triangles.append_array(relative * mesh.mesh.get_faces())
+		add_child(solid)
+		solid.global_position = point
+		var model := MODEL.instantiate() as Node3D
+		solid.add_child(model)
+		model.basis = Basis(Vector3.UP, MODEL_YAW).scaled(Vector3.ONE * SCALE_FACTOR)
+		model.position = -MODEL_CENTER * SCALE_FACTOR
+		# Bake the complete visual transform once, keeping physics at unit scale.
+		if shape == null:
+			shape = ConcavePolygonShape3D.new()
+			var triangles := PackedVector3Array()
+			for part in model.find_children("*","MeshInstance3D"):
+				var mesh := part as MeshInstance3D
+				var relative := solid.global_transform.affine_inverse() * mesh.global_transform
+				triangles.append_array(relative * mesh.mesh.get_faces())
+			shape.backface_collision = true
+			shape.set_faces(triangles)
 		var collision := CollisionShape3D.new()
-		var shape := ConcavePolygonShape3D.new()
-		shape.backface_collision = true
-		shape.set_faces(triangles)
 		collision.shape = shape
 		solid.add_child(collision)
 		var crystal := model.get_node("Crystal") as MeshInstance3D
@@ -142,7 +166,7 @@ func spawn(points: PackedVector3Array, sky: float) -> void:
 		voice.stream = SOUND
 		voice.unit_size = 4.0
 		voice.max_distance = 65.0
-		model.add_child(voice)
+		solid.add_child(voice)
 		voices.append(voice)
 		var beam := MeshInstance3D.new()
 		var shaft := CylinderMesh.new()
@@ -158,7 +182,7 @@ func spawn(points: PackedVector3Array, sky: float) -> void:
 		beam.material_override = light
 		beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		beam.hide()
-		model.add_child(beam)
+		solid.add_child(beam)
 		beams.append(beam)
 
 static func tint(t: float) -> Color:
@@ -174,7 +198,7 @@ func display(i: int, previous: float) -> void:
 	if previous <= 0.0:
 		outlines[i].show()
 		voice.play(t if t > 0.1 else 0.0)
-	var pause := occupied[i] == 0 and t < AUDIO_LOCK
+	var pause := occupied[i] == 0 and t < DURATION
 	if voice.stream_paused != pause:
 		voice.stream_paused = pause
 	if previous < DURATION:
@@ -191,12 +215,12 @@ func advance(delta: float, players: PackedVector3Array) -> bool:
 			occupied[i] = 0
 			for player in players:
 				var offset := (player-sites[i]).abs()
-				if maxf(offset.x,maxf(offset.y,offset.z)) <= HALF_SIDE:
+				if offset.x <= HALF_BOX.x and offset.y <= HALF_BOX.y and offset.z <= HALF_BOX.z:
 					occupied[i] = 1
 					break
 		if occupied[i] != 0 or before >= DURATION:
 			timers[i] = minf(BEAM_AT,before+delta)
-			for cutoff in [AUDIO_LOCK, DURATION, BEAM_AT]:
+			for cutoff in [DURATION, BEAM_AT]:
 				if absf(timers[i]-cutoff) < 0.000001:
 					timers[i] = cutoff
 		if timers[i] >= DURATION:
