@@ -348,6 +348,7 @@ var debug_level := 1
 const DEBUG_GRID := preload("res://debug_menu.gd")
 var debug_grid: DEBUG_GRID
 var debug_edits: Array[Dictionary] = []
+const PYLON_MIN_LEVEL := 8
 var queued_events := {}
 var level_events := {}
 var pyloned_levels := 0
@@ -1997,6 +1998,9 @@ func record_enemy_selection(id: StringName) -> void:
 func enter_level() -> void :
 	if in_level:
 		return
+	# A force queued during shopping or a retry must preserve the completed choices.
+	if not online.guest() and queued_events.has(&"pylons") and level_number < PYLON_MIN_LEVEL:
+		progress_to_level(PYLON_MIN_LEVEL, false)
 	in_level = true
 	level_starting = true
 	online.begin()
@@ -3799,6 +3803,8 @@ func make_intermission(lobby:= false, game_over:= false) -> void :
 	if run_start_pending:
 		make_run_start(game_over)
 		return
+	if not online.guest() and queued_events.has(&"pylons") and level_number < PYLON_MIN_LEVEL:
+		progress_to_level(PYLON_MIN_LEVEL)
 	medal_curses.expire(level_number)
 	altar_curse_rewards = altar_curse_rewards.filter(func(reward): return level_number < reward.end_level)
 	var stages:= intermission_stages()
@@ -4150,6 +4156,13 @@ func advance_level() -> void :
 		perfection_curses_pending = true
 		perfection_extra_enemies = perfection_uses * 2
 		perfection_uses += 1
+	if queued_events.has(&"pylons"):
+		destination = maxi(destination, PYLON_MIN_LEVEL)
+	progress_to_level(destination)
+	return_to_intermission()
+
+
+func progress_to_level(destination: int, queue_notices := true) -> void:
 	for upcoming in range(level_number + 1, destination + 1):
 		apply_assurance_milestone(upcoming)
 		if upcoming % 5 == 0:
@@ -4158,11 +4171,10 @@ func advance_level() -> void :
 			rerolls[&"curse"] += reroll_gain()
 		var actual := generated_route_tile_count if upcoming == level_number + 1 else 0
 		next_tile_budget = next_tile_count(next_tile_budget, upcoming, actual)
-		if upcoming < destination:
+		if queue_notices and upcoming < destination:
 			skipped_progression_notices.append_array(PROGRESSION.notices_at(upcoming))
 	award_casual_lives(destination)
 	level_number = destination
-	return_to_intermission()
 
 
 func scaled_route_budget() -> float:
@@ -4938,7 +4950,7 @@ func advance_pylons(delta: float) -> void:
 func update_level(delta: float) -> void :
 	var trigger := event_delay > 0.0 and event_delay <= delta + 0.000001
 	event_delay = 0.0 if trigger else maxf(0.0, event_delay - delta)
-	if trigger and level_events.has(&"pylons") and level_number >= 8 and not online.guest():
+	if trigger and level_events.has(&"pylons") and level_number >= PYLON_MIN_LEVEL and not online.guest():
 		geometry.spawn_pylons()
 		online.mark_world()
 	advance_pylons(delta)
@@ -5893,8 +5905,6 @@ func spawn_water_mart(at: Vector3, kind: int) -> void:
 # or invalidating traversal anchors in the middle of a physics update.
 func debug_queue_edit(category: StringName, id: StringName, delta: int, force := false) -> void:
 	if category == &"event":
-		if id == &"pylons" and level_number < 8 and delta > 0:
-			return
 		if delta > 0:
 			queued_events[id] = true
 		else:

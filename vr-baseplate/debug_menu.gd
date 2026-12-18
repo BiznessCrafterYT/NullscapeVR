@@ -278,8 +278,6 @@ func refresh() -> void:
 		counts[i].text = "×%d%s" % [owned, "  T×%d" % temp if temp > 0 else ""]
 		if KEYS[category] == "event":
 			counts[i].text = "Queued" if owned else "Off"
-			if row.id == &"pylons" and game.level_number < 8:
-				counts[i].text = "Level 8+"
 	if not rows.is_empty():
 		detail_label.text = rows[cursor].title
 		if pending_y > 0:
@@ -288,5 +286,5 @@ func refresh() -> void:
 	surface.render_target_update_mode = SubViewport.UPDATE_ONCE
 	if KEYS[category] == "event":
 		help_label.text = "A Queue   X Cancel   B Back\nTriggers once, 5 seconds into the next level."
-		if rows[cursor].id == &"pylons" and game.level_number < 8:
-			help_label.text = "Pylons unlock at level 8.   B Back"
+		if rows[cursor].id == &"pylons" and game.level_number + int(game.in_level) < game.PYLON_MIN_LEVEL:
+			help_label.text = "A Queue   X Cancel   B Back\nSkips to level 8. Pylons appear 5 seconds in."
