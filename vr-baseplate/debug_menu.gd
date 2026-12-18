@@ -287,5 +287,5 @@ func refresh() -> void:
 	if KEYS[category] == "event":
 		help_label.text = "A Queue   X Cancel   B Back\nTriggers once, 5 seconds into the next level."
 		if rows[cursor].id == &"pylons":
-			var skip := game.level_number + int(game.in_level) < game.PYLON_MIN_LEVEL
+			var skip: bool = game.level_number + int(game.in_level) < game.PYLON_MIN_LEVEL
 			help_label.text = "A Queue   X Cancel   B Back\n" + ("Skips to level 8. " if skip else "") + "Pylons spawn at collapse."
