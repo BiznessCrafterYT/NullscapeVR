@@ -119,6 +119,9 @@ var corrosion := false
 var golden_phase_start := 0.0
 # Each pair holds the original and remaining Golden Gih counts.
 var fanny_pack_tiles: Dictionary[Node3D, Vector2i] = {}
+const PYLON_FIELD := preload("res://pylons/field.gd")
+var pylons: PYLON_FIELD
+var real_beacon_mesh: MeshInstance3D
 var beacon_open := false
 var golden_phase := false
 var fragile_gihs := false
@@ -1334,6 +1337,28 @@ func check_beacon_unlock() -> void:
 		open_beacon()
 
 
+func spawn_pylons(state := {}) -> void:
+	if not is_instance_valid(pylons):
+		pylons = PYLON_FIELD.new()
+		add_child(pylons)
+		if state.is_empty():
+			pylons.generate($Chunks)
+	if not state.is_empty():
+		pylons.restore(state)
+		if pylons.complete:
+			tint_pylon_beacon()
+
+
+func tint_pylon_beacon() -> void:
+	if not is_instance_valid(pylons) or not pylons.complete:
+		return
+	if not beacon_marts.is_empty():
+		beacon_marts[0].sprite.modulate = PYLON_FIELD.PINK
+	elif is_instance_valid(real_beacon_mesh):
+		var surface := real_beacon_mesh.material_override as StandardMaterial3D
+		surface.albedo_color = Color(PYLON_FIELD.PINK, surface.albedo_color.a)
+
+
 func open_beacon() -> void:
 	if beacon_open or encore_remaining > 0:
 		return
@@ -1351,6 +1376,7 @@ func open_beacon() -> void:
 
 	beacon_opening.emit()
 	if not beacon_marts.is_empty():
+		tint_pylon_beacon()
 		beacon_opened.emit(beacon_marts[0].global_position)
 		return
 	beacon_bases = PackedVector3Array([$Spawn.position])
@@ -1363,6 +1389,9 @@ func open_beacon() -> void:
 		add_child(beacon)
 		if i != real_beacon:
 			mirage_visuals.append(beacon)
+		else:
+			real_beacon_mesh = beacon
+	tint_pylon_beacon()
 	beacon_opened.emit(to_global(beacon_bases[real_beacon]))
 
 

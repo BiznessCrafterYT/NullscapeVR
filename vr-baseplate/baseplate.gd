@@ -350,6 +350,8 @@ var debug_grid: DEBUG_GRID
 var debug_edits: Array[Dictionary] = []
 var queued_events := {}
 var level_events := {}
+var pyloned_levels := 0
+var last_pyloned_level := -1
 var event_delay := 0.0
 var debug_maw_only := false
 var debug_temporary_enemies: Array[Dictionary] = []
@@ -2117,6 +2119,7 @@ func enter_level() -> void :
 	geometry.all_golden_gihs_collected.connect($SoundEffects.play_cue.bind(&"all_gold"))
 	geometry.beacon_opening.connect(convert_beacon_marts, CONNECT_ONE_SHOT)
 	geometry.beacon_opened.connect(on_beacons_opened)
+	geometry.collapse_started.connect(on_pylon_collapse, CONNECT_ONE_SHOT)
 	geometry.collapse_started.connect(begin_cadence_encore, CONNECT_ONE_SHOT)
 	geometry.collapse_started.connect(activate_confidence, CONNECT_ONE_SHOT)
 	if medal_equipped:
@@ -4329,6 +4332,8 @@ func reset_after_death() -> void :
 	debug_edits.clear()
 	debug_temporary_enemies.clear()
 	queued_events.clear()
+	pyloned_levels = 0
+	last_pyloned_level = -1
 	debug_temporary_curses.clear()
 	medal_equipped = false
 	medal_curses = MEDAL_CURSES.new()
@@ -4903,9 +4908,37 @@ func scrapmaw_blocked() -> bool:
 	return false
 
 
+func on_pylon_collapse() -> void:
+	if not online.guest() and level_number >= 35 and level_number <= 49:
+		geometry.spawn_pylons()
+		online.mark_world()
+
+
+func advance_pylons(delta: float) -> void:
+	if online.guest() or not is_instance_valid(geometry.pylons):
+		return
+	var players := PackedVector3Array()
+	if not online.dead:
+		players.append(head.global_position - Vector3.UP * body_depth * 0.5)
+	if online.active():
+		for id in online.rules.members:
+			if id != online.wire.local and online.rules.members[id].alive and online.poses.has(id):
+				players.append(online.waist(id))
+	if geometry.pylons.advance(delta, players):
+		geometry.tint_pylon_beacon()
+		if last_pyloned_level != level_number:
+			last_pyloned_level = level_number
+			pyloned_levels += 1
+		online.mark_world()
+
+
 func update_level(delta: float) -> void :
 	var trigger := event_delay > 0.0 and event_delay <= delta + 0.000001
 	event_delay = 0.0 if trigger else maxf(0.0, event_delay - delta)
+	if trigger and level_events.has(&"pylons") and level_number >= 8 and not online.guest():
+		geometry.spawn_pylons()
+		online.mark_world()
+	advance_pylons(delta)
 	if trigger and level_events.has(&"maw_attack"):
 		if not is_instance_valid(scrapmaw):
 			scrapmaw = SCRAPMAW.new()
@@ -5852,6 +5885,8 @@ func spawn_water_mart(at: Vector3, kind: int) -> void:
 # or invalidating traversal anchors in the middle of a physics update.
 func debug_queue_edit(category: StringName, id: StringName, delta: int, force := false) -> void:
 	if category == &"event":
+		if id == &"pylons" and level_number < 8 and delta > 0:
+			return
 		if delta > 0:
 			queued_events[id] = true
 		else:

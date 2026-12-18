@@ -343,6 +343,8 @@ func receive(id: String, m: Dictionary) -> void:
 				if player != wire.local:
 					accept_pose(player,m.poses[player])
 			targets = m.groups
+			if playing() and m.has("pylons") and is_instance_valid(game.geometry.pylons):
+				game.geometry.pylons.sync_timers(m.pylons)
 		elif m.op == "actor" and playing() and m.get("round") == round_id:
 			ttb.receive(id,m)
 		elif m.op == "merge" and playing() and m.get("round")==round_id and m.get("key") is String and m.key.begins_with("mart/"):
@@ -556,7 +558,10 @@ func _process(delta: float) -> void:
 				for key in GROUPS:
 					groups[key] = game.get(key).map(func(n): return n.global_position if is_instance_valid(n) else Vector3.ZERO)
 			frame_seq += 1
-			wire.broadcast({op="frame",seq=frame_seq,poses=poses,round=round_id,groups=groups},false)
+			var frame := {op="frame",seq=frame_seq,poses=poses,round=round_id,groups=groups}
+			if playing() and is_instance_valid(game.geometry.pylons):
+				frame.pylons = game.geometry.pylons.timing()
+			wire.broadcast(frame,false)
 	if wire.is_host():
 		check_time += delta
 		if dirty or check_time >= 0.35:
