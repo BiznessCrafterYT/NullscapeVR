@@ -4924,7 +4924,8 @@ func scrapmaw_blocked() -> bool:
 
 
 func on_pylon_collapse() -> void:
-	if not online.guest() and level_number >= 35 and level_number <= 49:
+	var natural := level_number >= 35 and level_number <= 49
+	if not online.guest() and (natural or level_events.has(&"pylons")):
 		geometry.spawn_pylons()
 		online.mark_world()
 
@@ -4950,9 +4951,6 @@ func advance_pylons(delta: float) -> void:
 func update_level(delta: float) -> void :
 	var trigger := event_delay > 0.0 and event_delay <= delta + 0.000001
 	event_delay = 0.0 if trigger else maxf(0.0, event_delay - delta)
-	if trigger and level_events.has(&"pylons") and level_number >= PYLON_MIN_LEVEL and not online.guest():
-		geometry.spawn_pylons()
-		online.mark_world()
 	advance_pylons(delta)
 	if trigger and level_events.has(&"maw_attack"):
 		if not is_instance_valid(scrapmaw):
