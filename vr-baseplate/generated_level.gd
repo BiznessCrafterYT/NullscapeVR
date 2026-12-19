@@ -68,6 +68,7 @@ var trih_glow := ShaderMaterial.new()
 const LATE_TILES := ["zigzag", "y_split", "x_cross"]
 const ICE_TILES := ["ice_omega", "ice_hairpin", "ice_ring", "ice_bridge"]
 var level_number := 1
+var boss_round := false
 var ice_remaining := 0
 var first_level := false
 var gih_tile_count := 6
@@ -193,7 +194,7 @@ func _ready() -> void:
 	generate()
 	configure_altars()
 	highest_tile_y()
-	if perfection_allowed:
+	if perfection_allowed and not boss_round:
 		var platform := get_node_or_null("Chunks/SpawnPlatform") as Node3D
 		if platform:
 			var altar := make_altar(platform, Vector3(1.85, 3.0 - WALK_Y, 1.85) * TILE_FOOT)
@@ -269,6 +270,8 @@ func eligible_altar_types() -> Array[String]:
 
 
 func configure_altars() -> void:
+	if boss_round:
+		return
 	var slots := altars.duplicate()
 	slots.shuffle()
 	var kinds := eligible_altar_types()
@@ -419,6 +422,8 @@ func guarantees_protection() -> bool:
 
 
 func altar_slot_count() -> int:
+	if boss_round:
+		return 0
 	return maxi(altar_count + (2 if burnout else 0), int(purgatory_allowed) + int(purification_allowed)
 		+ int(wishes_altar_present) + int(curses_forced) + int(has_forced_altar_slot()) + int(guarantees_protection())) + int(more_altars)
 
@@ -520,6 +525,8 @@ func build_routes(plan: Array[bool], junction_count: int, spread_out: bool) -> b
 		if first_level and has_gihs and rich_remaining > 0:
 			choices = ["ceiling"]
 			rich_remaining -= 1
+		if boss_round:
+			choices = choices.filter(func(kind): return not String(kind).to_lower().begins_with("highrise"))
 		choices.shuffle()
 		# On a retry, favor keeping narrow areas open while still allowing bends.
 		if spread_out and has_gihs and "straight" in choices and randf() < 0.5:

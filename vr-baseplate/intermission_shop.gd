@@ -149,6 +149,15 @@ func open_stage() -> void :
 	var stage: Dictionary = stages[stage_index]
 	options.clear()
 	match stage.kind:
+		&"blossom":
+			if stage.has("can_offer") and not stage.can_offer.call(selections):
+				advance_stage()
+				return
+			var chaos_pick: Dictionary = selections.get(&"chaos", {})
+			if chaos_pick.get("category") == &"upgrade" and chaos_pick.get("id") in [&"quixotic_wing", &"transient_pennon"]:
+				advance_stage()
+				return
+			options.assign([{}, stage.pool[0], {}])
 		&"begin_game":
 			options.assign([{}, stage.pool[0], {}])
 		&"hope":
@@ -300,6 +309,8 @@ func draw_upgrade() -> Dictionary:
 
 
 func can_reroll(kind: StringName) -> bool:
+	if kind == &"blossom":
+		return false
 	if stages[stage_index].get("free_rerolls", false) or kind == &"purification":
 		return true
 	return not upgrade_queue.is_empty() if kind == &"shop" else rerolls.get(kind, 0) > 0
@@ -419,7 +430,7 @@ func advance_stage() -> void :
 func refresh() -> void :
 	var stage: Dictionary = stages[stage_index]
 	var unlimited: bool = stage.get("free_rerolls", false) or stage.kind == &"purification"
-	var show_reroll: bool = not confirming and (unlimited or stage.kind in [&"shop", &"enemy", &"curse", &"greater", &"delusion"])
+	var show_reroll: bool = stage.kind != &"blossom" and not confirming and (unlimited or stage.kind in [&"shop", &"enemy", &"curse", &"greater", &"delusion"])
 	var enabled_reroll:= show_reroll and can_reroll(stage.kind)
 	var reroll_text:= "Reroll"
 	if unlimited:
@@ -433,11 +444,11 @@ func refresh() -> void :
 		reroll_button.disabled = not enabled_reroll
 		reroll_button.text = reroll_text
 	stage_label.text = stage.title if stage.kind == &"begin_game" else "%s  •  %s Golden Gihs" % [stage.title, "∞" if balance < 0 else str(balance)]
-	if stage.kind == &"begin_game":
-		for index in [0, 2]:
-			for node in pedestal_nodes[index]:
-				node.hide()
-		reroll_pad.hide()
+	var center_only: bool = stage.kind in [&"begin_game", &"blossom"]
+	for index in [0, 2]:
+		for node in pedestal_nodes[index]:
+			node.visible = not center_only
+	reroll_pad.visible = not center_only
 	if desktop_stage:
 		desktop_stage.text = stage_label.text
 	for index in 3:
@@ -452,8 +463,13 @@ func refresh() -> void :
 		var label := podium_labels[index]
 		label.text = text
 		label.font_size = 44
+		label.position.y = 0.77
+		red_labels[index].position = label.position
+		red_labels[index].modulate = Color.RED
 		red_labels[index].hide()
 		var icon: Texture2D = option.get("icon")
+		if stage.kind == &"blossom" and not option.is_empty():
+			icon = preload("res://icons/Blossom.png")
 		podium_icons[index].texture = icon
 		if icon:
 			podium_icons[index].pixel_size = 0.18 / maxf(icon.get_width(), icon.get_height())
@@ -465,7 +481,31 @@ func refresh() -> void :
 			desktop_buttons[index].disabled = not enabled
 			desktop_details[index].hide()
 			desktop_buttons[index].custom_minimum_size = Vector2.ZERO
-		if option.has("red_detail"):
+		if stage.kind == &"blossom" and not option.is_empty():
+			label.text = option.title
+			label.position.y = 0.83
+			var accent := red_labels[index]
+			accent.position.y = 0.66
+			accent.text = option.detail
+			accent.font_size = 88
+			accent.modulate = Color("#FF5298")
+			accent.show()
+			if desktop_stage:
+				var detail := desktop_details[index]
+				desktop_buttons[index].text = ""
+				desktop_buttons[index].custom_minimum_size = Vector2(420, 100)
+				detail.clear()
+				detail.push_paragraph(HORIZONTAL_ALIGNMENT_CENTER)
+				detail.add_text(option.title)
+				detail.newline()
+				detail.push_color(Color("#FF5298"))
+				detail.push_font_size(32)
+				detail.add_text(option.detail)
+				detail.pop()
+				detail.pop()
+				detail.pop()
+				detail.show()
+		elif option.has("red_detail"):
 			show_class_description(index, option)
 
 

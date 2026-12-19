@@ -351,6 +351,9 @@ var debug_edits: Array[Dictionary] = []
 const PYLON_MIN_LEVEL := 8
 var queued_events := {}
 var level_events := {}
+const BLOSSOM := &"blossom"
+const BLOSSOM_ICON := preload("res://icons/Blossom.png")
+var boss_level := -1
 var pyloned_levels := 0
 var last_pyloned_level := -1
 var event_delay := 0.0
@@ -1118,6 +1121,25 @@ func available_enemies(ignore_caps := false, ignore_level := false, bypass_unloc
 	return enemies
 
 
+func boss_round() -> bool:
+	return boss_level == level_number
+
+
+func has_shop_wings() -> bool:
+	return FLIGHT_UPGRADES.any(func(id): return booster_upgrades.has(id))
+
+
+func blossom_needed() -> bool:
+	return boss_round() and not has_shop_wings() and not booster_upgrades.has(BLOSSOM)
+
+
+func resolve_blossom(selections: Dictionary) -> bool:
+	# Desire can award a Wing before this final pedestal.
+	if selections.get(&"delusion") == &"desire":
+		settle_duality(selections)
+	return blossom_needed()
+
+
 func intermission_stages() -> Array[Dictionary]:
 	var stages: Array[Dictionary] = []
 	if purification_pending:
@@ -1162,7 +1184,7 @@ func intermission_stages() -> Array[Dictionary]:
 		var curses := normal_pool(false, true)
 		if not curses.is_empty():
 			stages.append({"kind": &"curse", "title": "Choose Curse", "pool": curses})
-	if PERFECTION.has_regular_upgrade_shop(level_number) or level_number == perfection_discount_level:
+	if not blossom_needed() and (PERFECTION.has_regular_upgrade_shop(level_number) or level_number == perfection_discount_level):
 		var upgrades: Array[Dictionary] = []
 		for id: StringName in [&"paycheck", &"business", &"gift_magnet", &"medal", &"fanny_pack", &"shield", &"barrier"] + MOVEMENT_UPGRADES.keys() + BOOSTER_UPGRADES.keys() + TRAVERSAL_UPGRADES.keys() + STACKED_UPGRADES.keys():
 			var offer:= upgrade_offer(id)
@@ -1190,6 +1212,9 @@ func intermission_stages() -> Array[Dictionary]:
 	if level_number >= PROGRESSION.CURSE_SHOPS:
 		stages.append({"kind": &"empty_intermission", "title": "Intermission",
 			"pool": [{"id": &"continue", "title": "Continue"}]})
+	if blossom_needed():
+		stages.append({"kind": &"blossom", "title": "Blossom", "can_offer": resolve_blossom, "pool": [
+			{"id": BLOSSOM, "title": "Blossom", "detail": "TO MAKE THINGS EVEN.", "icon": BLOSSOM_ICON}]})
 	var has_chaos_shop := stages.any(func(stage): return stage.kind == &"chaos")
 	for stage in stages:
 		stage.enemy_counts = enemy_counts.duplicate()
@@ -1834,7 +1859,9 @@ func sync_class_equipment() -> void:
 	port.max_air_jumps = 0 if prisoner else jumps
 	port.air_jumps = mini(port.air_jumps, port.max_air_jumps)
 	var wings := int(booster_upgrades.has(&"quixotic_wing")) + int(booster_upgrades.has(&"transient_pennon"))
-	var capacity := 0.0 if prisoner else FLIGHT_SECONDS_PER_WING * wings
+	if wings > 0:
+		booster_upgrades.erase(BLOSSOM)
+	var capacity := 0.0 if prisoner else (3.0 if booster_upgrades.has(BLOSSOM) else FLIGHT_SECONDS_PER_WING * wings)
 	if capacity > port.flight_capacity:
 		port.add_flight_time(capacity - port.flight_capacity)
 	else:
@@ -1843,8 +1870,15 @@ func sync_class_equipment() -> void:
 
 
 func grant_upgrade(id: StringName) -> void:
+	if id == BLOSSOM:
+		if not has_shop_wings():
+			booster_upgrades[BLOSSOM] = true
+			sync_class_equipment()
+		return
 	if MODPACKS.excluded(id):
 		return
+	if id in FLIGHT_UPGRADES:
+		booster_upgrades.erase(BLOSSOM)
 	if STACKED_UPGRADES.has(id):
 		stacked_upgrades[id] = mini(stacked_upgrades.get(id, 0) + 1, upgrade_limit(id, STACKED_UPGRADES[id].prices.size()))
 		return
@@ -1887,7 +1921,7 @@ func play_shop_pick(kind: StringName) -> void :
 		&"curse": $SoundEffects.play_cue(&"pick_curse")
 		&"greater": $SoundEffects.play_cue(&"pick_greater")
 		&"delusion": $SoundEffects.play_cue(&"pick_delusion")
-		&"upgrade": $SoundEffects.play_cue(&"pick_upgrade")
+		&"upgrade", &"blossom": $SoundEffects.play_cue(&"pick_upgrade")
 
 
 func cleanse_booster_debuffs() -> void :
@@ -1983,6 +2017,8 @@ func finish_intermission(selections: Dictionary) -> void :
 			&"curse": add_permanent_curse(chaos_pick.id)
 			&"greater": apply_greater(chaos_pick.id)
 			&"upgrade": grant_upgrade(chaos_pick.id)
+	if selections.get(&"blossom") == BLOSSOM:
+		grant_upgrade(BLOSSOM)
 	enter_level()
 
 
@@ -2014,6 +2050,7 @@ func enter_level() -> void :
 	await get_tree().process_frame
 	geometry = LEVEL.instantiate()
 	geometry.level_number = level_number
+	geometry.boss_round = boss_round()
 	if level_number < TILE_GROWTH_TRANSITION_LEVEL:
 		geometry.gih_tile_count = roundi(next_tile_budget)
 	else:
@@ -2026,7 +2063,7 @@ func enter_level() -> void :
 	geometry.more_altars = traversal_upgrades.has(&"more_altars")
 	geometry.gambling = &"gambling" in owned_delusions
 	geometry.greed_delusion = &"greed" in owned_delusions
-	geometry.vandalism = &"vandalism" in owned_delusions
+	geometry.vandalism = not boss_round() and &"vandalism" in owned_delusions
 	guardian_enraged = geometry.vandalism
 	geometry.curses_forced = &"ignorance" in owned_delusions
 	geometry.protection_allowed = level_number >= PROTECTION.FIRST_LEVEL
@@ -2035,7 +2072,7 @@ func enter_level() -> void :
 	geometry.purification_allowed = level_number >= PURIFICATION.FIRST_LEVEL and level_number > purification_blocked_through and not geometry.curses_forced
 	geometry.perfection_allowed = level_number >= PERFECTION.FIRST_LEVEL and level_selections.get(&"upgrade_shop_opened", false)
 	geometry.reroll_allowed = rerolls[&"curse"] >= REROLL_ALTAR.COST
-	geometry.wishes_altar_present = wishes_available_next_level
+	geometry.wishes_altar_present = wishes_available_next_level and not boss_round()
 	if level_number > wishes_blocked_through:
 		geometry.wishes_spawn_weight = 0.04 if wishes_activated else 0.2
 	geometry.altar_count = CHANCE_ALTAR.slots_for_level(level_number)
@@ -2112,7 +2149,8 @@ func enter_level() -> void :
 	if level_number >= TILE_GROWTH_TRANSITION_LEVEL:
 		# The growth curve carries the unscaled budget and any generation retry overage.
 		generated_route_tile_count += roundi(next_tile_budget) - geometry.route_tile_target
-	wishes_available_next_level = geometry.wishes_altar_present
+	if not boss_round():
+		wishes_available_next_level = geometry.wishes_altar_present
 	if geometry.vandalism:
 		geometry.generate_passage(geometry.get_node("Spawn").global_position, true)
 	if traversal_upgrades.has(&"radar"):
@@ -2163,7 +2201,7 @@ func enter_level() -> void :
 		if not pool.is_empty():
 			spawn_enemy(pool.pick_random().id, Vector3.INF, 0.0, 1.0, false, false, true)
 	perfection_extra_enemies = 0
-	if jackpot_curse:
+	if jackpot_curse and not boss_round():
 		var spawn: Node3D = geometry.get_node("Spawn")
 		roll_chance("Jackpot", spawn.global_position, null, false, maxi(1, normal_stacks.get(&"jackpot", 0)))
 	$Music.play_level(level_number)
@@ -2172,7 +2210,7 @@ func enter_level() -> void :
 	queued_events = {}
 	event_delay = 5.0
 	debug_maw_only = false
-	if level_events.has(&"hunk") and not is_instance_valid(husk):
+	if not boss_round() and level_events.has(&"hunk") and not is_instance_valid(husk):
 		# Record a trail without adding a damaging Husk or changing ownership.
 		husk = HUSK.new()
 		husk.moving = true
@@ -2310,6 +2348,8 @@ func spawn_point() -> Vector3:
 
 
 func temporary_enemies(count: int) -> void:
+	if boss_round():
+		return
 	for i in count:
 		var pool := altar_enemy_pool().filter(func(o): return o.id != &"cadence")
 		if pool.is_empty(): return
@@ -2321,6 +2361,8 @@ func on_savory_collapse() -> void:
 	spawn_budgeted_enemies(floori(level_number / 3.0))
 
 func spawn_budgeted_enemies(points: int, bypass_level := false) -> void:
+	if boss_round():
+		return
 	var pool := available_enemies(false, true, true) if bypass_level else altar_enemy_pool()
 	while points >= 2:
 		var affordable := pool.filter(func(o): return maxi(2,o.min_level) <= points and encounter_can_spawn(o.id, bypass_level))
@@ -2673,6 +2715,8 @@ func savory_yield(since: int) -> float:
 
 
 func spawn_red_mart(at: Vector3) -> void:
+	if boss_round():
+		return
 	var red := RED_MART.new()
 	red.position = at
 	geometry.add_child(red)
@@ -2838,6 +2882,8 @@ func update_spawn_pad(delta: float) -> void:
 		spawn_pad = null
 
 func spawn_level_enemies() -> void :
+	if boss_round():
+		return
 	var bell_count: int = enemy_counts[&"bell"]
 	var mart_count: int = enemy_counts[&"mart"]
 	var flesh_count: int = enemy_counts[&"flesh"]
@@ -2996,6 +3042,8 @@ func cache_cadence_locations() -> void:
 
 
 func spawn_cadence() -> void:
+	if boss_round():
+		return
 	var cadence := CADENCE.new()
 	cadence.home = geometry.get_node("Spawn").global_position - Vector3.UP * (2.15 + cadences.size() * 2.6)
 	cadence.candidates = cadence_locations
@@ -3011,6 +3059,8 @@ func spawn_cadence() -> void:
 
 
 func debug_spawn_instrument(target: Vector3) -> void:
+	if boss_round():
+		return
 	if cadences.is_empty():
 		spawn_cadence()
 	var cadence: CADENCE = cadences.front()
@@ -3029,6 +3079,8 @@ func begin_cadence_encore() -> void:
 
 
 func encounter_can_spawn(kind: StringName, bypass_level := false) -> bool:
+	if boss_round():
+		return false
 	match kind:
 		&"scrapmaw": return level_number >= SCRAPMAW.FIRST_LEVEL and not is_instance_valid(scrapmaw)
 		&"void_icbm": return not is_instance_valid(void_icbm)
@@ -3805,6 +3857,8 @@ func make_intermission(lobby:= false, game_over:= false) -> void :
 		return
 	if not online.guest() and queued_events.has(&"pylons") and level_number < PYLON_MIN_LEVEL:
 		progress_to_level(PYLON_MIN_LEVEL)
+	if boss_level < 0 and pyloned_levels >= 5 and level_number > last_pyloned_level:
+		boss_level = level_number
 	medal_curses.expire(level_number)
 	altar_curse_rewards = altar_curse_rewards.filter(func(reward): return level_number < reward.end_level)
 	var stages:= intermission_stages()
@@ -4089,6 +4143,8 @@ func beacon_mart_diameter() -> float:
 
 
 func add_beacon_mart(where: Vector3) -> void:
+	if boss_round():
+		return
 	var moving_beacon := BEACON_MART.new()
 	var index: int = geometry.beacon_marts.size()
 	moving_beacon.bigger = normal_stacks.has(&"bigger_marts")
@@ -4174,6 +4230,8 @@ func progress_to_level(destination: int, queue_notices := true) -> void:
 		if queue_notices and upcoming < destination:
 			skipped_progression_notices.append_array(PROGRESSION.notices_at(upcoming))
 	award_casual_lives(destination)
+	if boss_level < 0 and pyloned_levels >= 5 and destination > last_pyloned_level:
+		boss_level = destination
 	level_number = destination
 
 
@@ -4347,6 +4405,7 @@ func reset_after_death() -> void :
 	debug_edits.clear()
 	debug_temporary_enemies.clear()
 	queued_events.clear()
+	boss_level = -1
 	pyloned_levels = 0
 	last_pyloned_level = -1
 	debug_temporary_curses.clear()
@@ -4775,6 +4834,8 @@ func cache_springer_spots(size_multiplier: float) -> Dictionary:
 
 
 func spawn_springer(near: Vector3, size_multiplier: float) -> void:
+	if boss_round():
+		return
 	if not springer_spots.has(size_multiplier):
 		springer_spots[size_multiplier] = cache_springer_spots(size_multiplier)
 	var spots: Dictionary = springer_spots[size_multiplier]
@@ -4925,7 +4986,7 @@ func scrapmaw_blocked() -> bool:
 
 func on_pylon_collapse() -> void:
 	var natural := level_number >= 35 and level_number <= 49
-	if not online.guest() and (natural or level_events.has(&"pylons")):
+	if not boss_round() and not online.guest() and (natural or level_events.has(&"pylons")):
 		geometry.spawn_pylons()
 		online.mark_world()
 
@@ -4952,13 +5013,13 @@ func update_level(delta: float) -> void :
 	var trigger := event_delay > 0.0 and event_delay <= delta + 0.000001
 	event_delay = 0.0 if trigger else maxf(0.0, event_delay - delta)
 	advance_pylons(delta)
-	if trigger and level_events.has(&"maw_attack"):
+	if not boss_round() and trigger and level_events.has(&"maw_attack"):
 		if not is_instance_valid(scrapmaw):
 			scrapmaw = SCRAPMAW.new()
 			geometry.add_child(scrapmaw)
 			debug_maw_only = true
 		scrapmaw.cooldown = 0.0
-	if greater_owned.has(&"oblivion") or (event_delay == 0.0 and level_events.has(&"convergence")):
+	if not boss_round() and (greater_owned.has(&"oblivion") or (event_delay == 0.0 and level_events.has(&"convergence"))):
 		if not is_instance_valid(oblivion):
 			oblivion = OBLIVION.new()
 			add_child(oblivion)
@@ -5117,7 +5178,7 @@ func update_level(delta: float) -> void :
 			return
 	update_spawn_pad(delta)
 	var force_wave := trigger and level_events.has(&"implosions")
-	if force_wave or (fields != null and fields.visible) or (greater_owned.has(&"void_implosions") and geometry.required_gihs > 0 and geometry.total * 10 >= geometry.required_gihs * 9):
+	if not boss_round() and (force_wave or (fields != null and fields.visible) or (greater_owned.has(&"void_implosions") and geometry.required_gihs > 0 and geometry.total * 10 >= geometry.required_gihs * 9)):
 		if fields == null:
 			fields = VOID_FIELDS.new()
 			fields.volatile = normal_stacks.get(&"volatile_implosions", 0)
@@ -5364,6 +5425,8 @@ func targeting_enemy_count() -> int:
 
 
 func spawn_star_mart() -> void:
+	if boss_round():
+		return
 	star_mart = STAR_MART.new()
 	star_mart.choose_destination(geometry)
 	star_mart.position = geometry.to_local(star_mart.destination)
@@ -5882,6 +5945,8 @@ func clear_oblivion() -> void:
 
 
 func spawn_joined_bell() -> void:
+	if boss_round():
+		return
 	if joined_bells_spawned >= 8:
 		return
 	joined_bells_spawned += 1
@@ -5889,6 +5954,8 @@ func spawn_joined_bell() -> void:
 
 
 func spawn_water_mart(at: Vector3, kind: int) -> void:
+	if boss_round():
+		return
 	var mart := MART.new()
 	mart.water_kind = kind
 	mart.position = at
