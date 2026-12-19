@@ -105,7 +105,7 @@ func enter(game) -> void:
 	var height: float = game.body_depth
 	var collider := CollisionShape3D.new()
 	var capsule := CapsuleShape3D.new()
-	capsule.radius = minf(0.15, height * 0.5)
+	capsule.radius = minf(0.15 * game.player_size, height * 0.5)
 	capsule.height = height
 	collider.shape = capsule
 	collider.position.y = height * 0.5
@@ -164,7 +164,7 @@ static func fling_vector(offset: Vector3, look: Vector3) -> Vector3:
 func recall(game, expired: bool) -> void:
 	var destination := statue.global_position
 	var offset := destination - feet(game)
-	exit_range = offset.length() * 0.1 / 40.0
+	exit_range = offset.length() / game.player_size * 0.1 / 40.0
 	exit_time = 0.5
 	launch = fling_vector(offset, -game.head.global_basis.z)
 	launch_window = 0.0 if expired or launch.is_zero_approx() else 1.0
@@ -182,7 +182,7 @@ func recall(game, expired: bool) -> void:
 
 func pickup_bonus(game) -> float:
 	if active:
-		return feet(game).distance_to(statue.global_position) * 0.15 / 80.0
+		return feet(game).distance_to(statue.global_position) / game.player_size * 0.15 / 80.0
 	if flinging:
 		return exit_range * FLING_RANGE_MULTIPLIER
 	return exit_range if exit_time > 0.0 else 0.0
@@ -214,13 +214,13 @@ func advance(game, delta: float, ability: bool, alt: bool, tail: bool, alt_held:
 	launch_window = maxf(0.0, launch_window - delta)
 	if active:
 		if not hourglass:
-			statue.velocity.y -= 9.8 * game.burnout_gravity() * delta
+			statue.velocity.y -= 9.8 * game.burnout_gravity() * game.player_size * delta
 			if statue.move_and_collide(statue.velocity * delta):
 				statue.velocity = Vector3.ZERO
 		if game.geometry.is_below_void(statue.global_position):
 			game.end_run(&"player_death")
 			return false
-		charge = maxf(0.0, charge - delta * drain_rate(feet(game).distance_to(statue.global_position), belt, hourglass))
+		charge = maxf(0.0, charge - delta * drain_rate(feet(game).distance_to(statue.global_position) / game.player_size, belt, hourglass))
 		if charge <= 0.000001 or ability:
 			recall(game, charge <= 0.000001)
 			return ability
@@ -250,9 +250,9 @@ func advance(game, delta: float, ability: bool, alt: bool, tail: bool, alt_held:
 		if tail or alt:
 			drop_button = 2 if tail else 1
 			if tail:
-				game.rig.velocity = Vector3.DOWN * 10.0
+				game.rig.velocity = Vector3.DOWN * 10.0 * game.player_size
 			else:
-				game.rig.velocity.y = minf(game.rig.velocity.y, -10.0)
+				game.rig.velocity.y = minf(game.rig.velocity.y, -10.0 * game.player_size)
 			game.port.hand_release_time = 0.10
 			game.port.pad_quick_drop = true
 		if (drop_button == 2 and tail_held) or (drop_button == 1 and alt_held):

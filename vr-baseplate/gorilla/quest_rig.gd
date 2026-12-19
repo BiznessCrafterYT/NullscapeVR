@@ -142,7 +142,7 @@ func hands_on_floor() -> bool:
 		if tria_supports_hand(index, target.global_position) or is_instance_valid(springer_anchors[index]):
 			return true
 		var hand:= left_hand_follower if index == 0 else right_hand_follower
-		if hand.test_move(hand.global_transform, Vector3.DOWN * 0.002, contact, 0.0001, true, 4):
+		if hand.test_move(hand.global_transform, Vector3.DOWN * 0.002 * player_size, contact, 0.0001 * player_size, true, 4):
 			for hit in contact.get_collision_count():
 				if contact.get_normal(hit).dot(Vector3.UP) >= cos(player.floor_max_angle):
 					return true
@@ -178,11 +178,11 @@ func apply_hand_anchors(left_contact: KinematicCollision3D, right_contact: Kinem
 				var reach := target.global_position - previous_hands[i]
 				if not reach.is_zero_approx():
 					var direction := reach.normalized()
-					var ray := PhysicsRayQueryParameters3D.create(previous_hands[i] - direction * 0.02, target.global_position + direction * 0.06, 1)
+					var ray := PhysicsRayQueryParameters3D.create(previous_hands[i] - direction * 0.02 * player_size, target.global_position + direction * 0.06 * player_size, 1)
 					var hit := get_viewport().world_3d.direct_space_state.intersect_ray(ray)
 					touched = hit.get("collider") as SPRINGER_BODY
 					if touched:
-						contact_point = hit.position + hit.normal * 0.05
+						contact_point = hit.position + hit.normal * 0.05 * player_size
 			if not touched:
 				springer_regrab_blocked[i] = false
 			if not is_instance_valid(springer) and touched and not springer_regrab_blocked[i]:
@@ -192,7 +192,7 @@ func apply_hand_anchors(left_contact: KinematicCollision3D, right_contact: Kinem
 			if not is_instance_valid(springer):
 				continue
 			point = springer.to_global(springer_contact_points[i])
-			if target.global_position.distance_to(point) > 0.35:
+			if target.global_position.distance_to(point) > 0.35 * player_size:
 				springer_anchors[i] = null
 				springer_regrab_blocked[i] = true
 				continue

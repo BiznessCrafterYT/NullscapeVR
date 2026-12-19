@@ -11,6 +11,7 @@ signal boost_launched
 
 @onready var player: CharacterBody3D = $Player
 var collider_center_depth:= 0.25
+var player_size := 1.0
 @onready var player_collision: CollisionShape3D = $Player / Collision
 @onready var head: Node3D = $Player / XROrigin3D / Head
 @onready var left_hand: Node3D = $Player / XROrigin3D / LeftHand / Follow
@@ -68,6 +69,30 @@ var is_moving: bool
 var is_left_hand_colliding: bool
 var is_right_hand_colliding: bool
 
+func set_player_size(value: float, capsule: CapsuleShape3D, depth: float) -> void:
+	var ratio := value / player_size
+	player_size = value
+	player_collision.shape = capsule
+	collider_center_depth = depth - capsule.height * 0.5
+	for follower in [left_hand_follower, right_hand_follower]:
+		var collision := follower.get_node("CollisionShape3D") as CollisionShape3D
+		# Keep physics body transforms unscaled; set the sphere's actual radius.
+		var sphere := SphereShape3D.new()
+		sphere.radius = 0.05 * value
+		collision.shape = sphere
+		collision.scale = Vector3.ONE
+		collision.get_node("MeshInstance3D").scale = Vector3.ONE * 0.1 * value
+		follower.safe_margin *= ratio
+	for hand in [left_hand, right_hand]:
+		hand.position *= ratio
+	player.safe_margin *= ratio
+	player.floor_snap_length *= ratio
+	velocity_limit *= ratio
+	ground_jump_speed = 0.0
+	ground_jump_up = 0.0
+	patch_hand = -1
+
+
 func _ready() -> void :
 	init()
 
@@ -109,7 +134,7 @@ func step_charged_boost(delta: float, pressed: bool, aimed: bool, b_held: bool, 
 		charge_elapsed = 0.0
 		charge_origin = player.global_position
 		charge_start_velocity = player.velocity
-		charge_target = charge_start_velocity + forward * (5.0 * pow(2.0, - player.velocity.dot(forward) / 10.0))
+		charge_target = charge_start_velocity + forward * (5.0 * player_size * pow(2.0, - player.velocity.dot(forward) / (10.0 * player_size)))
 		patch_hand = -1
 		is_moving = false
 	if not enabled or grounded:
@@ -160,7 +185,7 @@ func is_ice_contact(contact: KinematicCollision3D) -> bool:
 
 func resting_ice_contact(body: CharacterBody3D) -> KinematicCollision3D:
 	var support := KinematicCollision3D.new()
-	if body.test_move(body.global_transform, Vector3.DOWN * 0.002, support, body.safe_margin, true):
+	if body.test_move(body.global_transform, Vector3.DOWN * 0.002 * player_size, support, body.safe_margin, true):
 		if is_floor_contact(support) and is_ice_contact(support):
 			return support
 	return null
@@ -259,16 +284,16 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 		arm_ground_spring_step(1, right_stroke.y)
 
 	var takeoff_velocity:= player.velocity
-	quick_dropped = quick_drop and not bonked and not was_grounded and player.velocity.y > -10.0
+	quick_dropped = quick_drop and not bonked and not was_grounded and player.velocity.y > -10.0 * player_size
 	if quick_dropped:
 		pad_quick_drop = true
-		player.velocity.y = -10.0
+		player.velocity.y = -10.0 * player_size
 	var forward:= boost_direction if full_direction else Vector3(boost_direction.x, 0.0, boost_direction.z)
 	if not was_grounded and not ground_hand_contact and not forward.is_zero_approx() and spend_boost(double_jump_enabled):
 
 		forward = forward.normalized()
 		var forward_speed:= player.velocity.dot(forward)
-		boost_impulse = forward * (5.0 * pow(2.0, - forward_speed / 10.0))
+		boost_impulse = forward * (5.0 * player_size * pow(2.0, - forward_speed / (10.0 * player_size)))
 		boost_elapsed = 0.0
 		boost_bonk_window = BOOST_BONK_SECONDS
 		boost_launched.emit()
@@ -356,7 +381,7 @@ func finish_spring_step(start_y: float) -> void:
 	# anywhere above or below them once the launch gesture is released.
 	var capsule := player_collision.shape as CapsuleShape3D
 	var feet_y := player_collision.global_position.y - capsule.height * 0.5
-	var ceiling := spring_step_floor_y + 1.0
+	var ceiling := spring_step_floor_y + player_size
 	if feet_y < ceiling:
 		return
 	var overshoot := minf(feet_y - ceiling, player.global_position.y - start_y)
@@ -376,7 +401,7 @@ func finish_spring_step(start_y: float) -> void:
 	player.velocity = spring_step_velocity(player.velocity, direction.normalized())
 	# A double jump can redirect but never grants extra pickup reach.
 	if not spring_step_air_jump:
-		spring_step_reach = 1.0
+		spring_step_reach = player_size
 	# A release on the following tick must not replay the pre-redirect jump.
 	is_moving = false
 	if spring_step_air_jump and patch_hand >= 0:
@@ -402,9 +427,9 @@ func recharge_flight() -> void:
 func apply_flight_gravity(delta: float, grounded: bool, requested: bool) -> void:
 	var flight_time := minf(delta, flight_remaining) if requested else 0.0
 	flight_active_this_step = flight_time > 0.0
-	var gravity := 9.8 * gravity_scale
+	var gravity := 9.8 * gravity_scale * player_size
 	if flight_active_this_step:
-		var limit := maxf(FLIGHT_UPWARD_LIMIT, player.velocity.y)
+		var limit := maxf(FLIGHT_UPWARD_LIMIT * player_size, player.velocity.y)
 		player.velocity.y = minf(limit, player.velocity.y + gravity * flight_time)
 		flight_remaining = maxf(0.0, flight_remaining - flight_time)
 	if not grounded or flight_active_this_step:
@@ -418,7 +443,7 @@ func step_ice(delta: float, push: Vector3) -> void:
 		ice_carry = Vector2(player.velocity.x, player.velocity.z)
 		ice_coasting = false
 	var result := Vector2(player.velocity.x, player.velocity.z)
-	if push.length_squared() < 0.01:
+	if push.length_squared() < 0.01 * player_size * player_size:
 		if not ice_coasting:
 			ice_coasting = true
 			ice_deceleration = result.length() / (1.0 if grip else 4.0)
@@ -458,7 +483,7 @@ func check_bonk_impact(incoming: Vector3) -> void:
 
 
 func is_bonk_contact(normal: Vector3, incoming: Vector3) -> bool:
-	return normal.dot(Vector3.UP) < cos(player.floor_max_angle) and incoming.dot(normal) < -0.5
+	return normal.dot(Vector3.UP) < cos(player.floor_max_angle) and incoming.dot(normal) < -0.5 * player_size
 
 
 func start_bonk(incoming: Vector3, part := -1) -> void:
@@ -471,7 +496,7 @@ func start_bonk(incoming: Vector3, part := -1) -> void:
 		if horizontal.is_zero_approx():
 			horizontal = -head.global_basis.z
 			horizontal.y = 0.0
-		player.velocity = Vector3.UP * incoming.length() - horizontal.normalized() * 2.0
+		player.velocity = Vector3.UP * incoming.length() - horizontal.normalized() * 2.0 * player_size
 	else:
 		player.velocity = Vector3(-incoming.x, absf(incoming.y) * 0.1, -incoming.z)
 	bonked = true
@@ -490,14 +515,14 @@ func move_followers(include_velocity: bool, delta: float) -> void :
 	delta = clampf(delta, 0.0005, 1)
 
 
-	var additional_force = Vector3.DOWN * 2 * 9.8 * delta * delta if include_velocity else Vector3.ZERO
+	var additional_force = Vector3.DOWN * 2 * 9.8 * player_size * delta * delta if include_velocity else Vector3.ZERO
 
 	left_hand_follower.velocity = (left_hand.global_position - left_hand_follower.global_position) + additional_force
 	right_hand_follower.velocity = (right_hand.global_position - right_hand_follower.global_position) + additional_force
 
 	var previous_hands := PackedVector3Array([left_hand_follower.global_position, right_hand_follower.global_position])
-	var left_hand_collision = left_hand_follower.move_and_collide(left_hand_follower.velocity, false, 1e-07, true)
-	var right_hand_collision = right_hand_follower.move_and_collide(right_hand_follower.velocity, false, 1e-07, true)
+	var left_hand_collision = left_hand_follower.move_and_collide(left_hand_follower.velocity, false, 1e-07 * player_size, true)
+	var right_hand_collision = right_hand_follower.move_and_collide(right_hand_follower.velocity, false, 1e-07 * player_size, true)
 	# A sweep can stop at the floor without returning the resting contact.
 	if not left_hand_collision and left_hand.global_position.y < left_hand_follower.global_position.y:
 		left_hand_collision = resting_ice_contact(left_hand_follower)
@@ -527,7 +552,7 @@ func move_followers(include_velocity: bool, delta: float) -> void :
 	var follower:= left_hand_follower if patch_hand == 0 else right_hand_follower
 	var target:= left_hand if patch_hand == 0 else right_hand
 	var offset:= target.global_position - patch_position
-	if Vector2(offset.x, offset.z).length_squared() > 0.45 ** 2 or offset.y > 0.005:
+	if Vector2(offset.x, offset.z).length_squared() > (0.45 * player_size) ** 2 or offset.y > 0.005 * player_size:
 		return
 	if (is_left_hand_colliding if patch_hand == 0 else is_right_hand_colliding):
 		return

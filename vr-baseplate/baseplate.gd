@@ -283,6 +283,14 @@ var cadence_locations := {}
 const BELL:= preload("res://bell_enemy.gd")
 const INITIAL_GOLDEN_MULTIPLIER:= 1
 const HAND_SIZE:= Vector3.ONE * 0.1
+const SIZE_STEPS := [0.05, 0.10, 0.15, 0.20, 0.25, 0.50, 0.75, 1.00, 1.25, 1.50, 1.75, 2.00, 2.50, 3.00, 3.50, 4.00, 4.50, 5.00]
+const SIZE_MENU_ROW := 14
+const SIZE_PROBES := preload("res://gorilla/size_probes.gd")
+var size_index := 7
+var player_size := 1.0
+var calibrated_body_depth := 0.55
+var base_camera_near := 0.05
+var size_blocked := false
 var body_depth:= 0.55
 var calibration_time:= 0.0
 var reach_integral:= 0.0
@@ -480,6 +488,8 @@ var gih_wrist:= Label3D.new()
 var online := preload("res://online/session.gd").new()
 
 func _ready() -> void :
+	XRServer.world_scale = 1.0
+	base_camera_near = head.near
 	if OS.has_feature("android") or OS.has_feature("steam_frame"):
 		load_player_settings()
 	apply_jump_upgrades()
@@ -662,11 +672,13 @@ func _physics_process(delta: float) -> void :
 		if calibration_time < 0.8:
 			return
 		body_depth = maxf(0.25, reach_integral / calibration_time)
+		calibrated_body_depth = body_depth
 		var capsule:= port.player_collision.shape as CapsuleShape3D
 		capsule.height = body_depth + 0.05
 		port.collider_center_depth = body_depth - capsule.height * 0.5
 		tracking_origin.position.y = body_depth - head.position.y
 		height_calibrated = true
+		apply_player_size(size_index, false)
 		menu_panel.hide()
 		place_player(geometry.get_node("Spawn").global_position if in_level else Vector3.ZERO)
 	if is_instance_valid(oblivion) and oblivion.killing:
@@ -818,7 +830,7 @@ func update_player_menu(stick: Vector2, confirm: bool) -> void :
 				if tactile_warning_selected:
 					tactile_warning_selected = false
 					if direction == tactile_warning_direction:
-						menu_row = clampi(2 + direction, 0, 13)
+						menu_row = clampi(2 + direction, 0, SIZE_MENU_ROW)
 					else:
 						menu_row = 2
 				elif menu_row == 2 and tactile_warning_pending and tactilesensitive_mode == 1:
@@ -832,7 +844,7 @@ func update_player_menu(stick: Vector2, confirm: bool) -> void :
 					menu_row = 2
 					tactile_warning_selected = true
 				else:
-					menu_row = clampi(menu_row + direction, 0, 13)
+					menu_row = clampi(menu_row + direction, 0, SIZE_MENU_ROW)
 		elif absi(axis) == 1 and not classes_open and not tactile_warning_selected:
 			if menu_row == 0:
 				set_alternate_colors(axis > 0)
@@ -849,6 +861,8 @@ func update_player_menu(stick: Vector2, confirm: bool) -> void :
 					tactile_warning_selected = false
 				pain_haptics.stop_outputs(self)
 				save_player_settings()
+			elif menu_row == SIZE_MENU_ROW:
+				apply_player_size(clampi(size_index + axis, 0, SIZE_STEPS.size() - 1))
 			elif menu_row == 13:
 				spirit.vertical = axis > 0
 				save_player_settings()
@@ -866,6 +880,8 @@ func update_player_menu(stick: Vector2, confirm: bool) -> void :
 		else:
 			class_cursor = MENU_CLASSES.find(selected_class)
 		classes_open = not classes_open
+	if confirm and menu_row == SIZE_MENU_ROW and not tactile_warning_selected:
+		apply_player_size(7)
 	if confirm and menu_row == 13 and not tactile_warning_selected:
 		spirit.vertical = not spirit.vertical
 		save_player_settings()
@@ -891,6 +907,7 @@ func refresh_menu() -> void :
 		"Enemies  ›", "Curses  ›", "Greater Curses  ›", "Delusions  ›", "Upgrades  ›", "Events  ›",
 	]
 	rows.append("Spirit stamina   ‹ %s ›" % ["Left · vertical" if spirit.vertical else "Bottom · horizontal"])
+	rows.append("Player Size   ‹ %.2f× ›  (A: reset)%s" % [player_size, " · Cannot resize here" if size_blocked else ""])
 	if menu_row == 5 and not forced_altar.is_empty():
 		rows[5] += "  (Queued: %s)" % forced_altar
 	var focus := menu_row
@@ -976,6 +993,7 @@ func load_player_settings() -> void:
 	tactile_warning_seen = bool(settings.get_value("player", "tactile_warning_seen", false))
 	tactile_warning_pending = tactilesensitive_mode == 1 and not tactile_warning_seen
 	spirit.vertical = bool(settings.get_value("player", "spirit_vertical", false))
+	size_index = clampi(int(settings.get_value("player", "size_index", 7)), 0, SIZE_STEPS.size() - 1)
 	var saved_class := str(settings.get_value("player", "selected_class", selected_class))
 	if saved_class in MENU_CLASSES:
 		selected_class = saved_class
@@ -990,11 +1008,72 @@ func save_player_settings() -> Error:
 	settings.set_value("player", "tactile_warning_seen", tactile_warning_seen)
 	settings.set_value("player", "selected_class", selected_class)
 	settings.set_value("player", "spirit_vertical", spirit.vertical)
+	settings.set_value("player", "size_index", size_index)
 	var temporary := PLAYER_SETTINGS + ".tmp"
 	var result := settings.save(temporary)
 	if result != OK:
 		return result
 	return DirAccess.rename_absolute(temporary, PLAYER_SETTINGS)
+
+
+func apply_player_size(index: int, check_clearance := true) -> void:
+	index = clampi(index, 0, SIZE_STEPS.size() - 1)
+	var next_size: float = SIZE_STEPS[index]
+	var ratio := next_size / player_size
+	size_blocked = false
+	if is_equal_approx(next_size, player_size):
+		size_index = index
+		return
+	var feet := head.global_position - Vector3.UP * body_depth
+	var next_depth := calibrated_body_depth * next_size
+	var capsule := CapsuleShape3D.new()
+	capsule.radius = minf(0.15, (calibrated_body_depth + 0.05) * 0.5) * next_size
+	capsule.height = (calibrated_body_depth + 0.05) * next_size
+	if check_clearance and ratio > 1.0:
+		var query := PhysicsShapeQueryParameters3D.new()
+		query.shape = capsule
+		query.collision_mask = 1
+		query.transform.origin = feet + Vector3.UP * capsule.height * 0.5
+		# A tiny inset avoids rejecting growth solely for standing contact.
+		query.transform.origin.y += 0.002 * next_size
+		if not get_world_3d().direct_space_state.intersect_shape(query, 1).is_empty():
+			size_blocked = true
+			return
+	if spirit.active:
+		size_blocked = true
+		return
+	if grindrails:
+		grindrails.detach()
+	for i in 2:
+		clear_tria(i)
+	var saved_velocity := rig.velocity
+	var head_position := head.position * ratio
+	var hand_positions := [hands[0].position * ratio, hands[1].position * ratio]
+	tracking_origin.position *= ratio
+	XRServer.world_scale = next_size
+	# Apply the matching tracked offsets now instead of waiting a render frame.
+	head.position = head_position
+	for i in hands.size():
+		hands[i].position = hand_positions[i]
+	body_depth = next_depth
+	player_size = next_size
+	size_index = index
+	port.set_player_size(next_size, capsule, body_depth)
+	for child in head.get_children():
+		if child is Node3D:
+			child.position *= ratio
+			child.scale *= ratio
+	head.near = maxf(0.001, base_camera_near * next_size)
+	rig.global_position += feet + Vector3.UP * body_depth - head.global_position
+	port.reset_motion()
+	check_spawn_hands = true
+	spawn_surface_y = feet.y
+	rig.velocity = saved_velocity * ratio
+	previous_strafe_velocity = Vector2.INF
+	update_wrist_frames()
+	apply_jump_upgrades()
+	if check_clearance:
+		save_player_settings()
 
 
 func set_alternate_colors(enabled: bool) -> void :
@@ -1054,7 +1133,7 @@ func recover_intermission_hands() -> void :
 		var follower: CharacterBody3D = port.left_hand_follower if index == 0 else port.right_hand_follower
 		var position:= follower.global_position
 		if absf(position.x) <= PLATE_HALF_SIZE and absf(position.z) <= PLATE_HALF_SIZE and position.y < 0.0:
-			position.y = HAND_SIZE.y * 0.5 + 0.002
+			position.y = (HAND_SIZE.y * 0.5 + 0.002) * player_size
 			follower.global_position = position
 			follower.reset_physics_interpolation()
 
@@ -1069,7 +1148,7 @@ func update_intermission() -> void :
 	var hand_boxes: Array[AABB] = []
 	for hand in hand_visuals:
 		if hand.visible:
-			hand_boxes.append(AABB(hand.global_position - HAND_SIZE * 0.5, HAND_SIZE))
+			hand_boxes.append(AABB(hand.global_position - HAND_SIZE * player_size * 0.5, HAND_SIZE * player_size))
 	var feet:= head.global_position - Vector3.UP * body_depth
 	if not online.guest():
 		intermission_shop.update_pads(hand_boxes, feet)
@@ -1971,7 +2050,7 @@ func apply_jump_upgrades() -> void :
 	strength *= burnout_movement * (1.25 if star_mart_buff > 0.0 else 1.0)
 	strength *= 1.4 if confidence_remaining > 0.0 else (1.1 if panic_remaining > 0.0 else 1.0)
 	port.jump_multiplier = base_jump_multiplier * strength
-	port.max_jump_speed = base_max_jump_speed * strength
+	port.max_jump_speed = base_max_jump_speed * strength * player_size
 
 
 func spend_reroll(kind: StringName) -> void :
@@ -3157,7 +3236,7 @@ func spawn_enemy(kind: StringName, at := Vector3.INF, bell_delay:= 0.0, mart_bod
 			var husk_milestones := PROGRESSION.milestones_reached(level_number, PROGRESSION.HUSKS)
 			if husk == null:
 				husk = HUSK.new()
-				husk.base_height = body_depth
+				husk.base_height = calibrated_body_depth
 				husk.spacing = 0.6 if husk_curses.has(&"closer_husk") else (1.6 if husk_curses.has(&"further_husk") else 1.2)
 				husk.express = husk_curses.has(&"husk_express")
 				var loop:= preload("res://husk/Husk_Loop.ogg") as AudioStreamOggVorbis
@@ -4074,7 +4153,7 @@ func update_medal_grab(delta: float) -> bool:
 			pressed = 0
 		var pose := hand.get_pose()
 		var tracked: bool = not port.lost_hands[i] and hand.get_is_active() and pose != null and pose.tracking_confidence != XRPose.XR_TRACKING_CONFIDENCE_NONE
-		var touching := tracked and medal.touches_hand(hand_visuals[i].global_position, HAND_SIZE.x * 0.5)
+		var touching := tracked and medal.touches_hand(hand_visuals[i].global_position, HAND_SIZE.x * player_size * 0.5)
 		hovering = hovering or touching
 		var tracked_motion := tracking_origin.global_basis * ((hand.position - previous_medal_hands[i]) / delta)
 		medal_buttons[i] = current
@@ -4309,7 +4388,7 @@ func start_bell_death() -> void :
 func step_bell_death(delta: float) -> void :
 	bell_death_elapsed += delta
 	if bell_death_elapsed < BELL_RAGDOLL_SECONDS:
-		rig.velocity += Vector3.DOWN * 9.8 * port.gravity_scale * delta
+		rig.velocity += Vector3.DOWN * 9.8 * port.gravity_scale * player_size * delta
 		port.player_collision.global_position = head.global_position - Vector3.UP * port.collider_center_depth
 		rig.move_and_slide()
 		for i in hand_visuals.size():
@@ -4503,7 +4582,7 @@ func place_player(destination: Vector3) -> void :
 	spawn_surface_y = destination.y
 	if grindrails:
 		grindrails.detach()
-	rig.global_position += destination + Vector3.UP * (body_depth + 0.002) - head.global_position
+	rig.global_position += destination + Vector3.UP * (body_depth + 0.002 * player_size) - head.global_position
 	port.reset_motion()
 	port.recharge_air_abilities()
 	port.ground_jump_speed = 0.0
@@ -4516,14 +4595,14 @@ func clear_spawn_hand_overlap() -> void:
 	check_spawn_hands = false
 	var space := get_world_3d().direct_space_state
 	var lift := 0.0
-	var clearance := HAND_SIZE.length() * 0.5 + 0.005
+	var clearance := (HAND_SIZE.length() * 0.5 + 0.005) * player_size
 	for i in hands.size():
 		var controller := hands[i]
 		var pose := controller.get_pose()
 		if not controller.get_is_active() or pose == null or not pose.has_tracking_data:
 			continue
 		var point: Vector3 = (port.left_hand if i == 0 else port.right_hand).global_position
-		var top := Vector3(point.x, spawn_surface_y + 0.24, point.z)
+		var top := Vector3(point.x, spawn_surface_y + 0.24 * player_size, point.z)
 		if point.y >= top.y:
 			continue
 		var floor := space.intersect_ray(PhysicsRayQueryParameters3D.create(top, point - Vector3.UP * clearance, 1))
@@ -4571,7 +4650,7 @@ func update_wing_momentum(delta: float, medal_blocks_abilities: bool) -> void:
 	var look := -head.global_basis.z
 	var facing := Vector2(look.x, look.z)
 	var rate := GRACE_WINGS_ACCELERATION if wings_active else AIR_STRAFE_ACCELERATION
-	horizontal = steer_horizontal_velocity(horizontal, facing, rate * delta, air_brake == AirBrake.BRAKING)
+	horizontal = steer_horizontal_velocity(horizontal, facing, rate * delta * player_size, air_brake == AirBrake.BRAKING)
 	if air_brake == AirBrake.RECOVERING and (is_zero_approx(air_strafe_speed_limit) or (
 			not facing.is_zero_approx() and horizontal.is_equal_approx(facing.normalized() * air_strafe_speed_limit))):
 		air_brake = AirBrake.IDLE
@@ -4772,7 +4851,7 @@ func launch_from_pad(height: float, steering_degrees: float) -> void:
 		var turn := horizontal.signed_angle_to(look, Vector3.UP)
 		var limit := deg_to_rad(steering_degrees)
 		horizontal = horizontal.rotated(Vector3.UP, clampf(turn, -limit, limit))
-	var launch_speed := sqrt(2.0 * 9.8 * port.gravity_scale * height)
+	var launch_speed := sqrt(2.0 * 9.8 * port.gravity_scale * player_size * height)
 	if normal_stacks.has(&"weaker_jump_pads"):
 		launch_speed *= 0.6
 	if port.pad_quick_drop:
@@ -5045,19 +5124,22 @@ func update_level(delta: float) -> void :
 	if not online.dead and check_void():
 		return
 
-	var probes:= PackedVector3Array([head.global_position])
-	var feet:= head.global_position - Vector3.UP * body_depth
-	var waist:= feet.lerp(head.global_position, 0.5)
-	probes.append(waist)
-	probes.append(feet)
-	var hand_probes:= PackedVector3Array()
-	var parts := PackedInt32Array([-1, -1, -1])
+	var feet := head.global_position - Vector3.UP * body_depth
+	var waist := feet.lerp(head.global_position, 0.5)
+	var body_probes := PackedVector3Array([head.global_position, waist, feet])
+	var body_hurt_probes := SIZE_PROBES.body(body_probes,player_size,body_depth)
+	var probes := body_hurt_probes.duplicate()
+	var hand_probes := PackedVector3Array()
+	var parts := PackedInt32Array()
+	parts.resize(probes.size())
+	parts.fill(-1)
 	for i in hand_visuals.size():
 		if hand_visuals[i].visible:
-			hand_probes.append(hand_visuals[i].global_position)
-			parts.append(i)
-	var body_probes := probes.duplicate()
-	probes.append_array(hand_probes)
+			var point := hand_visuals[i].global_position
+			hand_probes.append(point)
+			for sample in SIZE_PROBES.hand(point, player_size):
+				probes.append(sample)
+				parts.append(i)
 	update_star_mart(delta, probes)
 	for guardian in guardians:
 		var contacts := {}
@@ -5115,7 +5197,7 @@ func update_level(delta: float) -> void :
 			pool_hit = ensure_fire_hazards().add_fire_pool(impact, enemy.blast_radius, normal_stacks.has(&"magic_missile"))
 		if enemy.shrapnel:
 			ensure_fire_hazards().launch_shrapnel(impact + Vector3.UP * 0.5, enemy.shrapnel_directions)
-		for point in body_probes:
+		for point in body_hurt_probes:
 			if not panic_invulnerable() and point.distance_squared_to(enemy.target.global_position) <= enemy.blast_radius ** 2:
 				if spirit.active and shield_blocks_hit():
 					break
@@ -5128,7 +5210,7 @@ func update_level(delta: float) -> void :
 					pool_hit.play()
 				return
 	if is_instance_valid(void_icbm) and (not hold_attacks or void_icbm.phase != ICBM.Phase.WAIT) and void_icbm.advance_pattern(delta, feet + Vector3.UP * 0.04,
-			rig.velocity.length(), -head.global_basis.z, body_probes) and not panic_invulnerable() and not (spirit.active and shield_blocks_hit()):
+			rig.velocity.length(), -head.global_basis.z, body_hurt_probes) and not panic_invulnerable() and not (spirit.active and shield_blocks_hit()):
 		var voice := void_icbm.strike_audio
 		end_run(&"")
 		if is_instance_valid(voice):
@@ -5200,7 +5282,7 @@ func update_level(delta: float) -> void :
 			hand_probes.append(hand_visuals[i].global_position)
 			trih_parts.append(i)
 	var defuse_chance := 0.2 * int(stacked_upgrades.get(&"defuse_kit", 0))
-	for hit in geometry.trigger_trihs(body_probes, hand_probes):
+	for hit in geometry.trigger_trihs(body_probes, hand_probes, player_size):
 		if hit.keys().all(func(probe): return trih_parts[probe] >= 0 and port.lost_hands[trih_parts[probe]]):
 			continue
 		if defuse_chance > 0.0 and randf() < defuse_chance:
@@ -5245,27 +5327,34 @@ func update_level(delta: float) -> void :
 			if damage_is_lethal(sphere_probe_hits(probes, mart.global_position, mart.radius()), parts, &"mart"):
 				end_run(&"mart_death")
 				return
-	probes = body_probes.duplicate()
-	parts = PackedInt32Array([-1, -1, -1])
+	body_probes = PackedVector3Array([head.global_position, head.global_position - Vector3.UP * body_depth * 0.5, head.global_position - Vector3.UP * body_depth])
+	body_hurt_probes = SIZE_PROBES.body(body_probes, player_size, body_depth)
+	probes = body_hurt_probes.duplicate()
+	parts.resize(probes.size())
+	parts.fill(-1)
 	hand_probes.clear()
+	var pickup_parts := PackedInt32Array()
 	for i in hand_visuals.size():
 		if hand_visuals[i].visible:
-			hand_probes.append(hand_visuals[i].global_position)
-			parts.append(i)
-	probes.append_array(hand_probes)
+			var point := hand_visuals[i].global_position
+			hand_probes.append(point)
+			pickup_parts.append(i)
+			for sample in SIZE_PROBES.hand(point, player_size):
+				probes.append(sample)
+				parts.append(i)
 	for bell in bells.duplicate():
 		bell.advance(delta, feet, rig.velocity, - head.global_basis.z)
 		if bell_death_elapsed >= 0.0:
 			return
 		var protects_contact := pickup_debuff_immunity()
 		if has_local_panic():
-			protects_contact = protects_contact or not debuff_contact_matches(probes, parts, bell.gift_bounds().grow(0.055).has_point)
+			protects_contact = protects_contact or not debuff_contact_matches(probes, parts, bell.gift_bounds().grow(0.055 * player_size).has_point)
 		var chained: bool = bell.is_joined()
 		var contact: int = bell.player_contact(probes, overtuned_bells > 0, protects_contact)
 		match contact:
 			BELL.Contact.FATAL:
 				var contacts := {}
-				var bounds: AABB = bell.gift_bounds().grow(0.055)
+				var bounds: AABB = bell.gift_bounds().grow(0.055 * player_size)
 				for i in probes.size():
 					if bounds.has_point(probes[i]):
 						contacts[i] = Vector3.ZERO
@@ -5303,12 +5392,12 @@ func update_level(delta: float) -> void :
 	if panic_remaining > 0.0 or confidence_remaining > 0.0:
 		bonus_range += 2.0
 	var hand_pickup_bonus := PackedFloat32Array()
-	for part in parts.slice(body_probes.size()):
+	for part in pickup_parts:
 		hand_pickup_bonus.append(2.0 * BONUS_SCALE if hand_panic_remaining[part] > 0.0 else 0.0)
 	var spirit_range := spirit.pickup_bonus(self)
 	if not online.guest() and not online.dead:
 		geometry.collect_near(body_probes, hand_probes, collection_radius, delta, 0.0 if prisoner else 0.5 * gift_magnet_stacks * BONUS_SCALE,
-		bonus_range * BONUS_SCALE + spirit_range, hand_pickup_bonus, 2.0 * BONUS_SCALE if body_panic_remaining > 0.0 else 0.0, port.spring_step_reach, spirit_range)
+		bonus_range * BONUS_SCALE + spirit_range, hand_pickup_bonus, 2.0 * BONUS_SCALE if body_panic_remaining > 0.0 else 0.0, port.spring_step_reach, spirit_range, player_size)
 	apply_bell_visuals()
 	if not geometry.beacon_marts.is_empty():
 		var edges: Dictionary = geometry.beacon_mart_edges()
@@ -5590,7 +5679,7 @@ func update_wrist_frames() -> void:
 	# movement step. Only the reading plane follows the headset.
 	var facing := head.global_basis.orthonormalized()
 	for anchor in wrist_anchors:
-		anchor.global_basis = facing
+		anchor.global_basis = facing.scaled(Vector3.ONE * player_size)
 
 
 func update_movement_bars() -> void:

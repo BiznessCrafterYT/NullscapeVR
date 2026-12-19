@@ -1,5 +1,6 @@
 extends Node
 
+const SIZE_PROBES := preload("res://gorilla/size_probes.gd")
 const Rules := preload("res://online/authority.gd")
 const Check := preload("res://online/checkpoint.gd")
 const GROUPS := ["bells","icbms","guardians","springers","telefraggers","red_marts","cadences"]
@@ -202,17 +203,21 @@ func waist(id: String) -> Vector3:
 
 func pose() -> Dictionary:
 	pose_seq += 1
-	return {seq=pose_seq,head=game.head.global_transform,left=game.hands[0].global_transform,right=game.hands[1].global_transform,depth=game.body_depth,floor=game.rig.is_on_floor(),arms=game.arms_up,raised=game.just_raised}
+	return {seq=pose_seq,head=game.head.global_transform,left=game.hands[0].global_transform,right=game.hands[1].global_transform,depth=game.body_depth,size=game.player_size,floor=game.rig.is_on_floor(),arms=game.arms_up,raised=game.just_raised}
 
 func accept_pose(id: String,p: Dictionary) -> bool:
+	var value = p.get("size", 1.0)
+	if not (value is float or value is int) or float(value) not in game.SIZE_STEPS:
+		return false
+	var size := float(value)
 	for key in ["head","left","right"]:
 		if not p.get(key) is Transform3D or not p[key].is_finite() or p[key].origin.length()>100000.:
 			return false
-		if p[key].origin.distance_to(p.head.origin)>4.:
+		if p[key].origin.distance_to(p.head.origin)>4. * size:
 			return false
 	if not p.get("floor") is bool or not p.get("arms") is bool or not p.get("raised") is bool:
 		return false
-	if not p.get("seq") is int or not p.get("depth") is float or p.depth < 0.2 or p.depth>3.:
+	if not p.get("seq") is int or not p.get("depth") is float or p.depth < 0.2 * size or p.depth>3. * size:
 		return false
 	if poses.has(id) and p.seq <= poses[id].seq:
 		return false
@@ -248,8 +253,10 @@ func draw_players(delta: float) -> void:
 		for i in 3:
 			var pos: Vector3 = poses[id][["head","left","right"][i]].origin
 			avatar.get_child(i).position = avatar.get_child(i).position.lerp(pos,1.-exp(-36.*delta))
+			avatar.get_child(i).scale = Vector3.ONE * float(poses[id].get("size",1.0))
 		avatar.get_child(3).text = "★ HOST" if id == rules.host else "Player "+id.right(4)
-		avatar.get_child(3).position = avatar.get_child(0).position+Vector3.UP*0.25
+		avatar.get_child(3).scale = Vector3.ONE * float(poses[id].get("size",1.0))
+		avatar.get_child(3).position = avatar.get_child(0).position+Vector3.UP*0.25*float(poses[id].get("size",1.0))
 
 func checkpoint() -> void:
 	if game.level_starting or frozen or not wire.routes:
@@ -399,7 +406,7 @@ func collect(id: String) -> void:
 	var g = game.geometry
 	var before: int = g.total+g.golden_gihs_picked_up
 	var body := PackedVector3Array([p.head.origin,waist(id),p.head.origin-Vector3.UP*p.depth])
-	g.collect_near(body,PackedVector3Array([p.left.origin,p.right.origin]),game.collection_radius,1./30.,game.gift_magnet_stacks*0.5/3.57)
+	g.collect_near(body,PackedVector3Array([p.left.origin,p.right.origin]),game.collection_radius,1./30.,game.gift_magnet_stacks*0.5/3.57,0.0,PackedFloat32Array(),0.0,0.0,0.0,float(p.get("size",1.0)))
 	if g.beacon_open and g.beacon_contains(waist(id)):
 		game.try_beacon(waist(id))
 		return
@@ -586,7 +593,15 @@ func check_contacts(key: String, actor, cause: StringName) -> void:
 		if now < next_contact.get(pair,0):
 			continue
 		var p: Dictionary = poses[id]
-		var points := PackedVector3Array([p.head.origin,waist(id),p.head.origin-Vector3.UP*p.depth,p.left.origin,p.right.origin])
+		var size := float(p.get("size",1.0))
+		var points := SIZE_PROBES.body(PackedVector3Array([p.head.origin,waist(id),p.head.origin-Vector3.UP*p.depth]),size,p.depth)
+		var mapping := PackedInt32Array()
+		mapping.resize(points.size())
+		mapping.fill(0)
+		for hand in 2:
+			for sample in SIZE_PROBES.hand(p[["left","right"][hand]].origin,size):
+				points.append(sample)
+				mapping.append(3 + hand)
 		var hits := {}
 		if cause == &"baby":
 			actor.touches(start,actor.global_position,points,hits)
@@ -594,6 +609,10 @@ func check_contacts(key: String, actor, cause: StringName) -> void:
 			hits = game.sphere_probe_hits(points,actor.global_position,actor.radius())
 		if not hits:
 			continue
+		var mapped := {}
+		for probe in hits:
+			mapped[mapping[probe]] = hits[probe]
+		hits = mapped
 		next_contact[pair] = now+120
 		hit_sequence += 1
 		wire.send(id,{op="contact",round=round_id,seq=hit_sequence,hits=hits,cause=cause})

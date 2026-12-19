@@ -1127,14 +1127,14 @@ func remove_all_trihs() -> void:
 		remove_trih(gem)
 
 
-func trigger_trihs(body_probes: PackedVector3Array, hands: PackedVector3Array) -> Array[Dictionary]:
+func trigger_trihs(body_probes: PackedVector3Array, hands: PackedVector3Array, player_size := 1.0) -> Array[Dictionary]:
 	var candidates := {}
 	var touched := {}
 	var probes := body_probes.duplicate()
 	probes.append_array(hands)
 	for i in probes.size():
 		var probe := probes[i]
-		var radius := (BODY_PICKUP_RADIUS if i < body_probes.size() else HAND_CONTACT_RADIUS) + GIH_SIZE * 0.5 * (trih_scale - 1.0)
+		var radius := (BODY_PICKUP_RADIUS if i < body_probes.size() else HAND_CONTACT_RADIUS) * player_size + GIH_SIZE * 0.5 * (trih_scale - 1.0)
 		candidates.clear()
 		query_pickup_cells(AABB(probe, Vector3.ZERO).grow(radius), candidates)
 		for gem: Node3D in candidates:
@@ -1156,21 +1156,22 @@ static func downward_pickup_point(probe: Vector3, pickup_y: float, reach: float)
 func collect_near(body_probes: PackedVector3Array, hands: PackedVector3Array,
 		radius_multiplier: float, delta: float, magnet_bonus := 0.0, extra_range := 0.0,
 		hand_bonus := PackedFloat32Array(), body_bonus := 0.0,
-		reach := 0.0, contact_bonus := 0.0) -> void:
-	var hand_radius := HAND_CONTACT_RADIUS + contact_bonus
-	body_bonus += contact_bonus
+		reach := 0.0, contact_bonus := 0.0, player_size := 1.0) -> void:
+	var hand_radius := (HAND_CONTACT_RADIUS + contact_bonus) * player_size
+	body_bonus = (body_bonus + contact_bonus) * player_size
+	var body_radius := BODY_PICKUP_RADIUS * player_size
 	var base_radius := GIH_SIZE * 1.1
 	var multiplier := maxf(0.0, radius_multiplier)
-	var radius := base_radius * (multiplier + magnet_bonus) + extra_range
-	var trigger_radius := base_radius * (1.5 * multiplier + magnet_bonus) + extra_range
+	var radius := (base_radius * (multiplier + magnet_bonus) + extra_range) * player_size
+	var trigger_radius := (base_radius * (1.5 * multiplier + magnet_bonus) + extra_range) * player_size
 	var candidates := drifting_pickups.duplicate()
 	for i in hands.size():
-		var bonus := hand_bonus[i] if i < hand_bonus.size() else 0.0
+		var bonus := (hand_bonus[i] if i < hand_bonus.size() else 0.0) * player_size
 		var sweep := AABB(hands[i] + Vector3.DOWN * reach, Vector3.UP * reach)
 		query_pickup_cells(sweep.grow(maxf(trigger_radius + bonus, hand_radius)), candidates)
 	for probe in body_probes:
 		var sweep := AABB(probe + Vector3.DOWN * reach, Vector3.UP * reach)
-		query_pickup_cells(sweep.grow(BODY_PICKUP_RADIUS + body_bonus), candidates)
+		query_pickup_cells(sweep.grow(body_radius + body_bonus), candidates)
 	collect_matching(candidates, func(gem: Node3D) -> bool:
 		var rest: Vector3 = gem.get_meta(&"rest_position")
 		var anchor := gem.get_parent() as Node3D
@@ -1181,7 +1182,7 @@ func collect_near(body_probes: PackedVector3Array, hands: PackedVector3Array,
 		for i in hands.size():
 			var offset := downward_pickup_point(hands[i], center.y, reach) - center
 			var distance_squared := offset.length_squared()
-			var bonus := hand_bonus[i] if i < hand_bonus.size() else 0.0
+			var bonus := (hand_bonus[i] if i < hand_bonus.size() else 0.0) * player_size
 			if distance_squared < nearest_squared and distance_squared < (trigger_radius + bonus) ** 2:
 				nearest = offset
 				nearest_squared = distance_squared
@@ -1207,7 +1208,7 @@ func collect_near(body_probes: PackedVector3Array, hands: PackedVector3Array,
 				return true
 		for probe in body_probes:
 			var closest := downward_pickup_point(probe, gem.global_position.y, reach)
-			if gem.global_position.distance_squared_to(closest) <= (BODY_PICKUP_RADIUS + body_bonus) ** 2:
+			if gem.global_position.distance_squared_to(closest) <= (body_radius + body_bonus) ** 2:
 				return true
 		return false)
 
