@@ -20,6 +20,8 @@ var modpack_armed := false
 var pedestal_nodes: Array[Array] = []
 var reroll_pad: MeshInstance3D
 
+const CELESTIAL_STYLE := preload("res://celestial/dialog_style.gd")
+
 const BUTTON_SIZE:= Vector3(0.54, 0.045, 0.46)
 const SLOT_SPACING:= 0.82
 const BUTTON_Z:= -0.6
@@ -466,6 +468,8 @@ func refresh() -> void :
 		label.position.y = 0.77
 		red_labels[index].position = label.position
 		red_labels[index].modulate = Color.RED
+		red_labels[index].font = label.font
+		red_labels[index].outline_size = label.outline_size
 		red_labels[index].hide()
 		var icon: Texture2D = option.get("icon")
 		if stage.kind == &"blossom" and not option.is_empty():
@@ -487,8 +491,7 @@ func refresh() -> void :
 			var accent := red_labels[index]
 			accent.position.y = 0.66
 			accent.text = option.detail
-			accent.font_size = 88
-			accent.modulate = Color("#FF5298")
+			CELESTIAL_STYLE.apply_3d_text(accent, label.font_size)
 			accent.show()
 			if desktop_stage:
 				var detail := desktop_details[index]
@@ -498,11 +501,7 @@ func refresh() -> void :
 				detail.push_paragraph(HORIZONTAL_ALIGNMENT_CENTER)
 				detail.add_text(option.title)
 				detail.newline()
-				detail.push_color(Color("#FF5298"))
-				detail.push_font_size(32)
-				detail.add_text(option.detail)
-				detail.pop()
-				detail.pop()
+				CELESTIAL_STYLE.add_rich_text(detail, option.detail, detail.get_theme_font_size("normal_font_size"))
 				detail.pop()
 				detail.show()
 		elif option.has("red_detail"):
