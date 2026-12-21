@@ -491,7 +491,7 @@ func refresh() -> void :
 			var accent := red_labels[index]
 			accent.position.y = 0.66
 			accent.text = option.detail
-			CELESTIAL_STYLE.apply_3d_text(accent, label.font_size)
+			CELESTIAL_STYLE.apply_3d_text(accent, label.font_size, false)
 			accent.show()
 			if desktop_stage:
 				var detail := desktop_details[index]
@@ -501,7 +501,7 @@ func refresh() -> void :
 				detail.push_paragraph(HORIZONTAL_ALIGNMENT_CENTER)
 				detail.add_text(option.title)
 				detail.newline()
-				CELESTIAL_STYLE.add_rich_text(detail, option.detail, detail.get_theme_font_size("normal_font_size"))
+				CELESTIAL_STYLE.add_rich_text(detail, option.detail, detail.get_theme_font_size("normal_font_size"), false)
 				detail.pop()
 				detail.show()
 		elif option.has("red_detail"):
