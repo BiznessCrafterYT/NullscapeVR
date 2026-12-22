@@ -1,6 +1,7 @@
 extends Node3D
 
-const SIZE := 2.0
+const SIZE := 6.0
+const MAX_RADIUS := SIZE * 0.5
 const SPAWN_INTERVAL := 0.05
 const GROW_TIME := 0.25
 const LIFETIME := 0.5
@@ -18,9 +19,9 @@ func setup(image: Image, region: Rect2i, height: float) -> void:
 	rng.randomize()
 	var pixel_size := height / region.size.y
 	var center := Vector2(region.position) + Vector2(region.size) * 0.5
-	var stride := maxi(1, roundi(0.42 / pixel_size))
-	# Every center lies on the actual silhouette, so no point on the 1m-radius
-	# disc can lie more than one meter from it.
+	var stride := maxi(1, roundi(0.42 * height / 5.0 / pixel_size))
+	# Keep the centers anchored to the actual silhouette. The six-meter
+	# disc is allowed to extend up to its three-meter radius from that center.
 	for y in range(region.position.y, region.end.y, stride):
 		for x in range(region.position.x, region.end.x, stride):
 			if image.get_pixel(x,y).a < 0.25:
@@ -30,8 +31,8 @@ func setup(image: Image, region: Rect2i, height: float) -> void:
 			var weights := PackedFloat32Array()
 			for sx in range(-2,3):
 				for sy in range(-2,3):
-					var offset := Vector2(sx, sy) * 0.40
-					if offset.length_squared() > 0.99:
+					var offset := Vector2(sx, sy) * 0.40 * MAX_RADIUS
+					if offset.length_squared() > MAX_RADIUS * MAX_RADIUS:
 						continue
 					var sample := point + offset
 					var ip := Vector2i(center + sample * Vector2(1,-1) / pixel_size)
@@ -68,7 +69,7 @@ func choose_location() -> Vector2:
 		for index in candidate.samples.size():
 			var covered := false
 			for i in circles.size():
-				var radius := radius_at(ages[i])
+				var radius := radius_at(ages[i]) * MAX_RADIUS
 				if radius > 0.0 and candidate.samples[index].distance_squared_to(locations[i]) <= radius * radius:
 					covered = true
 					break
@@ -96,3 +97,4 @@ func advance(delta: float) -> void:
 		var radius := radius_at(ages[i])
 		circles[i].visible = radius > 0.0
 		circles[i].scale = Vector3.ONE * maxf(radius,0.0001)
+

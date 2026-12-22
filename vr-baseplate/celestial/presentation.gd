@@ -30,7 +30,7 @@ const FIRST_CUTSCENE := [
 	["HEED MY WORDS.", 4.5, 7],
 	["DO NOT PERSIST.", 4.5, 6]
 ]
-const HEIGHT := 5.0
+const HEIGHT := 10.0
 const FADE := 0.05
 const DEPARTURE_SECONDS := 0.5
 var camera: Camera3D
@@ -191,4 +191,5 @@ func _process(delta: float) -> void:
 		talk.stop()
 		display.hide()
 		finished.emit()
+
 

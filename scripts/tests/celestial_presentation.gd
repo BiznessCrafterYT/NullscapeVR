@@ -9,7 +9,7 @@ func run() -> void:
 	root.add_child(p)
 	p.setup(camera)
 	p.set_process(false)
-	assert(is_equal_approx(p.sprite.texture.get_height()*p.sprite.pixel_size,5.0))
+	assert(is_equal_approx(p.sprite.texture.get_height()*p.sprite.pixel_size,10.0))
 	assert(p.aura.circles.size()==11)
 	p.aura.advance(0.05)
 	assert(p.aura.ages[0] < 0.001)
@@ -34,3 +34,4 @@ func run() -> void:
 	assert(p.running and not p.cutscene and p.talk.stream in p.TALKS and not p.cue.playing)
 	print("Celestial sprite height, aura timing, all cutscene durations, audio, and telegraph checks passed")
 	quit()
+

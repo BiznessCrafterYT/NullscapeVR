@@ -3978,8 +3978,8 @@ func make_intermission(lobby:= false, game_over:= false) -> void :
 	make_plate()
 	if celestial_visit:
 		celestial = CELESTIAL_PRESENTATION.new()
-		# Five-meter sprite, with its lower edge 2.5m above the plate.
-		celestial.position = Vector3(0.0, 5.0, -PLATE_HALF_SIZE + 0.5)
+		# Keep the lower edge 2.5m above the plate at any Celestial sprite height.
+		celestial.position = Vector3(0.0, 2.5 + CELESTIAL_PRESENTATION.HEIGHT * 0.5, -PLATE_HALF_SIZE + 0.5)
 		geometry.add_child(celestial)
 		celestial.setup(head)
 		celestial.player_size = player_size
@@ -6564,5 +6564,6 @@ func begin_new_run(_selections: Dictionary) -> void:
 
 func modpack_enabled(name: String) -> bool:
 	return bool(active_modpacks.get(MODPACKS.normalize(name), false))
+
 
 
