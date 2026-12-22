@@ -364,6 +364,9 @@ const BLOSSOM_ICON := preload("res://icons/Blossom.png")
 var boss_level := -1
 var pyloned_levels := 0
 var last_pyloned_level := -1
+const CELESTIAL_PRESENTATION := preload("res://celestial/presentation.gd")
+var celestial: CELESTIAL_PRESENTATION
+var celestial_presented_pylons := 0
 var event_delay := 0.0
 var debug_maw_only := false
 var debug_temporary_enemies: Array[Dictionary] = []
@@ -2080,7 +2083,7 @@ func finish_intermission(selections: Dictionary) -> void :
 		return
 	if run_start_pending:
 		return
-	if progression_time > 0.0:
+	if progression_time > 0.0 or (is_instance_valid(celestial) and celestial.running):
 		intermission_waiting_for_notices = selections
 		return
 	medal_curses.pending = false
@@ -2116,6 +2119,8 @@ func enter_level() -> void :
 	# A force queued during shopping or a retry must preserve the completed choices.
 	if not online.guest() and queued_events.has(&"pylons") and level_number < PYLON_MIN_LEVEL:
 		progress_to_level(PYLON_MIN_LEVEL, false)
+	if is_instance_valid(celestial):
+		celestial_presented_pylons = maxi(celestial_presented_pylons, pyloned_levels)
 	in_level = true
 	level_starting = true
 	online.begin()
@@ -3941,6 +3946,9 @@ func make_intermission(lobby:= false, game_over:= false) -> void :
 	medal_curses.expire(level_number)
 	altar_curse_rewards = altar_curse_rewards.filter(func(reward): return level_number < reward.end_level)
 	var stages:= intermission_stages()
+	var celestial_visit := pyloned_levels > celestial_presented_pylons and level_number > last_pyloned_level
+	if celestial_visit and stages.is_empty():
+		stages.append({"kind": &"empty_intermission", "title": "Intermission", "pool": [{"id": &"continue", "title": "Continue"}]})
 	progression_notices = skipped_progression_notices.duplicate()
 	progression_notices.append_array(PROGRESSION.notices_at(level_number))
 	skipped_progression_notices.clear()
@@ -3958,6 +3966,15 @@ func make_intermission(lobby:= false, game_over:= false) -> void :
 	geometry = Node3D.new()
 	add_child(geometry)
 	make_plate()
+	if celestial_visit:
+		celestial = CELESTIAL_PRESENTATION.new()
+		# Five-meter sprite, with its lower edge 2.5m above the plate.
+		celestial.position = Vector3(0.0, 5.0, -PLATE_HALF_SIZE + 0.5)
+		geometry.add_child(celestial)
+		celestial.setup(head)
+		celestial.player_size = player_size
+		if pyloned_levels == 1:
+			celestial.begin_cutscene()
 	if not progression_notices.is_empty():
 		show_progression_notice()
 	if stages.is_empty():
@@ -4003,7 +4020,7 @@ func clear_progression_notice() -> void:
 
 
 func update_progression_notice(delta: float) -> void:
-	if progression_time <= 0.0 or update_prompt.visible or death_black_remaining > 0.0:
+	if progression_time <= 0.0 or update_prompt.visible or death_black_remaining > 0.0 or (is_instance_valid(celestial) and celestial.running):
 		return
 	progression_time -= delta
 	if progression_time > 0.0:
@@ -4120,6 +4137,7 @@ func discard_geometry() -> void :
 		geometry.queue_free()
 	geometry = null
 	intermission_shop = null
+	celestial = null
 
 
 func spawn_medal(_beacon_position: Vector3) -> void:
@@ -4487,6 +4505,7 @@ func reset_after_death() -> void :
 	boss_level = -1
 	pyloned_levels = 0
 	last_pyloned_level = -1
+	celestial_presented_pylons = 0
 	debug_temporary_curses.clear()
 	medal_equipped = false
 	medal_curses = MEDAL_CURSES.new()
@@ -5858,6 +5877,9 @@ func _process(delta: float) -> void :
 	update_wrist_frames()
 	update_gih_wrist()
 	update_movement_bars()
+	if is_instance_valid(celestial):
+		celestial.player_size = player_size
+		celestial.set_process(not online.frozen)
 	if online.frozen:
 		return
 	fire_status.advance(delta, rig.is_on_floor(), photosensitivity_mode)
@@ -5873,8 +5895,12 @@ func _process(delta: float) -> void :
 		operator_encounter.place_sprite(Engine.get_process_frames())
 	altar_result_time = maxf(0.0, altar_result_time - delta)
 	update_progression_notice(delta)
+	if not online.guest() and intermission_waiting_for_notices != null and progression_time <= 0.0 and not (is_instance_valid(celestial) and celestial.running):
+		var queued_selections: Dictionary = intermission_waiting_for_notices
+		intermission_waiting_for_notices = null
+		finish_intermission(queued_selections)
 	var notice_visible := progression_time > 0.0 and not update_prompt.visible
-	altar_popup.visible = (altar_result_time > 0.0 or notice_visible) and bell_death_elapsed < 0.0 and death_black_remaining <= 0.0
+	altar_popup.visible = (altar_result_time > 0.0 or notice_visible) and not (is_instance_valid(celestial) and celestial.running) and bell_death_elapsed < 0.0 and death_black_remaining <= 0.0
 	if hazard_overtuned_remaining > 0.0:
 		hazard_overtuned_remaining = maxf(0.0, hazard_overtuned_remaining - delta)
 		if hazard_overtuned_remaining == 0.0:
@@ -6510,3 +6536,4 @@ func begin_new_run(_selections: Dictionary) -> void:
 
 func modpack_enabled(name: String) -> bool:
 	return bool(active_modpacks.get(MODPACKS.normalize(name), false))
+

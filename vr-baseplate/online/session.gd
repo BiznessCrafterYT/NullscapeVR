@@ -275,6 +275,10 @@ func checkpoint() -> void:
 		msg.marts = ttb.mart_nodes.keys()
 	elif is_instance_valid(game.intermission_shop) and not game.intermission_shop.complete:
 		msg.shop = Check.read(game.intermission_shop,Check.SHOP)
+	if not game.in_level and is_instance_valid(game.celestial):
+		msg.celestial_elapsed = game.celestial.elapsed
+		if game.intermission_waiting_for_notices != null:
+			msg.celestial_waiting = Check.clean(game.intermission_waiting_for_notices)
 	if not wire.lobby:
 		msg.addresses = wire.addresses
 		msg.hashes = {}
@@ -323,6 +327,10 @@ func restore(msg: Dictionary) -> void:
 		if game.in_level or game.run_start_pending != start or last_scene != msg.mode or new_level:
 			game.run_start_pending = start
 			game.return_to_intermission()
+		if is_instance_valid(game.celestial) and msg.has("celestial_elapsed"):
+			game.celestial.resync(float(msg.celestial_elapsed))
+			if msg.has("celestial_waiting"):
+				game.intermission_waiting_for_notices = msg.celestial_waiting
 		if msg.has("shop") and is_instance_valid(game.intermission_shop):
 			var shop = game.intermission_shop
 			Check.write(shop,Check.SHOP,msg.shop)
@@ -616,3 +624,4 @@ func check_contacts(key: String, actor, cause: StringName) -> void:
 		next_contact[pair] = now+120
 		hit_sequence += 1
 		wire.send(id,{op="contact",round=round_id,seq=hit_sequence,hits=hits,cause=cause})
+
