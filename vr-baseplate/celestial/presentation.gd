@@ -164,12 +164,13 @@ func update_visual() -> void:
 	var facing := camera.global_basis.orthonormalized()
 	if progress > 0.0:
 		# The ordinary billboard discards local rotation; use its camera-facing
-		# basis during the departure so the entire sprite and aura spin together.
+		# basis during departure and rotate only the sprite; the aura stays upright.
 		sprite.billboard = BaseMaterial3D.BILLBOARD_DISABLED
-		facing = facing * Basis(Vector3.FORWARD, PI * progress)
+		sprite.rotation.z = -PI * progress
 		visual.global_basis = facing.scaled(Vector3.ONE * maxf(1.0 - progress, 0.0001))
 	else:
 		sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		sprite.rotation.z = 0.0
 		visual.global_basis = facing
 
 func _process(delta: float) -> void:
