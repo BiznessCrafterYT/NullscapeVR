@@ -275,9 +275,10 @@ func checkpoint() -> void:
 		msg.marts = ttb.mart_nodes.keys()
 	elif is_instance_valid(game.intermission_shop) and not game.intermission_shop.complete:
 		msg.shop = Check.read(game.intermission_shop,Check.SHOP)
-	if not game.in_level and is_instance_valid(game.celestial):
-		msg.celestial_elapsed = game.celestial.elapsed
-		if game.intermission_waiting_for_notices != null:
+	if is_instance_valid(game.celestial):
+		if not game.in_level or (game.celestial.cutscene and game.celestial.running):
+			msg.celestial_elapsed = game.celestial.elapsed
+		if not game.in_level and game.intermission_waiting_for_notices != null:
 			msg.celestial_waiting = Check.clean(game.intermission_waiting_for_notices)
 	if not wire.lobby:
 		msg.addresses = wire.addresses
@@ -300,6 +301,10 @@ func restore(msg: Dictionary) -> void:
 		initial = msg.initial
 		Check.apply_run(game,initial)
 		game.run_start_pending = false
+		if msg.has("celestial_elapsed"):
+			game.restore_celestial_cutscene(float(msg.celestial_elapsed), false)
+		elif is_instance_valid(game.celestial) and game.celestial.cutscene:
+			game.celestial.begin_cutscene(game.celestial.lines,game.celestial.total_duration)
 		game.enter_level()
 		return
 	rules.members = msg.members
@@ -315,6 +320,8 @@ func restore(msg: Dictionary) -> void:
 	var new_level: bool = game.level_number != msg.run.level_number
 	Check.apply_run(game,msg.run)
 	if msg.mode == "play":
+		if msg.has("celestial_elapsed"):
+			game.restore_celestial_cutscene(float(msg.celestial_elapsed), true)
 		Check.apply_world(game.geometry,msg.world)
 		for key in ttb.mart_nodes.keys():
 			if key not in msg.marts:
@@ -624,4 +631,5 @@ func check_contacts(key: String, actor, cause: StringName) -> void:
 		next_contact[pair] = now+120
 		hit_sequence += 1
 		wire.send(id,{op="contact",round=round_id,seq=hit_sequence,hits=hits,cause=cause})
+
 

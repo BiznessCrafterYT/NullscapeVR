@@ -32,6 +32,7 @@ const FIRST_CUTSCENE := [
 ]
 const HEIGHT := 5.0
 const FADE := 0.05
+const DEPARTURE_SECONDS := 0.5
 var camera: Camera3D
 var visual: Node3D
 var sprite: Sprite3D
@@ -55,6 +56,7 @@ func setup(view: Camera3D, texture: Texture2D = SPRITE) -> void:
 	add_child(visual)
 	sprite = Sprite3D.new()
 	sprite.shaded = false
+	sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	sprite.render_priority = 0
 	sprite.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	visual.add_child(sprite)
@@ -104,6 +106,7 @@ func begin(transcript: Array, is_cutscene: bool, offset: float) -> void:
 	cue.stop()
 	talk.stop()
 	running = elapsed < total_duration
+	update_visual()
 	if running:
 		update_dialogue()
 	else:
@@ -150,17 +153,36 @@ func update_dialogue() -> void:
 			return
 		start = stop
 
+func move_above_spawn(normal_spawn: Vector3) -> void:
+	global_position = normal_spawn + Vector3.UP * 20.0
+
+func update_visual() -> void:
+	if not is_instance_valid(camera):
+		return
+	var progress := clampf((elapsed - duration) / DEPARTURE_SECONDS, 0.0, 1.0) if cutscene else 0.0
+	visual.visible = progress < 1.0
+	var facing := camera.global_basis.orthonormalized()
+	if progress > 0.0:
+		# The ordinary billboard discards local rotation; use its camera-facing
+		# basis during the departure so the entire sprite and aura spin together.
+		sprite.billboard = BaseMaterial3D.BILLBOARD_DISABLED
+		facing = facing * Basis(Vector3.FORWARD, PI * progress)
+		visual.global_basis = facing.scaled(Vector3.ONE * maxf(1.0 - progress, 0.0001))
+	else:
+		sprite.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		visual.global_basis = facing
+
 func _process(delta: float) -> void:
 	if not is_instance_valid(camera):
 		return
-	# Match the view-facing plane used by ordinary 2D billboards; keep the
-	# circle layer behind the sprite on that plane for every viewer.
-	visual.global_basis = camera.global_basis.orthonormalized()
-	aura.advance(delta)
 	display.global_transform = camera.global_transform * Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * player_size),Vector3(0,-0.30,-1.15)*player_size)
+	if running:
+		elapsed = minf(elapsed+delta,total_duration)
+	update_visual()
+	if visual.visible:
+		aura.advance(delta)
 	if not running:
 		return
-	elapsed = minf(elapsed+delta,total_duration)
 	update_dialogue()
 	if elapsed >= total_duration:
 		running = false
@@ -168,3 +190,4 @@ func _process(delta: float) -> void:
 		talk.stop()
 		display.hide()
 		finished.emit()
+

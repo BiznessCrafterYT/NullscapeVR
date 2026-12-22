@@ -12,8 +12,10 @@ var locations := PackedVector2Array()
 var candidates: Array[Dictionary] = []
 var spawn_clock := 0.0
 var cursor := 0
+var rng := RandomNumberGenerator.new()
 
 func setup(image: Image, region: Rect2i, height: float) -> void:
+	rng.randomize()
 	var pixel_size := height / region.size.y
 	var center := Vector2(region.position) + Vector2(region.size) * 0.5
 	var stride := maxi(1, roundi(0.42 / pixel_size))
@@ -72,7 +74,7 @@ func choose_location() -> Vector2:
 					break
 			if not covered:
 				score += candidate.weights[index]
-		score += randf() * 0.05
+		score += rng.randf() * 0.05
 		if score > best:
 			best = score
 			result = candidate.point
