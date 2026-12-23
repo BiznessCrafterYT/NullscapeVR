@@ -10,9 +10,13 @@ func run():
 	assert(shop.options[1].id==&"blossom")
 	assert(not shop.can_reroll(&"blossom"))
 	assert(not shop.reroll_pad.visible and not shop.pedestal_nodes[0][0].visible)
-	assert(shop.red_labels[1].text=="TO MAKE THINGS EVEN." and shop.red_labels[1].font_size==88 and shop.red_labels[1].modulate==Color("#FF5298"))
-	shop.select(1)
+	assert(shop.podium_labels[1].text == "" and shop.podium_icons[1].visible)
+	var hands: Array[AABB] = []
+	shop.update_pads(hands, Vector3(0,0,-0.6))
+	assert(shop.info_panel.heading.text == "Blossom" and shop.info_panel.body.text == "")
+	shop.update_pads(hands, Vector3(0,0,-0.6), false, true)
 	await shop.finished
 	assert(shop.selections[&"blossom"]==&"blossom")
 	print("Blossom pedestal checks passed")
 	quit()
+

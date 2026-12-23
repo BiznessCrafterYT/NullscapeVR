@@ -62,13 +62,9 @@ func run() -> void:
 		assert(not offer.is_empty() and offer.cost > 0, str(id))
 		shop.options[0] = offer
 		shop.refresh()
-		var red := shop.red_labels[0].text.replace("\n", " ").strip_edges()
-		if Game.PRISONER_RED_DESCRIPTIONS.has(id):
-			assert(red == offer.detail, str(id))
-		elif id == &"propeller_hat":
-			assert(red == "There is..." and "What?" in shop.podium_labels[0].text)
-		else:
-			assert(not shop.red_labels[0].visible)
+		assert(shop.podium_labels[0].text == ("" if offer.get("icon") else offer.title))
+		shop.set_focus(0)
+		assert(shop.desktop_info_title.text == offer.title and shop.desktop_info_body.text == "")
 		game.grant_upgrade(id)
 		assert(game.owned_count(&"upgrade", id) == 1, str(id))
 		game.level_number += 1
@@ -95,10 +91,11 @@ func run() -> void:
 	assert(game.encounter_can_spawn(&"kolona"))
 	shop.options[0] = game.upgrade_offer(&"gift_magnet")
 	shop.refresh()
-	assert(not shop.red_labels[0].visible and not shop.desktop_details[0].visible)
+	assert(shop.desktop_info_body.text == "")
 	shop.free()
 	for orphan in [game.port, game.temporary_curse_bar, game.gih_wrist, game.update_prompt, game.fire_status.burning_audio, game.fire_status]:
 		orphan.free()
 	game.free()
 	print("Prisoner checks passed")
 	quit()
+

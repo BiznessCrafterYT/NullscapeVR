@@ -813,9 +813,10 @@ func _physics_process(delta: float) -> void :
 		if port.has_ground_contact() or rig.velocity.y >= 0.0:
 			port.pad_quick_drop = false
 	else:
+		var tips_edge := x_pressed and not altar_button_held
 		altar_button_held = x_pressed
 		recover_intermission_hands()
-		update_intermission()
+		update_intermission(tips_edge, tail_edge)
 
 
 func update_player_menu(stick: Vector2, confirm: bool) -> void :
@@ -1141,7 +1142,7 @@ func recover_intermission_hands() -> void :
 			follower.reset_physics_interpolation()
 
 
-func update_intermission() -> void :
+func update_intermission(tips_edge := false, choose_edge := false) -> void :
 	if update_prompt.visible or not is_instance_valid(intermission_shop):
 		return
 	if head.global_position.y - body_depth < -2.0:
@@ -1153,8 +1154,11 @@ func update_intermission() -> void :
 		if hand.visible:
 			hand_boxes.append(AABB(hand.global_position - HAND_SIZE * player_size * 0.5, HAND_SIZE * player_size))
 	var feet:= head.global_position - Vector3.UP * body_depth
-	if not online.guest():
-		intermission_shop.update_pads(hand_boxes, feet)
+	if online.guest():
+		intermission_shop.set_focus(intermission_shop.slot_in_front(feet) if not menu_panel.visible else -1)
+		intermission_shop.handle_selection_input(tips_edge, false)
+	else:
+		intermission_shop.update_pads(hand_boxes, feet, tips_edge, choose_edge, not menu_panel.visible)
 
 
 func available_enemies(ignore_caps := false, ignore_level := false, bypass_unlock := false) -> Array[Dictionary]:

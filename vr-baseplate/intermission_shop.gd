@@ -20,7 +20,7 @@ var modpack_armed := false
 var pedestal_nodes: Array[Array] = []
 var reroll_pad: MeshInstance3D
 
-const CELESTIAL_STYLE := preload("res://celestial/dialog_style.gd")
+const INFO_PANEL := preload("res://selection_info_panel.gd")
 
 const BUTTON_SIZE:= Vector3(0.54, 0.045, 0.46)
 const SLOT_SPACING:= 0.82
@@ -36,8 +36,6 @@ var complete:= false
 var confirming:= false
 var button_bounds: Array[AABB] = []
 var pad_materials: Array[StandardMaterial3D] = []
-var red_labels: Array[Label3D] = []
-var desktop_details: Array[RichTextLabel] = []
 var podium_labels: Array[Label3D] = []
 var podium_icons: Array[Sprite3D] = []
 var stage_label: Label3D
@@ -47,7 +45,18 @@ var upgrade_queue: Array[Dictionary] = []
 var rerolls: Dictionary
 var reroll_button: Button
 var reroll_label: Label3D
-var desktop_buttons: Array[Button] = []
+var desktop_slots: Array[Control] = []
+var desktop_icons: Array[TextureRect] = []
+var desktop_names: Array[Label] = []
+var desktop_info: TextureRect
+var desktop_info_title: Label
+var desktop_info_body: Label
+var info_panel: Node3D
+var focused_slot := -1
+var showing_tips := false
+var focused_offer_id: StringName = &""
+var focused_stage := -1
+var desktop_hover := -1
 
 
 func setup(shop_stages: Array[Dictionary], starting_balance: int, starting_rerolls: Dictionary, desktop_preview: bool, reduce_choices := false) -> void :
@@ -60,18 +69,10 @@ func setup(shop_stages: Array[Dictionary], starting_balance: int, starting_rerol
 		var x:= (index - 1) * SLOT_SPACING
 		var base := make_box(Vector3(0.66, 0.53, 0.48), Vector3(x, 0.265, PODIUM_Z), Color("#263847"))
 		var top := make_box(Vector3(0.68, 0.05, 0.5), Vector3(x, 0.55, PODIUM_Z), Color("#577381"))
-		var center:= Vector3(x, BUTTON_SIZE.y * 0.5, BUTTON_Z)
-		var pad:= make_box(BUTTON_SIZE, center, Color("#36d8ad"))
-		pedestal_nodes.append([base, top, pad])
-		pad_materials.append(pad.material_override as StandardMaterial3D)
-		button_bounds.append(AABB(center - BUTTON_SIZE * 0.5, BUTTON_SIZE))
-		podium_labels.append(make_label(Vector3(x, 0.77, PODIUM_Z + 0.23), 44))
-		var red := make_label(podium_labels[index].position, 44)
-		red.modulate = Color("#FF0000")
-		red.hide()
-		red_labels.append(red)
+		pedestal_nodes.append([base, top])
+		podium_labels.append(make_label(Vector3(x, 0.83, PODIUM_Z + 0.26), 44))
 		var icon:= Sprite3D.new()
-		icon.position = Vector3(x, 0.97, PODIUM_Z + 0.23)
+		icon.position = Vector3(x, 0.84, PODIUM_Z + 0.26)
 		podium_icons.append(icon)
 		add_child(icon)
 	var reroll_center:= Vector3(1.67, BUTTON_SIZE.y * 0.5, BUTTON_Z)
@@ -80,6 +81,9 @@ func setup(shop_stages: Array[Dictionary], starting_balance: int, starting_rerol
 	pad_materials.append(pad.material_override as StandardMaterial3D)
 	button_bounds.append(AABB(reroll_center - BUTTON_SIZE * 0.5, BUTTON_SIZE))
 	reroll_label = make_label(Vector3(1.67, 0.42, BUTTON_Z), 38)
+	info_panel = INFO_PANEL.new()
+	add_child(info_panel)
+	info_panel.setup()
 	if desktop_preview:
 		setup_desktop()
 	open_stage()
@@ -96,24 +100,123 @@ func setup_desktop() -> void :
 	var row:= HBoxContainer.new()
 	panel.add_child(row)
 	for index in 3:
-		var button:= Button.new()
-		button.pressed.connect(select.bind(index))
-		button.add_theme_constant_override("icon_max_width", 40)
-		row.add_child(button)
-		desktop_buttons.append(button)
-		var detail := RichTextLabel.new()
-		detail.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		detail.scroll_active = false
-		detail.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-		button.add_child(detail)
-		desktop_details.append(detail)
+		var slot := Control.new()
+		slot.custom_minimum_size = Vector2(120, 100)
+		row.add_child(slot)
+		desktop_slots.append(slot)
+		slot.mouse_entered.connect(func(): desktop_hover = index; set_focus(index))
+		slot.mouse_exited.connect(func():
+			if desktop_hover == index:
+				desktop_hover = -1
+				set_focus(-1))
+		var icon := TextureRect.new()
+		icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		icon.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+		icon.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+		slot.add_child(icon)
+		icon.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		desktop_icons.append(icon)
+		var label := Label.new()
+		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		slot.add_child(label)
+		label.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		desktop_names.append(label)
 	reroll_button = Button.new()
 	reroll_button.pressed.connect(reroll)
 	row.add_child(reroll_button)
+	desktop_info = TextureRect.new()
+	desktop_info.texture = info_panel.background_texture()
+	desktop_info.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	desktop_info.custom_minimum_size = Vector2(360, 180)
+	panel.add_child(desktop_info)
+	desktop_info_title = Label.new()
+	desktop_info_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	desktop_info_title.position = Vector2(10, 12)
+	desktop_info_title.size = Vector2(340, 36)
+	desktop_info_title.add_theme_font_size_override("font_size", 22)
+	desktop_info.add_child(desktop_info_title)
+	desktop_info_body = Label.new()
+	desktop_info_body.position = Vector2(18, 54)
+	desktop_info_body.size = Vector2(324, 108)
+	desktop_info_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	desktop_info.add_child(desktop_info_body)
+	desktop_info.hide()
 
 
-func update_pads(hand_boxes: Array[AABB], feet: Vector3) -> void :
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not is_instance_valid(desktop_info) or desktop_hover < 0:
+		return
+	if event is InputEventKey and event.pressed and not event.echo:
+		if event.keycode in [KEY_X, KEY_Y]:
+			handle_selection_input(event.keycode == KEY_X, event.keycode == KEY_Y)
+			get_viewport().set_input_as_handled()
+
+
+func slot_in_front(feet: Vector3) -> int:
+	var local := to_local(feet)
+	if local.z < PODIUM_Z + 0.25 or local.z > PODIUM_Z + 1.02 or absf(local.y) > 0.45:
+		return -1
+	var best := -1
+	var distance := SLOT_SPACING * 0.5
+	for index in mini(3, options.size()):
+		if options[index].is_empty():
+			continue
+		var dx := absf(local.x - (index - 1) * SLOT_SPACING)
+		if dx < distance:
+			distance = dx
+			best = index
+	return best
+
+
+func set_focus(index: int) -> void:
+	if complete or confirming or index < 0 or index >= options.size() or options[index].is_empty():
+		index = -1
+	var offer_id: StringName = options[index].get("id", &"") if index >= 0 else &""
+	if focused_slot != index or focused_offer_id != offer_id or focused_stage != stage_index:
+		focused_slot = index
+		focused_offer_id = offer_id
+		focused_stage = stage_index
+		showing_tips = false
+	refresh_info()
+
+
+func refresh_info() -> void:
+	var active := focused_slot >= 0 and focused_slot < options.size() and not options[focused_slot].is_empty() and not complete and not confirming
+	info_panel.visible = active and not is_instance_valid(desktop_info)
+	if is_instance_valid(desktop_info):
+		desktop_info.visible = active
+	if not active:
+		return
+	var offer := options[focused_slot]
+	# New copy will be supplied later; do not reuse the old flavor descriptions.
+	var heading: String = offer.get("title", "")
+	var body: String = offer.get("panel_tips" if showing_tips else "panel_description", "")
+	info_panel.position = Vector3((focused_slot - 1) * SLOT_SPACING, 1.48, PODIUM_Z + 0.27)
+	info_panel.set_content(heading, body)
+	if is_instance_valid(desktop_info):
+		desktop_info_title.text = heading
+		desktop_info_body.text = body
+
+
+func handle_selection_input(tips_pressed: bool, choose_pressed: bool) -> void:
+	if focused_slot < 0 or complete or confirming:
+		return
+	if tips_pressed:
+		showing_tips = not showing_tips
+		refresh_info()
+	if choose_pressed and not read_only:
+		select(focused_slot)
+
+
+func update_pads(hand_boxes: Array[AABB], feet: Vector3, tips_pressed := false, choose_pressed := false, allow_selection := true) -> void:
+	set_focus(slot_in_front(feet) if allow_selection else -1)
+	if not allow_selection:
+		return
 	if read_only:
+		handle_selection_input(tips_pressed, false)
 		return
 	if not complete and not confirming and not modpack_ids.is_empty():
 		var touched := -1
@@ -127,20 +230,15 @@ func update_pads(hand_boxes: Array[AABB], feet: Vector3) -> void :
 		elif modpack_armed:
 			modpack_armed = false
 			modpack_toggled.emit(modpack_ids[touched])
-	var pressed:= -1
-	for index in button_bounds.size():
-		var pad:= button_bounds[index].grow(0.018)
-		if pad.has_point(feet) or hand_boxes.any(pad.intersects):
-			pressed = index
-			break
-	if pressed < 0:
+	# Reroll remains a separate utility; choosing a pedestal never uses a pad.
+	var pad := button_bounds[0].grow(0.018)
+	var pressed := reroll_pad.visible and (pad.has_point(feet) or hand_boxes.any(pad.intersects))
+	if not pressed:
 		armed = true
 	elif armed:
 		armed = false
-		if pressed == 3:
-			reroll()
-		else:
-			select(pressed)
+		reroll()
+	handle_selection_input(tips_pressed, choose_pressed)
 
 
 var showed_stage := false
@@ -424,6 +522,7 @@ func advance_stage() -> void :
 	armed = false
 	if stage_index == stages.size():
 		complete = true
+		set_focus(-1)
 		finished.emit(selections)
 	else:
 		open_stage()
@@ -440,123 +539,37 @@ func refresh() -> void :
 	elif stage.kind != &"shop":
 		reroll_text += " · %d" % rerolls.get(stage.kind, 0)
 	reroll_label.text = reroll_text if show_reroll else ""
-	pad_materials[3].albedo_color = Color("#36d8ad") if enabled_reroll else Color("#41515e")
+	pad_materials[0].albedo_color = Color("#36d8ad") if enabled_reroll else Color("#41515e")
 	if reroll_button:
 		reroll_button.visible = show_reroll
 		reroll_button.disabled = not enabled_reroll
 		reroll_button.text = reroll_text
-	stage_label.text = stage.title if stage.kind == &"begin_game" else "%s  •  %s Golden Gihs" % [stage.title, "∞" if balance < 0 else str(balance)]
+	var stage_title: String = "Choose Upgrade" if stage.kind == &"blossom" else stage.title
+	stage_label.text = stage_title if stage.kind == &"begin_game" else "%s  •  %s Golden Gihs" % [stage_title, "∞" if balance < 0 else str(balance)]
 	var center_only: bool = stage.kind in [&"begin_game", &"blossom"]
 	for index in [0, 2]:
 		for node in pedestal_nodes[index]:
 			node.visible = not center_only
-	reroll_pad.visible = not center_only
+	reroll_pad.visible = show_reroll
 	if desktop_stage:
 		desktop_stage.text = stage_label.text
 	for index in 3:
 		var option: Dictionary = options[index] if index < options.size() else {}
-		var cost: int = option.get("cost", 0)
-		var enabled:= not confirming and not option.is_empty() and (balance < 0 or cost <= balance)
-		var text: String = option.get("title", "")
-		if not option.is_empty():
-			text += "\n" + option.get("detail", "")
-			if cost > 0:
-				text += "\n%d Golden Gihs" % cost
-		var label := podium_labels[index]
-		label.text = text
-		label.font_size = 44
-		label.position.y = 0.77
-		red_labels[index].position = label.position
-		red_labels[index].modulate = Color.RED
-		red_labels[index].font = label.font
-		red_labels[index].outline_size = label.outline_size
-		red_labels[index].hide()
 		var icon: Texture2D = option.get("icon")
-		if stage.kind == &"blossom" and not option.is_empty():
+		if stage.kind == &"blossom" and not option.is_empty() and not icon:
 			icon = preload("res://icons/Blossom.png")
+		var label := podium_labels[index]
+		label.text = "" if icon else option.get("title", "")
+		label.visible = not option.is_empty() and not icon
 		podium_icons[index].texture = icon
+		podium_icons[index].visible = icon != null
 		if icon:
-			podium_icons[index].pixel_size = 0.18 / maxf(icon.get_width(), icon.get_height())
-		pad_materials[index].albedo_color = Color("#36d8ad") if enabled else Color("#41515e")
+			podium_icons[index].pixel_size = 0.30 / maxf(icon.get_width(), icon.get_height())
 		if desktop_stage:
-			desktop_buttons[index].text = text
-			desktop_buttons[index].icon = icon
-			desktop_buttons[index].visible = not option.is_empty()
-			desktop_buttons[index].disabled = not enabled
-			desktop_details[index].hide()
-			desktop_buttons[index].custom_minimum_size = Vector2.ZERO
-		if stage.kind == &"blossom" and not option.is_empty():
-			label.text = option.title
-			label.position.y = 0.83
-			var accent := red_labels[index]
-			accent.position.y = 0.66
-			accent.text = option.detail
-			CELESTIAL_STYLE.apply_3d_text(accent, label.font_size, false)
-			accent.show()
-			if desktop_stage:
-				var detail := desktop_details[index]
-				desktop_buttons[index].text = ""
-				desktop_buttons[index].custom_minimum_size = Vector2(420, 100)
-				detail.clear()
-				detail.push_paragraph(HORIZONTAL_ALIGNMENT_CENTER)
-				detail.add_text(option.title)
-				detail.newline()
-				CELESTIAL_STYLE.add_rich_text(detail, option.detail, detail.get_theme_font_size("normal_font_size"), false)
-				detail.pop()
-				detail.show()
-		elif option.has("red_detail"):
-			show_class_description(index, option)
-
-
-# Both Label3Ds have the same line count so their baselines stay aligned.
-# This avoids rendering a separate viewport for every shop slot on Quest.
-func show_class_description(index: int, option: Dictionary) -> void:
-	var red: String = option.red_detail
-	var white := String(option.detail).trim_prefix(red).strip_edges()
-	var lines := PackedStringArray([option.title])
-	var accents := PackedStringArray([""])
-	for part in [red, white]:
-		if part.is_empty():
-			continue
-		var line := ""
-		for word in part.split(" "):
-			if line.length() + word.length() > 28:
-				lines.append(line if part == white else "")
-				accents.append(line if part == red else "")
-				line = ""
-			line += (" " if not line.is_empty() else "") + word
-		lines.append(line if part == white else "")
-		accents.append(line if part == red else "")
-	if option.get("cost", 0) > 0:
-		lines.append("%d Golden Gihs" % option.cost)
-		accents.append("")
-	var label := podium_labels[index]
-	var accent := red_labels[index]
-	label.font_size = mini(30, 140 / lines.size())
-	accent.font_size = label.font_size
-	label.text = "\n".join(lines)
-	accent.text = "\n".join(accents)
-	accent.visible = not red.is_empty()
-	if desktop_stage:
-		var button := desktop_buttons[index]
-		button.custom_minimum_size = Vector2(325, 26 * lines.size())
-		button.text = ""
-		button.icon_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		var detail := desktop_details[index]
-		detail.offset_left = 48 if button.icon else 4
-		detail.clear()
-		detail.push_paragraph(HORIZONTAL_ALIGNMENT_CENTER)
-		for i in lines.size():
-			if i > 0:
-				detail.newline()
-			if accents[i].is_empty():
-				detail.add_text(lines[i])
-			else:
-				detail.push_color(Color("#FF0000"))
-				detail.add_text(accents[i])
-				detail.pop()
-		detail.pop()
-		detail.show()
+			desktop_slots[index].visible = not option.is_empty()
+			desktop_icons[index].texture = icon
+			desktop_names[index].text = label.text
+	set_focus(-1 if confirming else (desktop_hover if is_instance_valid(desktop_info) else focused_slot))
 
 
 func make_label(at: Vector3, font_size: int) -> Label3D:
@@ -630,3 +643,4 @@ func refresh_modpacks(enabled: Dictionary) -> void:
 		modpack_materials[i].albedo_color = Color("#36d8ad") if active else Color("#41515e")
 		if i < modpack_buttons.size():
 			modpack_buttons[i].text = label
+
