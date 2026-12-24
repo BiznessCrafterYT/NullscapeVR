@@ -33,18 +33,20 @@ func setup() -> void:
 	background.shaded = false
 	background.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	add_child(background)
-	heading = make_text(0.123, 42)
-	body = make_text(-0.025, 30)
+	heading = make_text(0.165, 42)
+	body = make_text(0.025, 30)
 	hide()
 
 
 func make_text(y: float, size: int) -> Label3D:
 	var label := Label3D.new()
-	label.position = Vector3(0, y, 0.003)
+	label.position = Vector3(-WIDTH * 0.5 + 0.04, y, 0.003)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 	label.font_size = size
 	label.pixel_size = 0.0012
 	label.outline_size = 0
-	label.width = 590
+	label.width = (WIDTH - 0.08) / label.pixel_size
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(label)
 	return label

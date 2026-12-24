@@ -64,7 +64,7 @@ func run() -> void:
 		shop.refresh()
 		assert(shop.podium_labels[0].text == ("" if offer.get("icon") else offer.title))
 		shop.set_focus(0)
-		assert(shop.desktop_info_title.text == offer.title and shop.desktop_info_body.text == "")
+		assert(shop.desktop_info_title.text == "%s (%d Golden Gihs)" % [offer.title, offer.cost] and shop.desktop_info_body.text == "")
 		game.grant_upgrade(id)
 		assert(game.owned_count(&"upgrade", id) == 1, str(id))
 		game.level_number += 1

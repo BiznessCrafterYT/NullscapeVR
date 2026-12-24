@@ -18,6 +18,16 @@ func run() -> void:
 	shop.update_pads(hands, Vector3(0,0,-0.6))
 	assert(shop.focused_slot == 1 and shop.info_panel.visible)
 	assert(shop.info_panel.heading.text == "One" and shop.info_panel.body.text == "")
+	assert(shop.info_panel.heading.horizontal_alignment == HORIZONTAL_ALIGNMENT_LEFT)
+	assert(shop.info_panel.body.horizontal_alignment == HORIZONTAL_ALIGNMENT_LEFT)
+	assert(is_equal_approx(shop.info_panel.heading.position.x, shop.info_panel.body.position.x))
+	shop.options[1]["cost"] = 5
+	shop.refresh()
+	assert(shop.info_panel.heading.text == "One (5 Golden Gihs)")
+	shop.options[1]["cost"] = 0
+	shop.refresh()
+	assert(shop.info_panel.heading.text == "One (0 Golden Gihs)")
+	shop.options[1]["cost"] = 5
 	shop.update_pads(hands, Vector3(0,0,-0.6), true)
 	assert(shop.showing_tips and shop.info_panel.body.text == "")
 	shop.update_pads(hands, Vector3(0,0,0), false, true)
@@ -43,9 +53,12 @@ func run() -> void:
 	var desktop := Shop.new()
 	root.add_child(desktop)
 	desktop.setup(stages, 10, {}, true)
+	desktop.options[1]["cost"] = 5
 	desktop.desktop_hover = 1
 	desktop.set_focus(1)
-	assert(desktop.desktop_info.visible and desktop.desktop_info_title.text == "One")
+	assert(desktop.desktop_info.visible and desktop.desktop_info_title.text == "One (5 Golden Gihs)")
+	assert(desktop.desktop_info_title.horizontal_alignment == HORIZONTAL_ALIGNMENT_LEFT)
+	assert(desktop.desktop_info_body.horizontal_alignment == HORIZONTAL_ALIGNMENT_LEFT)
 	assert(desktop.desktop_slots[1] is Control and not desktop.desktop_slots[1] is Button)
 	desktop.queue_free()
 	await process_frame

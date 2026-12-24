@@ -133,14 +133,18 @@ func setup_desktop() -> void :
 	desktop_info.custom_minimum_size = Vector2(360, 180)
 	panel.add_child(desktop_info)
 	desktop_info_title = Label.new()
-	desktop_info_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	desktop_info_title.position = Vector2(10, 12)
-	desktop_info_title.size = Vector2(340, 36)
+	desktop_info_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	desktop_info_title.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	desktop_info_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	desktop_info_title.position = Vector2(18, 12)
+	desktop_info_title.size = Vector2(324, 58)
 	desktop_info_title.add_theme_font_size_override("font_size", 22)
 	desktop_info.add_child(desktop_info_title)
 	desktop_info_body = Label.new()
-	desktop_info_body.position = Vector2(18, 54)
-	desktop_info_body.size = Vector2(324, 108)
+	desktop_info_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	desktop_info_body.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	desktop_info_body.position = Vector2(18, 76)
+	desktop_info_body.size = Vector2(324, 86)
 	desktop_info_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	desktop_info.add_child(desktop_info_body)
 	desktop_info.hide()
@@ -193,6 +197,8 @@ func refresh_info() -> void:
 	var offer := options[focused_slot]
 	# New copy will be supplied later; do not reuse the old flavor descriptions.
 	var heading: String = offer.get("title", "")
+	if offer.has("cost"):
+		heading += " (%d Golden Gihs)" % int(offer.cost)
 	var body: String = offer.get("panel_tips" if showing_tips else "panel_description", "")
 	info_panel.position = Vector3((focused_slot - 1) * SLOT_SPACING, 1.48, PODIUM_Z + 0.27)
 	info_panel.set_content(heading, body)
