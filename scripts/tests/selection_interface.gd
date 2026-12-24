@@ -30,7 +30,7 @@ func run() -> void:
 	shop.options[1]["cost"] = 5
 	shop.update_pads(hands, Vector3(0,0,-0.6), true)
 	assert(shop.showing_tips and shop.info_panel.body.text == "")
-	shop.update_pads(hands, Vector3(0,0,0), false, true)
+	shop.update_pads(hands, Vector3(0,0,4.0), false, true)
 	assert(not shop.info_panel.visible and not shop.confirming)
 	shop.options[1].erase("icon")
 	shop.refresh()

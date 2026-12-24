@@ -1143,9 +1143,13 @@ func recover_intermission_hands() -> void :
 
 
 func update_intermission(tips_edge := false, choose_edge := false) -> void :
-	if update_prompt.visible or not is_instance_valid(intermission_shop):
+	if not is_instance_valid(intermission_shop):
+		return
+	if update_prompt.visible:
+		intermission_shop.set_focus(-1)
 		return
 	if head.global_position.y - body_depth < -2.0:
+		intermission_shop.set_focus(-1)
 		place_player(Vector3.ZERO)
 		return
 
@@ -1155,7 +1159,7 @@ func update_intermission(tips_edge := false, choose_edge := false) -> void :
 			hand_boxes.append(AABB(hand.global_position - HAND_SIZE * player_size * 0.5, HAND_SIZE * player_size))
 	var feet:= head.global_position - Vector3.UP * body_depth
 	if online.guest():
-		intermission_shop.set_focus(intermission_shop.slot_in_front(feet) if not menu_panel.visible else -1)
+		intermission_shop.set_focus(intermission_shop.closest_slot(feet) if not menu_panel.visible else -1)
 		intermission_shop.handle_selection_input(tips_edge, false)
 	else:
 		intermission_shop.update_pads(hand_boxes, feet, tips_edge, choose_edge, not menu_panel.visible)
@@ -4003,7 +4007,7 @@ func make_intermission(lobby:= false, game_over:= false) -> void :
 		intermission_shop.medal_curse_picked.connect(accept_medal_curse)
 		intermission_shop.purification_picked.connect(accept_purification)
 		intermission_shop.finished.connect(finish_intermission, CONNECT_DEFERRED)
-		intermission_shop.setup(stages, shop_balance(), rerolls, desktop_preview, greater_owned.has(&"one_less_choice"))
+		intermission_shop.setup(stages, shop_balance(), rerolls, desktop_preview, greater_owned.has(&"one_less_choice"), wrist_anchors[0])
 	if desktop_preview:
 		rig.position = Vector3.ZERO
 		head.position = Vector3(0, 1.65, 3.0)
@@ -4160,6 +4164,8 @@ func discard_geometry() -> void :
 	stop_bell_ring_flash()
 	$SoundEffects.overtuned_loop.stop()
 	$SoundEffects.players[&"overtuned_clear"].stop()
+	if is_instance_valid(intermission_shop):
+		intermission_shop.set_focus(-1)
 	if is_instance_valid(geometry):
 		geometry.hide()
 		geometry.queue_free()
@@ -4506,7 +4512,7 @@ func open_hope_intermission() -> void:
 	var options := [{"id": &"use_life", "title": "Use Extra Life", "detail": "%d remaining" % hope_lives},
 		{"id": &"end_early", "title": "End Run Early"}]
 	var stages: Array[Dictionary] = [{"kind": &"hope", "title": "Rise from the Ashes", "pool": options}]
-	intermission_shop.setup(stages, shop_balance(), {}, desktop_preview)
+	intermission_shop.setup(stages, shop_balance(), {}, desktop_preview, false, wrist_anchors[0])
 	refresh_wrists()
 
 
@@ -6518,7 +6524,7 @@ func make_run_start(game_over: bool) -> void:
 	geometry.add_child(intermission_shop)
 	intermission_shop.finished.connect(begin_new_run, CONNECT_DEFERRED)
 	var stages: Array[Dictionary] = [{"kind": &"begin_game", "title": "Ready?", "pool": [{"id": &"begin_game", "title": "Begin Game"}]}]
-	intermission_shop.setup(stages, shop_balance(), {}, desktop_preview)
+	intermission_shop.setup(stages, shop_balance(), {}, desktop_preview, false, wrist_anchors[0])
 	intermission_shop.setup_modpacks(MODPACKS.PACKS, selected_modpacks)
 	intermission_shop.modpack_toggled.connect(toggle_run_modpack)
 	if desktop_preview:

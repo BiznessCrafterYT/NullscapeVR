@@ -26,6 +26,8 @@ const BUTTON_SIZE:= Vector3(0.54, 0.045, 0.46)
 const SLOT_SPACING:= 0.82
 const BUTTON_Z:= -0.6
 const PODIUM_Z:= -1.14
+const SELECTION_RANGE := 4.0
+const HAND_PANEL_SCALE := 0.35
 
 var stages: Array[Dictionary] = []
 var stage_index:= 0
@@ -59,7 +61,7 @@ var focused_stage := -1
 var desktop_hover := -1
 
 
-func setup(shop_stages: Array[Dictionary], starting_balance: int, starting_rerolls: Dictionary, desktop_preview: bool, reduce_choices := false) -> void :
+func setup(shop_stages: Array[Dictionary], starting_balance: int, starting_rerolls: Dictionary, desktop_preview: bool, reduce_choices := false, wrist_anchor: Node3D = null) -> void :
 	one_less_choice = reduce_choices
 	stages = shop_stages
 	balance = starting_balance
@@ -86,6 +88,8 @@ func setup(shop_stages: Array[Dictionary], starting_balance: int, starting_rerol
 	info_panel.setup()
 	if desktop_preview:
 		setup_desktop()
+	elif is_instance_valid(wrist_anchor):
+		attach_info_panel(wrist_anchor)
 	open_stage()
 
 
@@ -159,20 +163,40 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 
 
-func slot_in_front(feet: Vector3) -> int:
-	var local := to_local(feet)
-	if local.z < PODIUM_Z + 0.25 or local.z > PODIUM_Z + 1.02 or absf(local.y) > 0.45:
-		return -1
+# Use the same camera-facing, collision-resolved hand anchor as the other left-hand indicators.
+func attach_info_panel(wrist_anchor: Node3D) -> void:
+	info_panel.reparent(wrist_anchor, false)
+	info_panel.transform = Transform3D(Basis.IDENTITY.scaled(Vector3.ONE * HAND_PANEL_SCALE), Vector3.UP * 0.1)
+	tree_exiting.connect(remove_wrist_info_panel, CONNECT_ONE_SHOT)
+
+
+func remove_wrist_info_panel() -> void:
+	if is_instance_valid(info_panel):
+		info_panel.hide()
+		info_panel.queue_free()
+
+
+func closest_slot(feet: Vector3) -> int:
 	var best := -1
-	var distance := SLOT_SPACING * 0.5
+	var distance_squared := SELECTION_RANGE * SELECTION_RANGE
 	for index in mini(3, options.size()):
 		if options[index].is_empty():
 			continue
-		var dx := absf(local.x - (index - 1) * SLOT_SPACING)
-		if dx < distance:
-			distance = dx
+		var at := to_global(Vector3((index - 1) * SLOT_SPACING, 0.0, PODIUM_Z))
+		var candidate := feet.distance_squared_to(at)
+		if candidate < distance_squared or (candidate <= distance_squared and best == -1):
+			distance_squared = candidate
 			best = index
 	return best
+
+
+static func offer_title(offer: Dictionary) -> String:
+	var title := String(offer.get("title", "")).strip_edges()
+	if title.is_empty():
+		title = String(offer.get("name", "")).strip_edges()
+	if title.is_empty():
+		title = String(offer.get("id", "")).replace("_", " ").capitalize().strip_edges()
+	return title if not title.is_empty() else "Unknown Selection"
 
 
 func set_focus(index: int) -> void:
@@ -196,11 +220,12 @@ func refresh_info() -> void:
 		return
 	var offer := options[focused_slot]
 	# New copy will be supplied later; do not reuse the old flavor descriptions.
-	var heading: String = offer.get("title", "")
+	var heading: String = offer_title(offer)
 	if offer.has("cost"):
 		heading += " (%d Golden Gihs)" % int(offer.cost)
 	var body: String = offer.get("panel_tips" if showing_tips else "panel_description", "")
-	info_panel.position = Vector3((focused_slot - 1) * SLOT_SPACING, 1.48, PODIUM_Z + 0.27)
+	if info_panel.get_parent() == self:
+		info_panel.position = Vector3((focused_slot - 1) * SLOT_SPACING, 1.48, PODIUM_Z + 0.27)
 	info_panel.set_content(heading, body)
 	if is_instance_valid(desktop_info):
 		set_desktop_info_content(heading, body)
@@ -241,7 +266,7 @@ func handle_selection_input(tips_pressed: bool, choose_pressed: bool) -> void:
 
 
 func update_pads(hand_boxes: Array[AABB], feet: Vector3, tips_pressed := false, choose_pressed := false, allow_selection := true) -> void:
-	set_focus(slot_in_front(feet) if allow_selection else -1)
+	set_focus(closest_slot(feet) if allow_selection else -1)
 	if not allow_selection:
 		return
 	if read_only:
@@ -588,7 +613,7 @@ func refresh() -> void :
 		if stage.kind == &"blossom" and not option.is_empty() and not icon:
 			icon = preload("res://icons/Blossom.png")
 		var label := podium_labels[index]
-		label.text = "" if icon else option.get("title", "")
+		label.text = "" if icon or option.is_empty() else offer_title(option)
 		label.visible = not option.is_empty() and not icon
 		podium_icons[index].texture = icon
 		podium_icons[index].visible = icon != null

@@ -35,6 +35,8 @@ func setup() -> void:
 	background.texture = background_texture()
 	background.pixel_size = WIDTH / 512.0
 	background.shaded = false
+	background.no_depth_test = true
+	background.render_priority = 110
 	background.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR
 	add_child(background)
 	heading = make_text(0.165, 42)
@@ -51,6 +53,8 @@ func make_text(y: float, size: int) -> Label3D:
 	label.font_size = size
 	label.pixel_size = 0.0012
 	label.outline_size = 0
+	label.no_depth_test = true
+	label.render_priority = 111
 	label.width = (WIDTH - 0.08) / label.pixel_size
 	label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	add_child(label)
