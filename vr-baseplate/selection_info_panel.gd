@@ -3,8 +3,12 @@ extends Node3D
 const OUTLINE := Color("#34038c")
 const INTERIOR := Color("#0f0028")
 const WIDTH := 0.78
-const HEIGHT := 0.40
+const HEIGHT := WIDTH * 0.5
+const BOTTOM_PADDING := 0.035
+const BODY_GAP := 0.016
 static var shared_texture: ImageTexture
+var background: Sprite3D
+var panel_height := HEIGHT
 var heading: Label3D
 var body: Label3D
 
@@ -27,7 +31,7 @@ func background_texture() -> Texture2D:
 
 
 func setup() -> void:
-	var background := Sprite3D.new()
+	background = Sprite3D.new()
 	background.texture = background_texture()
 	background.pixel_size = WIDTH / 512.0
 	background.shaded = false
@@ -43,6 +47,7 @@ func make_text(y: float, size: int) -> Label3D:
 	label.position = Vector3(-WIDTH * 0.5 + 0.04, y, 0.003)
 	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
 	label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+	label.font = ThemeDB.fallback_font
 	label.font_size = size
 	label.pixel_size = 0.0012
 	label.outline_size = 0
@@ -52,6 +57,24 @@ func make_text(y: float, size: int) -> Label3D:
 	return label
 
 
+# The same wrapping width and font as the render labels, including long words.
+static func text_height(label: Label3D) -> float:
+	if label.text.is_empty():
+		return 0.0
+	var flags := TextServer.BREAK_MANDATORY | TextServer.BREAK_WORD_BOUND | TextServer.BREAK_ADAPTIVE
+	return label.font.get_multiline_string_size(label.text, HORIZONTAL_ALIGNMENT_LEFT,
+		label.width, label.font_size, -1, flags).y * label.pixel_size
+
+
 func set_content(title: String, message: String) -> void:
+	if heading.text == title and body.text == message:
+		return
 	heading.text = title
 	body.text = message
+	var heading_bottom := heading.position.y - text_height(heading)
+	body.position.y = minf(0.025, heading_bottom - BODY_GAP)
+	var content_bottom := heading_bottom if message.is_empty() else body.position.y - text_height(body)
+	panel_height = maxf(HEIGHT, HEIGHT * 0.5 - content_bottom + BOTTOM_PADDING)
+	background.scale.y = panel_height / HEIGHT
+	# Stretch downward only: the top edge remains at HEIGHT/2.
+	background.position.y = (HEIGHT - panel_height) * 0.5

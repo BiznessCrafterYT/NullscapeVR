@@ -203,8 +203,31 @@ func refresh_info() -> void:
 	info_panel.position = Vector3((focused_slot - 1) * SLOT_SPACING, 1.48, PODIUM_Z + 0.27)
 	info_panel.set_content(heading, body)
 	if is_instance_valid(desktop_info):
-		desktop_info_title.text = heading
-		desktop_info_body.text = body
+		set_desktop_info_content(heading, body)
+
+
+func desktop_text_height(label: Label) -> float:
+	if label.text.is_empty():
+		return 0.0
+	var count := label.get_line_count()
+	var height := float(maxi(0, count - 1) * label.get_theme_constant("line_spacing"))
+	for line in count:
+		height += label.get_line_height(line)
+	return height
+
+
+func set_desktop_info_content(title: String, message: String) -> void:
+	if desktop_info_title.text == title and desktop_info_body.text == message:
+		return
+	desktop_info_title.text = title
+	desktop_info_body.text = message
+	var heading_height := desktop_text_height(desktop_info_title)
+	desktop_info_title.size.y = maxf(58.0, heading_height)
+	desktop_info_body.position.y = maxf(76.0, desktop_info_title.position.y + heading_height + 6.0)
+	var body_height := desktop_text_height(desktop_info_body)
+	desktop_info_body.size.y = maxf(86.0, body_height)
+	var content_bottom := desktop_info_title.position.y + heading_height if message.is_empty() else desktop_info_body.position.y + body_height
+	desktop_info.custom_minimum_size.y = maxf(180.0, content_bottom + 18.0)
 
 
 func handle_selection_input(tips_pressed: bool, choose_pressed: bool) -> void:
