@@ -1170,7 +1170,7 @@ func available_enemies(ignore_caps := false, ignore_level := false, bypass_unloc
 	for enemy in [
 		{"id": &"bell", "title": "Bell", "detail": "Ringing it launches you", 
 			"icon": preload("res://bell/Bell.png"), "min_level": 1, "cap": ENEMY_CAP}, 
-		{"id": &"flesh", "title": "Flesh", "detail": "Infects tile surfaces within 12 m for 10 seconds", 
+		{"id": &"flesh", "title": "Flesh", "detail": "Infects tiles for 10 seconds", 
 			"icon": preload("res://flesh/icon.png"), "min_level": FLESH_MIN_LEVEL, "cap": 2}, 
 		{"id": &"telefragger", "title": "Telefragger", "detail": "Teleports ahead of you", 
 			"icon": preload("res://telefragger/icon.png"), "min_level": 8, "cap": 2}, 
@@ -1670,7 +1670,7 @@ func normal_pool(chaos := false, defer_scrapmaw := false) -> Array[Dictionary]:
 	for offer in [
 		{"id":&"weaker_jump_pads","title":"Weaker Jump Pads","level":1,"detail":"Jump Pads and Grapple Points launch 40% slower","icon":preload("res://icons/WeakerJumpPads.png")},
 		{"id": &"bloodier_meat", "title": "Bloodier Meat", "level": 5, "requires_enemy": &"flesh",
-			"detail": "+12 m Flesh radius per stack before progression", "icon": preload("res://icons/BloodierMeat.png")},
+			"detail": "Increases Flesh spread per stack", "icon": preload("res://icons/BloodierMeat.png")},
 		{"id": &"airborne_flesh", "title": "Airborne Flesh", "level": 5, "requires_enemy": &"flesh",
 			"requires_additional_enemy": &"springer", "detail": "Flesh infects fully enclosed Jump Pads, Grapple Points, and Springers",
 			"icon": preload("res://icons/AirborneFlesh.png")},
@@ -1784,7 +1784,7 @@ func upgrade_limit(id: StringName, standard: int) -> int:
 
 
 func base_offer(id: StringName, ignore_requirements := false) -> Dictionary:
-	if MODPACKS.excluded(id):
+	if not MODPACKS.allows(id, active_modpacks):
 		return {}
 	if MODPACKS.extreme and id in [&"health_insurance", &"soul_tracers"]:
 		return {}
@@ -1899,7 +1899,7 @@ func eligible_upgrade(id: StringName, ignore_requirements: bool) -> Dictionary:
 
 
 func buy_upgrade(id: StringName) -> void :
-	if online.guest():
+	if online.guest() or not MODPACKS.allows(id, active_modpacks):
 		return
 	var offer: Dictionary = {}
 	for shown in intermission_shop.options:
@@ -1965,7 +1965,7 @@ func grant_upgrade(id: StringName) -> void:
 			booster_upgrades[BLOSSOM] = true
 			sync_class_equipment()
 		return
-	if MODPACKS.excluded(id):
+	if not MODPACKS.allows(id, active_modpacks):
 		return
 	if id in FLIGHT_UPGRADES:
 		booster_upgrades.erase(BLOSSOM)
@@ -3426,6 +3426,7 @@ func on_operator_failed() -> void :
 func ensure_infection() -> void :
 	if infection == null:
 		infection = INFECTION.new()
+		infection.spherical_infection = modpack_enabled("vanilla+")
 		infection.configure_level(level_number)
 		infection.debuff_immune = pickup_debuff_immunity()
 		infection.debuff_duration_multiplier = debuff_duration_multiplier()
@@ -6122,6 +6123,8 @@ func spawn_water_mart(at: Vector3, kind: int) -> void:
 # This avoids deleting a live Cadence's instruments, collapsing geometry,
 # or invalidating traversal anchors in the middle of a physics update.
 func debug_queue_edit(category: StringName, id: StringName, delta: int, force := false) -> void:
+	if category == &"upgrade" and delta > 0 and not MODPACKS.allows(id, selected_modpacks if run_start_pending else active_modpacks):
+		return
 	if category == &"event":
 		if delta > 0:
 			queued_events[id] = true
@@ -6318,7 +6321,7 @@ func debug_edit_delusion(id: StringName, delta: int) -> void:
 
 
 func debug_edit_upgrade(id: StringName, delta: int, force := false) -> void:
-	if MODPACKS.excluded(id):
+	if delta > 0 and not MODPACKS.allows(id, active_modpacks):
 		return
 	var count := owned_count(&"upgrade", id)
 	if delta > 0 and force:

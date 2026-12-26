@@ -2,13 +2,14 @@ extends RefCounted
 
 # Stable, case-insensitive pack keys. New content is vanilla unless explicitly
 # registered here or its offer declares a modpack.
-const PACKS := {"casual mode": "Casual Mode", "extreme difficulty": "Extreme Difficulty"}
+const PACKS := {"casual mode": "Casual Mode", "extreme difficulty": "Extreme Difficulty", "vanilla+": "Vanilla+", "vr+": "VR+"}
 # One active solo run. Set only at Begin Game and cleared on run reset.
 static var extreme := false
 static var casual := false
 const CASUAL_EXCLUDED := [&"more_trihs", &"bigger_trihs", &"barotrauma", &"minefield",
 	&"defuse_kit", &"radar_tripmines", &"war_horse"]
-const CONTENT := {}
+const CONTENT := {&"enhancing_thew": "vanilla+", &"war_horse": "vanilla+",
+	&"high_pain_tolerance": "vr+", &"nano_fiber": "vr+"}
 
 static func excluded(id: StringName) -> bool:
 	return casual and id in CASUAL_EXCLUDED

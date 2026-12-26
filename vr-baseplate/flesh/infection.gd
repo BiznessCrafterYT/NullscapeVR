@@ -3,6 +3,8 @@ extends Node3D
 const PROGRESSION := preload("res://progression_events.gd")
 
 const BASE_RADIUS := 12.0
+const VANILLA_PLUS_RADIUS := 6.0
+var spherical_infection := false
 const LIFETIME := 10.0
 const ROW_WIDTH := 256
 const SAMPLE_STEP := 0.1
@@ -26,6 +28,7 @@ var sphere_texture: ImageTexture
 var dirty := false
 var redwashed_pads := {}
 const BELL_RADIUS := 16.0
+const VANILLA_PLUS_BELL_RADIUS := 8.0
 const IMMUNITY := 3.0
 var bloodier_meat := 0
 var multiplier := 1.0
@@ -40,7 +43,11 @@ func configure_level(level: int) -> void:
 
 
 func infection_radius() -> float:
-	return BASE_RADIUS * (1 + clampi(bloodier_meat, 0, 2)) * multiplier
+	return (VANILLA_PLUS_RADIUS if spherical_infection else BASE_RADIUS) * (1 + clampi(bloodier_meat, 0, 2)) * multiplier
+
+
+func bell_radius() -> float:
+	return VANILLA_PLUS_BELL_RADIUS if spherical_infection else BELL_RADIUS
 
 
 func _ready() -> void:
@@ -156,8 +163,15 @@ func tile_bounds(tile: Node3D) -> AABB:
 
 
 func cleanse(point: Vector3, traversal: Node3D = null, springers: Array = []) -> void:
-	var r2 := BELL_RADIUS * BELL_RADIUS
-	for tile in nearby(point, BELL_RADIUS):
+	var radius := bell_radius()
+	var r2 := radius * radius
+	for tile in nearby(point, radius):
+		if not spherical_infection:
+			immune_until[tile] = clock + IMMUNITY
+			rinses.erase(tile)
+			if tiles.erase(tile):
+				paint(tile, false)
+			continue
 		var box := tile_bounds(tile)
 		if box.has_surface() and ((box.get_center()-point).abs()+box.size*0.5).length_squared() <= r2:
 			immune_until[tile] = clock + IMMUNITY
@@ -172,7 +186,7 @@ func cleanse(point: Vector3, traversal: Node3D = null, springers: Array = []) ->
 			"until":clock + IMMUNITY + lifetime})
 		dirty = true
 	if traversal:
-		for pad in traversal.pads_touching(point,BELL_RADIUS):
+		for pad in traversal.pads_touching(point,radius):
 			if pad.global_position.distance_squared_to(point) <= r2:
 				immune_until[pad] = clock + IMMUNITY
 				if tiles.erase(pad):
@@ -231,7 +245,11 @@ func advance(delta: float, level: int, enemies: Array, probes: PackedVector3Arra
 			if level >= PROGRESSION.unlock(PROGRESSION.HEAVY_FLESH):
 				heavy = nearby(center, enemy.RADIUS)
 			for tile in nearby(center, radius):
-				stamp(tile,center,radius,2 if heavy.has(tile) else 1)
+				var rank := 2 if heavy.has(tile) else 1
+				if spherical_infection:
+					stamp(tile, center, radius, rank)
+				else:
+					infect_tile(tile, rank)
 	upload()
 	if immunity > 0:
 		return
@@ -259,7 +277,10 @@ func advance(delta: float, level: int, enemies: Array, probes: PackedVector3Arra
 	if severity > 0 and not touched.is_empty():
 		for tile in touched:
 			if not tiles.has(tile):
-				stamp(tile,touched[tile],CONTACT_RADIUS,severity)
+				if spherical_infection:
+					stamp(tile,touched[tile],CONTACT_RADIUS,severity)
+				else:
+					infect_tile(tile, severity)
 		upload()
 
 
