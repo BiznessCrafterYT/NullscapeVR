@@ -9,21 +9,15 @@ func run() -> void:
 	root.add_child(game)
 	game.set_physics_process(false)
 	var port = game.port
+	# Detailed motion regression tests live in ice_motion.gd.
 	for skates in [false, true]:
 		port.ice_skates_equipped = skates
 		port.ice_sliding = false
 		game.rig.velocity = Vector3(8, 0, 0)
-		for i in 12:
-			port.step_ice(1.0 / 90, Vector3(4, 6, -4))
-			assert(game.rig.velocity == (Vector3(12, 6, -4) if skates else Vector3(9, 3, -1)))
-		var duration := 1 if skates else 4
-		var before: Vector3 = game.rig.velocity
-		for i in duration * 45:
-			port.step_ice(1.0 / 90, Vector3.ZERO)
-		assert(is_equal_approx(game.rig.velocity.x, before.x / 2.0))
-		for i in duration * 45:
-			port.step_ice(1.0 / 90, Vector3.ZERO)
-		assert(game.rig.velocity.x < 0.0001)
+		port.step_ice(1.0 / 90, Vector3(4, 3, -4), true)
+		assert(game.rig.velocity.y == 3.0 and game.rig.velocity.x > 8.0)
+		port.step_ice(1.0 / 90, Vector3.ZERO, true)
+		assert(game.rig.velocity.y == 0.0)
 	port.reset_motion()
 	for level in [1, 4, 5, 9, 10, 15, 20, 50]:
 		game.level_number = level
@@ -85,3 +79,4 @@ func run() -> void:
 	await create_timer(0.3).timeout
 	await process_frame
 	quit()
+

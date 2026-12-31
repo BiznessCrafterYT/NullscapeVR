@@ -163,8 +163,14 @@ var ice_skates_equipped := false
 var skate_traction := true
 var ice_sliding := false
 var ice_carry := Vector2.ZERO
-var ice_deceleration := 0.0
 var ice_coasting := false
+var ice_hand_contacts := [false, false]
+var body_on_ice := false
+const ICE_STOP_SPEED := 5.0
+# Low-speed braking coefficients chosen to match the exponential slope
+# at 5 m/s and reach zero smoothly, without a timer or speed snap.
+const ICE_STOP_NO_SKATES := 0.944635446
+const ICE_STOP_SKATES := 1.088658598
 var ground_movement_multiplier := 1.0
 var previous_hand_positions := PackedVector3Array()
 var pushed_on_ice := false
@@ -205,7 +211,7 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 	move_followers(true, delta)
 	if was_grounded or ground_hand_contact:
 		update_spring_step_landing(true)
-	var on_ice := hand_on_ice or (was_grounded and floor_on_ice)
+	var on_ice := hand_on_ice or body_on_ice or (was_grounded and floor_on_ice)
 	if not on_ice and was_grounded:
 		var traction := 1.0 - drag * delta * (1.0 - player.get_floor_angle())
 		player.velocity.x *= traction
@@ -231,6 +237,8 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 		movement = (left_hand_velocity if is_left_hand_colliding else Vector3.ZERO) + (right_hand_velocity if is_right_hand_colliding else Vector3.ZERO)
 
 	var ice_push := Vector3.ZERO
+	var ice_hand_push := false
+	var solid_hand_push := false
 	if not on_ice or patch_contact:
 		ice_sliding = false
 	if bonked and not (propeller_hat_equipped and patch_contact):
@@ -251,16 +259,22 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 			spring_step_air_direction = Vector3(patch_push.x, 0.0, patch_push.z).normalized()
 		is_moving = true
 	elif is_left_hand_colliding or is_right_hand_colliding:
-		pushed_on_ice = on_ice
-		if on_ice:
-			# Use controller motion relative to the rig. World-space follower
-			# offsets include the slide itself and can feed it back every tick.
-			var stroke := (left_stroke if is_left_hand_colliding else Vector3.ZERO) + (right_stroke if is_right_hand_colliding else Vector3.ZERO)
+		pushed_on_ice = hand_on_ice
+		if hand_on_ice:
+			# Use rig-relative horizontal strokes, not the follower error
+			# caused by our own slide. Scale each actual ice contact separately.
+			ice_hand_push = true
+			if is_left_hand_colliding:
+				ice_push += ice_hand_contribution(0, left_stroke, left_hand_velocity)
+			if is_right_hand_colliding:
+				ice_push += ice_hand_contribution(1, right_stroke, right_hand_velocity)
 			if is_left_hand_colliding and is_right_hand_colliding:
-				stroke *= 0.5
-			ice_push = player.global_basis * stroke * (ground_movement_multiplier / delta)
-			ice_push.y = maxf(0.0, movement.y * ground_movement_multiplier / delta)
+				ice_push *= 0.5
+			ice_push *= ground_movement_multiplier / delta
 		else:
+			# A non-ice handhold retains ordinary locomotion, even if the
+			# body is still on ice.
+			solid_hand_push = true
 			player.velocity = movement * (ground_movement_multiplier / delta)
 		is_moving = true
 	elif is_moving:
@@ -268,7 +282,7 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 			player.velocity = air_jump_velocity(patch_push)
 		elif pushed_on_ice:
 			var launch := release_velocity()
-			player.velocity.y = maxf(player.velocity.y, launch.y if ice_skates_equipped else launch.y * 0.5)
+			player.velocity.y = launch.y
 		else:
 			player.velocity = release_velocity()
 		if had_ground_hand_contact and player.velocity.y > 0.0:
@@ -276,8 +290,10 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 		pushed_on_ice = false
 		is_moving = false
 
-	if on_ice and not patch_contact:
-		step_ice(delta, ice_push)
+	if on_ice and not patch_contact and not solid_hand_push:
+		step_ice(delta, ice_push, ice_hand_push)
+	elif solid_hand_push:
+		ice_sliding = false
 
 	if is_moving and not patch_contact and player.velocity.y > 0.0 and not is_finite(spring_step_floor_y):
 		arm_ground_spring_step(0, left_stroke.y)
@@ -307,14 +323,17 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 	player.move_and_slide()
 	finish_spring_step(start_y)
 	floor_on_ice = false
+	body_on_ice = false
 	for i in player.get_slide_collision_count():
 		var contact := player.get_slide_collision(i)
-		if is_floor_contact(contact):
-			floor_on_ice = is_ice_contact(contact)
-			break
+		if is_ice_contact(contact):
+			body_on_ice = true
+			if is_floor_contact(contact):
+				floor_on_ice = true
 	if player.is_on_floor() and not floor_on_ice:
 		# Floor snapping may keep standing contact without reporting a slide collision.
 		floor_on_ice = resting_ice_contact(player) != null
+	body_on_ice = body_on_ice or floor_on_ice
 	check_bonk_impact(impact_velocity)
 	if not instrument_pull.is_zero_approx():
 		var pull_collision := player.move_and_collide(instrument_pull * delta)
@@ -340,7 +359,7 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 	patch_contact = pushed_on_patch
 	ground_hand_contact = pushed_on_ground
 
-	store_velocities(delta, on_ice and not patch_contact, ice_push)
+	store_velocities(delta, on_ice and not patch_contact and not solid_hand_push, ice_push)
 
 
 func arm_ground_spring_step(hand: int, stroke_y: float) -> void:
@@ -436,25 +455,90 @@ func apply_flight_gravity(delta: float, grounded: bool, requested: bool) -> void
 		player.velocity.y -= gravity * (delta - flight_time)
 
 
-func step_ice(delta: float, push: Vector3) -> void:
-	var grip := ice_skates_equipped and skate_traction
+func ice_palm_down(index: int) -> bool:
+	var hand := left_hand if index == 0 else right_hand
+	# OpenXR grip pose +X faces away from the left palm and into the right.
+	var palm := hand.global_basis.x.normalized() * (1.0 if index == 0 else -1.0)
+	return palm.dot(Vector3.DOWN) > 0.0
+
+
+func ice_hand_multiplier(index: int) -> Vector3:
+	if not ice_hand_contacts[index]:
+		return Vector3.ONE
+	var skates := ice_skates_equipped and skate_traction
+	var down := ice_palm_down(index)
+	var horizontal := (0.8 if down else 0.6) if skates else (0.4 if down else 0.2)
+	return Vector3(horizontal, 0.0 if down else 0.5, horizontal)
+
+
+func ice_hand_contribution(index: int, stroke: Vector3, follower_error: Vector3) -> Vector3:
+	if not ice_hand_contacts[index]:
+		return follower_error
+	var world_stroke := player.global_basis * stroke
+	return Vector3(world_stroke.x, follower_error.y, world_stroke.z) * ice_hand_multiplier(index)
+
+
+func ice_braking() -> bool:
+	return body_on_ice or floor_on_ice or (ice_hand_contacts[0] and ice_palm_down(0)) or (ice_hand_contacts[1] and ice_palm_down(1))
+
+
+func ice_coast_speed(speed: float, delta: float, braking: bool, skates: bool) -> float:
+	if speed <= 0.0 or delta <= 0.0:
+		return maxf(speed, 0.0)
+	var retention := (0.4 if skates else 0.8) if braking else 0.9
+	var k := -log(retention)
+	var threshold := ICE_STOP_SPEED * player_size
+	# Integrate the high-speed portion exactly, even on a frame that
+	# crosses the threshold.
+	if speed > threshold:
+		var crossing := log(speed / threshold) / k
+		if crossing >= delta:
+			return speed * exp(-k * delta)
+		delta -= crossing
+		speed = threshold
+	# Below the threshold let w = sqrt(speed / threshold).
+	# dw/dt = -((k-a)*w + a)/2. This joins the exponential with
+	# matching acceleration at w=1, and reaches zero with zero slope.
+	var a := ICE_STOP_SKATES if skates else ICE_STOP_NO_SKATES
+	var b := k - a
+	var w := sqrt(speed / threshold)
+	if absf(b) < 0.000001:
+		w -= a * delta * 0.5
+	else:
+		w = (w + a / b) * exp(-b * delta * 0.5) - a / b
+	return threshold * pow(clampf(w, 0.0, 1.0), 2.0)
+
+
+func ice_drag_vector(momentum: Vector2, delta: float) -> Vector2:
+	var speed := momentum.length()
+	if speed <= 0.0:
+		return Vector2.ZERO
+	var next_speed := ice_coast_speed(speed, delta, ice_braking(), ice_skates_equipped and skate_traction)
+	return momentum * (next_speed / speed)
+
+
+func step_ice(delta: float, push: Vector3, hand_push := false) -> void:
+	var result := Vector2(player.velocity.x, player.velocity.z)
 	if not ice_sliding:
 		ice_sliding = true
-		ice_carry = Vector2(player.velocity.x, player.velocity.z)
-		ice_coasting = false
-	var result := Vector2(player.velocity.x, player.velocity.z)
+		ice_carry = result
+		ice_coasting = true
 	if push.length_squared() < 0.01 * player_size * player_size:
-		if not ice_coasting:
-			ice_coasting = true
-			ice_deceleration = result.length() / (1.0 if grip else 4.0)
-		result = result.move_toward(Vector2.ZERO, ice_deceleration * delta)
-		ice_carry = ice_carry.limit_length(result.length())
+		ice_coasting = true
+		result = ice_drag_vector(result, delta)
+		# A completed stroke becomes the carry for the next stroke.
+		ice_carry = result
 	else:
-		# Each stroke adds to the remaining airtime momentum, never to itself.
+		# A sustained stroke adds only to the carry, not to itself every frame.
+		if ice_coasting:
+			ice_carry = result
 		ice_coasting = false
-		result = ice_carry + Vector2(push.x, push.z) * (1.0 if grip else 0.25)
-		if push.y > 0.0:
-			player.velocity.y = maxf(player.velocity.y, push.y * (1.0 if ice_skates_equipped else 0.5))
+		ice_carry = ice_drag_vector(ice_carry, delta)
+		result = ice_carry + Vector2(push.x, push.z)
+	if hand_push or not is_zero_approx(push.y):
+		# Same direct vertical assignment as ordinary hand locomotion;
+		# release history already contains the palm-adjusted vertical push.
+		player.velocity.y = push.y
 	player.velocity.x = result.x
 	player.velocity.z = result.y
 
@@ -539,8 +623,9 @@ func move_followers(include_velocity: bool, delta: float) -> void :
 
 	is_left_hand_colliding = left_hand_collision != null
 	is_right_hand_colliding = right_hand_collision != null
-	hand_on_ice = (is_floor_contact(left_hand_collision) and is_ice_contact(left_hand_collision)) or (
-		is_floor_contact(right_hand_collision) and is_ice_contact(right_hand_collision))
+	ice_hand_contacts[0] = is_ice_contact(left_hand_collision)
+	ice_hand_contacts[1] = is_ice_contact(right_hand_collision)
+	hand_on_ice = ice_hand_contacts[0] or ice_hand_contacts[1]
 	ground_hand_contact = is_floor_contact(left_hand_collision) or is_floor_contact(right_hand_collision)
 	if include_velocity:
 		spring_step_contact_y[0] = left_hand_collision.get_position().y if spring_step_hands[0] and is_floor_contact(left_hand_collision) else -INF
@@ -595,3 +680,4 @@ func store_velocities(delta: float, on_ice := false, push := Vector3.ZERO) -> vo
 	velocity_average += (current_velocity - oldest_velocity) / float(velocity_history_size);
 	velocity_history[velocity_index] = current_velocity
 	previous_position = player.global_position
+

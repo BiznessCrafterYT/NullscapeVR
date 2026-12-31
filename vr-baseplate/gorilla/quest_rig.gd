@@ -28,6 +28,8 @@ func reset_motion() -> void :
 	springer_anchors.fill(null)
 	springer_regrab_blocked.fill(false)
 	floor_on_ice = false
+	body_on_ice = false
+	ice_hand_contacts.fill(false)
 	hand_on_ice = false
 	ice_sliding = false
 	previous_hand_positions = local_hand_positions()
@@ -199,9 +201,11 @@ func apply_hand_anchors(left_contact: KinematicCollision3D, right_contact: Kinem
 		else:
 			continue
 		follower.global_position = point
-		hand_on_ice = false
+		ice_hand_contacts[i] = false
+		hand_on_ice = ice_hand_contacts[0] or ice_hand_contacts[1]
 		ground_hand_contact = true
 		if i == 0:
 			is_left_hand_colliding = true
 		else:
 			is_right_hand_colliding = true
+
