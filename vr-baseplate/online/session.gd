@@ -273,7 +273,7 @@ func checkpoint() -> void:
 		msg.world_seed = world_seed
 		msg.actors = rules.assignments
 		msg.marts = ttb.mart_nodes.keys()
-		msg.hunger = game.hunger_snapshot()
+		msg.hunger = game.hunger_snapshot(true)
 	elif is_instance_valid(game.intermission_shop) and not game.intermission_shop.complete:
 		msg.shop = Check.read(game.intermission_shop,Check.SHOP)
 	if is_instance_valid(game.celestial):

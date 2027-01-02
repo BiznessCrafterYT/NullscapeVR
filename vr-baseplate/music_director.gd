@@ -30,6 +30,10 @@ const LEVEL_TRACKS := {
 }
 const LOBBY_TRACKS := ["nullscape.ogg", "your_new_prison.mp3"]
 var last_level_track := ""
+@onready var unducked_volume_db := volume_db
+
+func set_hunger_gain(gain: float) -> void:
+	volume_db = unducked_volume_db + linear_to_db(clampf(gain, 0.2, 1.0))
 
 
 func play_lobby() -> void:
@@ -77,6 +81,7 @@ func play_level(level: int) -> void:
 
 
 func play_track(filename: String, loop := true) -> void:
+	set_hunger_gain(1.0)
 	var next_track := load(MUSIC_DIR + filename) as AudioStream
 	if next_track == null:
 		push_error("Could not load music track: " + filename)
@@ -86,3 +91,4 @@ func play_track(filename: String, loop := true) -> void:
 		next_track.loop = loop
 	stream = next_track
 	play()
+

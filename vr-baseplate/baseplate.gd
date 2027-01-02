@@ -257,6 +257,7 @@ const RED_MART := preload("res://mart/red/enemy.gd")
 var red_marts: Array[RED_MART] = []
 const VOID_MART := preload("res://mart/voidbound/enemy.gd")
 var voidbound_mart: VOID_MART
+const HUNGER_PICKUP := preload("res://mart/voidbound/pickup_effect.gd")
 var hunger_player := preload("res://mart/voidbound/player_effect.gd").new()
 var hunger_red_serial := 0
 var hunger_removed_red: Array[int] = []
@@ -4171,6 +4172,7 @@ func discard_geometry() -> void :
 	confidence_remaining = 0.0
 	red_marts.clear()
 	voidbound_mart = null
+	$Music.set_hunger_gain(1.0)
 	hunger_player.reset()
 	hunger_red_serial = 0
 	hunger_removed_red.clear()
@@ -5822,6 +5824,15 @@ func update_hunger(delta: float, waist: Vector3, probes: PackedVector3Array) -> 
 					vbm.grow(0.1)
 					hunger_removed_rails.append(rail.serial)
 					grindrails.consume_rail(rail)
+		var eaten: int = geometry.advance_hunger_pickups(vbm.global_position, vbm.radius(), delta)
+		if eaten > 0:
+			vbm.grow(eaten * HUNGER_PICKUP.GROWTH_PER_PICKUP)
+			refresh_wrists()
+			if online.active():
+				online.mark_world()
+	else:
+		# Guests predict visual movement; only the host consumes and pays out.
+		geometry.advance_hunger_pickups(vbm.global_position, vbm.radius(), delta, false)
 	if not online.dead and not hunger_player.immune():
 		for point in probes:
 			if not vbm.touches(point):
@@ -5847,11 +5858,14 @@ func update_hunger(delta: float, waist: Vector3, probes: PackedVector3Array) -> 
 	return false
 
 
-func hunger_snapshot() -> Dictionary:
+func hunger_snapshot(include_pickups := false) -> Dictionary:
 	if not is_instance_valid(voidbound_mart):
 		return {}
-	return {pos=voidbound_mart.global_position, size=voidbound_mart.size, elapsed=voidbound_mart.elapsed, bigger=voidbound_mart.bigger,
+	var state := {pos=voidbound_mart.global_position, size=voidbound_mart.size, elapsed=voidbound_mart.elapsed, bigger=voidbound_mart.bigger,
 		red=hunger_removed_red, objects=hunger_removed_objects, rails=hunger_removed_rails}
+	if include_pickups:
+		state.pickups = geometry.hunger_pickup_snapshot()
+	return state
 
 
 func sync_hunger(state: Dictionary) -> void:
@@ -5863,6 +5877,8 @@ func sync_hunger(state: Dictionary) -> void:
 	voidbound_mart.size = state.size
 	voidbound_mart.elapsed = state.elapsed
 	voidbound_mart.refresh()
+	if state.has("pickups"):
+		geometry.sync_hunger_pickups(state.pickups)
 	for red in red_marts.duplicate():
 		if red.get_meta(&"hunger_id") in state.red:
 			consume_hunger_red(red)
@@ -5970,7 +5986,8 @@ func update_gih_wrist() -> void:
 
 
 func on_gihs_changed(_total: int) -> void :
-	$SoundEffects.play_cue(&"gih")
+	if not geometry.hunger_silent_collection:
+		$SoundEffects.play_cue(&"gih")
 	refresh_wrists()
 
 
@@ -6102,6 +6119,10 @@ func apply_hazard_overtuning(duration: float) -> void:
 
 
 func _process(delta: float) -> void :
+	var music_gain := 1.0
+	if in_level and not level_starting and death_black_remaining <= 0.0 and is_instance_valid(voidbound_mart):
+		music_gain = HUNGER_PICKUP.music_gain(head.global_position.distance_to(voidbound_mart.global_position), voidbound_mart.gravity_radius())
+	$Music.set_hunger_gain(music_gain)
 	update_wrist_frames()
 	update_gih_wrist()
 	update_movement_bars()

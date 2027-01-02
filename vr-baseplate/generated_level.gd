@@ -140,6 +140,12 @@ var tallest_tile_y := -INF
 const PICKUP_CELL_SIZE := 2.0
 var pickup_cells: Dictionary = {}
 var drifting_pickups: Dictionary = {}
+const HUNGER_PICKUP := preload("res://mart/voidbound/pickup_effect.gd")
+var hunger_item_serial := 0
+var hunger_items: Dictionary = {}
+var hunger_moved: Dictionary = {}
+var hunger_eaten: Dictionary = {}
+var hunger_silent_collection := false
 var net_gems: Array[Node3D] = []
 var net_tiles: Array[Node3D] = []
 var pickups: Array[Node3D] = []
@@ -380,6 +386,8 @@ func generate() -> void:
 		for tile in $Chunks.get_children():
 			tile.free()
 		pickups.clear()
+		hunger_items.clear()
+		hunger_item_serial = 0
 		seams.clear()
 		route_tiles.clear()
 		junction_centers.clear()
@@ -1053,7 +1061,14 @@ func gih(tile: Node3D, position: Vector3) -> Node3D:
 	glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	visual.add_child(glow)
 	pickups.append(gem)
+	register_hunger_item(gem)
 	return gem
+
+
+func register_hunger_item(gem: Node3D) -> void:
+	gem.set_meta(&"hunger_item_id", hunger_item_serial)
+	hunger_items[hunger_item_serial] = gem
+	hunger_item_serial += 1
 
 
 func pickup_cell(point: Vector3) -> Vector3i:
@@ -1116,7 +1131,7 @@ func update_pickup_colors() -> void:
 
 
 func remove_trih(gem: Node3D) -> void:
-	pickup_cells[pickup_cell(gem.global_position)].erase(gem)
+	pickup_cells.get(pickup_cell(gem.global_position), []).erase(gem)
 	trihs.erase(gem)
 	gem.hide()
 	gem.queue_free()
@@ -1173,35 +1188,36 @@ func collect_near(body_probes: PackedVector3Array, hands: PackedVector3Array,
 		var sweep := AABB(probe + Vector3.DOWN * reach, Vector3.UP * reach)
 		query_pickup_cells(sweep.grow(body_radius + body_bonus), candidates)
 	collect_matching(candidates, func(gem: Node3D) -> bool:
-		var rest: Vector3 = gem.get_meta(&"rest_position")
-		var anchor := gem.get_parent() as Node3D
-		var center := anchor.to_global(rest)
-		var nearest := Vector3.ZERO
-		var nearest_squared := INF
-		var pull_bonus := 0.0
-		for i in hands.size():
-			var offset := downward_pickup_point(hands[i], center.y, reach) - center
-			var distance_squared := offset.length_squared()
-			var bonus := (hand_bonus[i] if i < hand_bonus.size() else 0.0) * player_size
-			if distance_squared < nearest_squared and distance_squared < (trigger_radius + bonus) ** 2:
-				nearest = offset
-				nearest_squared = distance_squared
-				pull_bonus = bonus
-		var pull_radius := radius + pull_bonus
-		var pull_trigger := trigger_radius + pull_bonus
-		var target := center
-		if pull_radius > 0.0 and not nearest.is_zero_approx():
-			var strength := 1.0
-			if nearest_squared > pull_radius * pull_radius:
-				strength -= smoothstep(pull_radius, pull_trigger, nearest.length())
-			target += nearest.limit_length(pull_radius) * (0.8 * strength)
-		var eased := gem.global_position.lerp(target, 1.0 - exp(-18.0 * delta))
-		gem.global_position = center + (eased - center).limit_length(pull_radius)
-		if target == center and gem.global_position.distance_squared_to(center) < 0.000001:
-			gem.position = rest
-			drifting_pickups.erase(gem)
-		elif gem.global_position != center:
-			drifting_pickups[gem] = true
+		if not gem.has_meta(&"hunger_active"):
+			var rest: Vector3 = gem.get_meta(&"rest_position")
+			var anchor := gem.get_parent() as Node3D
+			var center := anchor.to_global(rest)
+			var nearest := Vector3.ZERO
+			var nearest_squared := INF
+			var pull_bonus := 0.0
+			for i in hands.size():
+				var offset := downward_pickup_point(hands[i], center.y, reach) - center
+				var distance_squared := offset.length_squared()
+				var bonus := (hand_bonus[i] if i < hand_bonus.size() else 0.0) * player_size
+				if distance_squared < nearest_squared and distance_squared < (trigger_radius + bonus) ** 2:
+					nearest = offset
+					nearest_squared = distance_squared
+					pull_bonus = bonus
+			var pull_radius := radius + pull_bonus
+			var pull_trigger := trigger_radius + pull_bonus
+			var target := center
+			if pull_radius > 0.0 and not nearest.is_zero_approx():
+				var strength := 1.0
+				if nearest_squared > pull_radius * pull_radius:
+					strength -= smoothstep(pull_radius, pull_trigger, nearest.length())
+				target += nearest.limit_length(pull_radius) * (0.8 * strength)
+			var eased := gem.global_position.lerp(target, 1.0 - exp(-18.0 * delta))
+			gem.global_position = center + (eased - center).limit_length(pull_radius)
+			if target == center and gem.global_position.distance_squared_to(center) < 0.000001:
+				gem.position = rest
+				drifting_pickups.erase(gem)
+			elif gem.global_position != center:
+				drifting_pickups[gem] = true
 		for i in hands.size():
 			var closest := downward_pickup_point(hands[i], gem.global_position.y, reach)
 			if gem.global_position.distance_squared_to(closest) <= hand_radius * hand_radius:
@@ -1314,9 +1330,158 @@ func collect_matching(candidates: Dictionary, matches: Callable) -> void:
 		begin_golden_phase()
 
 
+func move_hunger_item(gem: Node3D, target: Vector3) -> void:
+	var anchor := gem.get_parent() as Node3D
+	var rest: Vector3 = gem.get_meta(&"rest_position")
+	if not golden_phase and not trihs.has(gem) and not gem.has_meta(&"passage_gold") and not gem.has_meta(&"hunger_home"):
+		gem.set_meta(&"hunger_home", rest)
+	var old_cell := pickup_cell(anchor.to_global(rest))
+	gem.global_position = target
+	gem.set_meta(&"rest_position", gem.position)
+	var new_cell := pickup_cell(target)
+	if old_cell != new_cell:
+		pickup_cells.get(old_cell, []).erase(gem)
+		if not pickup_cells.has(new_cell):
+			pickup_cells[new_cell] = []
+		pickup_cells[new_cell].append(gem)
+	drifting_pickups.erase(gem)
+	gem.set_meta(&"hunger_active", true)
+	hunger_moved[gem.get_meta(&"hunger_item_id")] = true
+
+
+func advance_hunger_pickups(center: Vector3, radius: float, delta: float, authoritative := true) -> int:
+	if radius <= 0.0:
+		return 0
+	var normal_eaten := 0
+	var gold_eaten := 0
+	var eaten := 0
+	var tile_bonuses: Array[float] = []
+	for id in hunger_items.keys():
+		var gem = hunger_items[id]
+		if not is_instance_valid(gem):
+			hunger_items.erase(id)
+			hunger_moved.erase(id)
+			continue
+		if not gem.visible or gem.has_meta(&"hollow_hidden") or gem.get_parent().has_meta(&"collapsed"):
+			gem.remove_meta(&"hunger_active")
+			continue
+		var point: Vector3 = gem.global_position
+		if not HUNGER_PICKUP.in_range(center, radius, point):
+			gem.remove_meta(&"hunger_active")
+			continue
+		var next := HUNGER_PICKUP.advance(center, radius, point, delta)
+		move_hunger_item(gem, next)
+		if not authoritative or next.distance_to(center) > radius + 0.00001:
+			continue
+		eaten += 1
+		drifting_pickups.erase(gem)
+		hunger_moved.erase(id)
+		gem.remove_meta(&"hunger_active")
+		if trihs.has(gem):
+			hunger_eaten[id] = 2
+			remove_trih(gem)
+			continue
+		gem.hide()
+		if gem == closest_gih:
+			closest_gih = null
+			highlight_refresh = 0.0
+			highlight.hide()
+		if gem.has_meta(&"passage_gold"):
+			hunger_eaten[id] = 3
+		elif golden_phase:
+			hunger_eaten[id] = 1
+			gold_eaten += 1
+			var tile := gem.get_parent() as Node3D
+			if fanny_pack_tiles.has(tile):
+				var counts := HUNGER_PICKUP.fanny_after_eaten(fanny_pack_tiles[tile])
+				if counts.y == 0:
+					fanny_pack_tiles.erase(tile)
+					tint_fanny_pack_tile(tile, Color("#353535"))
+					if counts.x > 0:
+						tile_bonuses.append(fanny_pack_bonus(counts.x))
+				else:
+					fanny_pack_tiles[tile] = counts
+		else:
+			hunger_eaten[id] = 0
+			normal_eaten += 1
+	if normal_eaten > 0:
+		total += normal_eaten
+		hunger_silent_collection = true
+		gihs_changed.emit(total)
+		hunger_silent_collection = false
+		if total >= required_gihs:
+			begin_golden_phase()
+	if gold_eaten > 0:
+		# Counts for tile/level completion, never for balance, yield or pickup cues.
+		golden_gihs_picked_up += gold_eaten
+		for bonus in tile_bonuses:
+			fanny_pack_tile_completed.emit(bonus)
+		check_beacon_unlock()
+	return eaten
+
+
+func reset_hunger_for_golden_phase() -> void:
+	# Ordinary Gihs are reused as Golden Gihs. Restore the normal-phase
+	# origins so consumed or displaced Gihs respawn at their proper locations.
+	for gem in pickups:
+		if gem.has_meta(&"hunger_home"):
+			var id = gem.get_meta(&"hunger_item_id")
+			move_hunger_item(gem, gem.get_parent().to_global(gem.get_meta(&"hunger_home")))
+			gem.remove_meta(&"hunger_home")
+			hunger_moved.erase(id)
+		gem.remove_meta(&"hunger_active")
+	for id in hunger_eaten.keys():
+		if hunger_eaten[id] == 0:
+			hunger_eaten.erase(id)
+
+
+func hunger_pickup_snapshot() -> Dictionary:
+	var positions := {}
+	var tiles := {}
+	for id in hunger_moved:
+		var gem = hunger_items.get(id)
+		if is_instance_valid(gem) and gem.visible:
+			positions[id] = gem.global_position
+	for tile in fanny_pack_tiles:
+		if tile.has_meta(&"net_tile"):
+			tiles[tile.get_meta(&"net_tile")] = fanny_pack_tiles[tile]
+	return {golden=golden_phase, eaten=hunger_eaten.duplicate(), positions=positions, fanny=tiles}
+
+
+func sync_hunger_pickups(state: Dictionary) -> void:
+	if state.is_empty() or state.golden != golden_phase:
+		return
+	for id in state.eaten:
+		var gem = hunger_items.get(id)
+		if not is_instance_valid(gem):
+			continue
+		if trihs.has(gem):
+			remove_trih(gem)
+		else:
+			gem.hide()
+			gem.remove_meta(&"hunger_active")
+			drifting_pickups.erase(gem)
+		hunger_moved.erase(id)
+	hunger_eaten = state.eaten.duplicate()
+	for id in state.positions:
+		var gem = hunger_items.get(id)
+		if is_instance_valid(gem) and gem.visible:
+			move_hunger_item(gem, state.positions[id])
+	# Preserve remaining eligible counts across host migration.
+	for tile in fanny_pack_tiles.keys():
+		if tile.has_meta(&"net_tile") and not state.fanny.has(tile.get_meta(&"net_tile")):
+			fanny_pack_tiles.erase(tile)
+			tint_fanny_pack_tile(tile, Color("#353535"))
+	for id in state.fanny:
+		if id >= 0 and id < net_tiles.size() and is_instance_valid(net_tiles[id]):
+			fanny_pack_tiles[net_tiles[id]] = state.fanny[id]
+			tint_fanny_pack_tile(net_tiles[id], golden_gih_color())
+
+
 func begin_golden_phase() -> void:
 	if golden_phase:
 		return
+	reset_hunger_for_golden_phase()
 	golden_phase = true
 	golden_phase_start = collapse_clock
 	golden_required = pickups.size()
@@ -1717,6 +1882,9 @@ func update_live_trihs(multiplier: int, size_multiplier: float) -> void:
 		candidates.shuffle()
 		for source in candidates.slice(0, roundi((required_gihs + trihs.size()) * 0.05) * difference):
 			var gem: Node3D = source.duplicate()
+			gem.remove_meta(&"hunger_home")
+			gem.remove_meta(&"hunger_active")
+			register_hunger_item(gem)
 			source.get_parent().add_child(gem)
 			gem.position = source.get_meta(&"rest_position") + Vector3.RIGHT * 0.45
 			gem.set_meta(&"rest_position", gem.position)
