@@ -12,6 +12,7 @@ const OPTIONS := ["Host public","Random Server","Server Catalog","Host code room
 const LOBBY_POSITION := Vector3(0, 0.75, 1.9)
 const ROW_HEIGHT := 0.082
 var board := Node3D.new()
+var credits: Node3D
 var heading: Label3D
 var rows: Array[Label3D] = []
 var center := 2.0
@@ -98,6 +99,10 @@ func setup(session) -> void:
 	pillar.mesh = block
 	pillar.position = Vector3(0, 0, -0.13)
 	board.add_child(pillar)
+	# Local -Z is behind this menu (which faces the lobby spawn).
+	credits = preload("res://online/credits.gd").new()
+	credits.position = Vector3(0, -0.15, -1.05)
+	board.add_child(credits)
 	heading = make_label(0.56)
 	fit_label(make_label(-0.53), "Left stick · select     A · confirm")
 
@@ -196,3 +201,4 @@ func choose(i: int) -> void:
 				w.start_lan(room.ip)
 			else:
 				w.online("join",room.code,room.room)
+
