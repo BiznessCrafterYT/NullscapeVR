@@ -448,7 +448,7 @@ var menu_held:= false
 var menu_axis_held:= 0
 var menu_row:= 0
 var classes_open:= false
-const MENU_CLASSES := ["Booster", "Prisoner", "Spirit"]
+const MENU_CLASSES := ["Booster", "Prisoner", "Spirit", "Diver"]
 const PRISONER_DESCRIPTIONS := {
 	&"double_jump": "You think you get to jump twice?",
 	&"pocket_bell": "The Bell's chimes have faded due to your actions.",
@@ -766,7 +766,7 @@ func _physics_process(delta: float) -> void :
 	if not in_level:
 		recover_intermission_hands()
 	if traversal:
-		update_tria_anchors(medal_allows_grip_traversal() and not port.bonked)
+		update_tria_anchors(medal_allows_grip_traversal() and not port.bonked and not port.diver.active())
 	if rig.is_on_floor():
 		airborne_ability_used = false
 	var was_boosting: bool = port.boost_bonk_window > 0.0
@@ -794,7 +794,17 @@ func _physics_process(delta: float) -> void :
 	port.flight_active_this_step = false
 	var flight_requested := not menu_panel.visible and left.get_float(&"trigger") >= 0.65 and hands[1].get_float(&"trigger") >= 0.65
 	port.hunger_acceleration = voidbound_mart.acceleration_at(head.global_position - Vector3.UP * body_depth * 0.5) if in_level and is_instance_valid(voidbound_mart) and not hunger_player.immune() else Vector3.ZERO
-	if not step_grindrails(delta):
+	var dive_action := false
+	if selected_class == "Diver":
+		port.diver.advance_bonus(delta)
+		if abilities_enabled and not port.bonked and (forward_boost or (quick_drop and booster_upgrades.has(&"ninja_belt"))):
+			dive_action = port.dive_input(quick_drop and not forward_boost, booster_upgrades.has(&"enhancing_thew"),
+				booster_upgrades.has(&"miniature_hourglass"), booster_upgrades.has(&"shark_tail"))
+			if dive_action and grindrails and grindrails.riding:
+				grindrails.detach()
+		quick_drop = false
+		forward_boost = false
+	if port.diver.active() or dive_action or not step_grindrails(delta):
 		port.step(delta, quick_drop, forward_boost or aimed_boost, aimed_boost, abilities_enabled,
 			selected_class == "Booster" and booster_upgrades.has(&"enhancing_thew"), b_pressed, y_pressed, concussion_remaining <= 0.0, flight_requested)
 	if spirit.flinging and port.has_ground_contact():
@@ -802,14 +812,14 @@ func _physics_process(delta: float) -> void :
 	seamine_bonk_pending = was_boosting or port.boost_bonk_window > 0.0
 	if is_instance_valid(medal):
 		medal.sync_carry_pose()
-	if port.quick_dropped or port.boost_active_this_step or port.flight_active_this_step or wings_active:
+	if dive_action or port.diver.active() or port.quick_dropped or port.boost_active_this_step or port.flight_active_this_step or wings_active:
 		airborne_ability_used = true
 	if port.quick_dropped:
 		boost_lines_hidden = true
 		cleanse_booster_debuffs()
 	if in_level:
 		if is_instance_valid(kolona):
-			var ability_active: bool = abilities_enabled and (spirit_action or port.quick_dropped or port.boost_active_this_step or port.patch_hand >= 0 or port.flight_active_this_step or wings_active)
+			var ability_active: bool = abilities_enabled and (dive_action or port.diver.active() or spirit_action or port.quick_dropped or port.boost_active_this_step or port.patch_hand >= 0 or port.flight_active_this_step or wings_active)
 			update_kolona(delta, ability_active)
 			if death_black_remaining > 0.0:
 				return
@@ -1857,6 +1867,8 @@ func eligible_upgrade(id: StringName, ignore_requirements: bool) -> Dictionary:
 		var minimum: int = TRAVERSAL_UPGRADES[id].get("minimum", 5)
 		if (ignore_requirements or level_number >= minimum) and owned_count(&"upgrade", id) < upgrade_limit(id, 1):
 			var upgrade: Dictionary = TRAVERSAL_UPGRADES[id].duplicate()
+			if selected_class == "Diver" and id == &"helmet":
+				upgrade.detail = "Bonk launches upward at |vertical speed| + 3 m/s; steer opposite facing"
 			upgrade.id = id
 			upgrade.cost = upgrade.get("cost", 100)
 			return upgrade
@@ -1887,6 +1899,12 @@ func eligible_upgrade(id: StringName, ignore_requirements: bool) -> Dictionary:
 		if (ignore_requirements or level_number >= upgrade.level) and not booster_upgrades.has(id):
 			var offer := upgrade.duplicate()
 			offer.id = id
+			if selected_class == "Diver":
+				match id:
+					&"ninja_belt": offer.detail = "A: Powered Dive at 1.5× horizontal speed + 2.5 m/s"
+					&"shark_tail": offer.detail = "B or A during a Dive: convert horizontal speed into upward velocity"
+					&"miniature_hourglass": offer.detail = "Powered Dive collection range ×1.25"
+					&"enhancing_thew": offer.detail = "Powered Dive uses full 3D speed; Hourglass works on both dives"
 			return offer
 		return {}
 	if MOVEMENT_UPGRADES.has(id):
@@ -1950,6 +1968,10 @@ func reset_upgrade_defenses() -> void:
 
 
 func sync_class_equipment() -> void:
+	if port.diver_enabled != (selected_class == "Diver"):
+		port.interrupt_dive(true)
+		port.diver.reset()
+	port.diver_enabled = selected_class == "Diver"
 	port.ice_skates_equipped = traversal_upgrades.has(&"ice_skates")
 	port.skate_traction = not prisoner
 	port.spring_step_equipped = traversal_upgrades.has(&"spring_step") and not prisoner
@@ -4662,6 +4684,8 @@ func reset_level_spawn() -> void :
 
 
 func place_player(destination: Vector3) -> void :
+	port.interrupt_dive(true)
+	port.diver.reset()
 	check_spawn_hands = true
 	spawn_surface_y = destination.y
 	if grindrails:
@@ -4712,6 +4736,10 @@ func update_tracking(delta: float, medal_blocks_abilities: bool) -> void :
 
 func update_wing_momentum(delta: float, medal_blocks_abilities: bool) -> void:
 	wings_active = false
+	if port.diver.active():
+		air_brake = AirBrake.IDLE
+		previous_strafe_velocity = Vector2.INF
+		return
 	# Both ordinary strafing and Grace Wings are disabled inside the bubble,
 	# even during the one-second post-launch immunity.
 	if in_level and is_instance_valid(voidbound_mart) and voidbound_mart.contains_gravity(head.global_position - Vector3.UP * body_depth * 0.5):
@@ -4861,6 +4889,7 @@ func step_grindrails(delta: float) -> bool:
 			# Check the edge before port.step consumes it as a possible air jump.
 			var grab_pressed: bool = not port.grip_held[i] and hands[i].get_float(&"grip") >= 0.65
 			if grindrails.try_grab(i, target.global_position, rig.velocity, grab_pressed):
+				port.diver.ready = true
 				port.is_moving = false
 				port.patch_hand = -1
 				port.charge_button = 0
@@ -4938,6 +4967,7 @@ func resolve_seamine_explosion(center: Vector3, waist: Vector3) -> bool:
 
 
 func launch_from_pad(height: float, steering_degrees: float) -> void:
+	port.interrupt_dive(true)
 	var velocity := rig.velocity
 	var horizontal := Vector3(velocity.x, 0.0, velocity.z)
 	var look := -head.global_basis.z
@@ -5495,7 +5525,7 @@ func update_level(delta: float) -> void :
 		hand_pickup_bonus.append(2.0 * BONUS_SCALE if hand_panic_remaining[part] > 0.0 else 0.0)
 	var spirit_range := spirit.pickup_bonus(self)
 	if not online.guest() and not online.dead:
-		geometry.collect_near(body_probes, hand_probes, collection_radius, delta, 0.0 if prisoner else 0.5 * gift_magnet_stacks * BONUS_SCALE,
+		geometry.collect_near(body_probes, hand_probes, port.diver.collection_multiplier(collection_radius) if selected_class == "Diver" else collection_radius, delta, 0.0 if prisoner else 0.5 * gift_magnet_stacks * BONUS_SCALE,
 		bonus_range * BONUS_SCALE + spirit_range, hand_pickup_bonus, 2.0 * BONUS_SCALE if body_panic_remaining > 0.0 else 0.0, port.spring_step_reach, spirit_range, player_size)
 	apply_bell_visuals()
 	if not geometry.beacon_marts.is_empty():

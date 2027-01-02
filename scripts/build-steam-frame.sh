@@ -24,7 +24,7 @@ sed -i -e 's/^config\/name=.*/config\/name="NullscapeVR"/' \
 "$editor" --headless --xr-mode off --path "$stage/game" --import
 # Reuse the imported staging tree for regression tests instead of importing
 # the entire un-staged project a second time.
-for test in updates credits ice_motion hunger; do
+for test in updates credits ice_motion hunger diver; do
     timeout 45 "$editor" --headless --xr-mode off --path "$stage/game" -s "$root/scripts/tests/$test.gd"
 done
 if [[ -n "${NULLSCAPE_EOS_OVERLAY:-}" ]]; then

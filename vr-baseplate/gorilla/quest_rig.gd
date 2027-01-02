@@ -3,6 +3,121 @@ extends "res://gorilla/player.gd"
 signal air_jump_used(charges_before: int)
 signal helmet_bonk_cleared
 
+const DIVER := preload("res://gorilla/diver.gd")
+var diver := DIVER.new()
+var diver_enabled := false
+var diver_launch_pending := false
+
+func interrupt_dive(rearm := false) -> void:
+	diver_launch_pending = false
+	if diver.active():
+		diver.finish()
+		bonked = false
+	if rearm:
+		diver.ready = true
+
+func dive_input(powered: bool, thew: bool, hourglass: bool, shark: bool) -> bool:
+	if not diver_enabled or diver.state == DIVER.State.BONK:
+		return false
+	if diver.diving() and shark:
+		player.velocity = diver.shark_launch(player.velocity)
+		diver_launch_pending = true
+		hand_release_time = 0.10
+		return true
+	if not diver.ready or Vector2(player.velocity.x, player.velocity.z).is_zero_approx():
+		return false
+	player.velocity = diver.start(player.velocity, powered, thew, hourglass, 9.8 * gravity_scale * player_size)
+	patch_hand = -1
+	patch_grip_index = -1
+	patch_contact = false
+	is_moving = false
+	charge_button = 0
+	boost_elapsed = BOOST_WINDUP
+	boost_bonk_window = 0.0
+	clear_spring_step_pickup()
+	clear_spring_step_ceiling()
+	tria_anchors.fill(null)
+	springer_anchors.fill(null)
+	return true
+
+func dive_floor_soon() -> bool:
+	if player.velocity.y >= 0.0:
+		return false
+	var motion := player.velocity * 0.1 + Vector3.DOWN * diver.gravity * 0.005
+	var contact := KinematicCollision3D.new()
+	if player.test_move(player.global_transform, motion, contact, player.safe_margin, false, 4):
+		for i in contact.get_collision_count():
+			if contact.get_normal(i).dot(Vector3.UP) >= cos(player.floor_max_angle):
+				return true
+	return false
+
+func step_diver(delta: float, grip_pressed: Array) -> void:
+	quick_dropped = false
+	boost_active_this_step = false
+	flight_active_this_step = false
+	player_collision.global_position = head.global_position - Vector3.UP * collider_center_depth
+	var positions := local_hand_positions()
+	move_followers(false, delta)
+	var jump_requested := false
+	for i in 2:
+		var touching := is_left_hand_colliding if i == 0 else is_right_hand_colliding
+		# A normal downward hand push also works on solid ground.
+		if tracked[i] and (grip_pressed[i] or (touching and previous_hand_positions[i].y - positions[i].y > 0.15 * player_size * delta)):
+			jump_requested = true
+	previous_hand_positions = positions
+	if diver.diving() and jump_requested:
+		if ground_hand_contact or (player.is_on_floor() and player.velocity.y <= 0.0):
+			diver.ready = true
+		var predicted := dive_floor_soon()
+		player.velocity = diver.cancel(player.velocity, predicted)
+		hand_release_time = 0.10
+		player.move_and_slide()
+		move_followers(false, delta)
+		store_velocities(delta)
+		return
+	if is_finite(diver.landing_age):
+		diver.landing_age += delta
+	if diver.state == DIVER.State.SLIDE:
+		if player.is_on_floor():
+			player.velocity = diver.slide(delta, player.get_floor_normal(), drag)
+			# A small downward component keeps floor contact at a crest.
+			player.velocity.y -= 0.1
+		else:
+			diver.state = DIVER.State.AIR
+			player.velocity = diver.heading * diver.speed + Vector3.UP * player.velocity.y
+	elif diver.state == DIVER.State.AIR:
+		player.velocity = diver.heading * diver.speed + Vector3.UP * (player.velocity.y - diver.gravity * delta)
+	elif diver.state == DIVER.State.BONK:
+		if helmet_equipped:
+			var backward := head.global_basis.z
+			backward.y = 0.0
+			if not backward.is_zero_approx():
+				diver.heading = backward.normalized()
+		player.velocity = diver.heading * diver.speed + Vector3.UP * (player.velocity.y - diver.gravity * delta)
+	var incoming := player.velocity
+	player.move_and_slide()
+	var bonked_this_step := false
+	if diver.diving():
+		for i in player.get_slide_collision_count():
+			var hit := player.get_slide_collision(i)
+			var normal := hit.get_normal()
+			if normal.dot(Vector3.UP) < cos(player.floor_max_angle) and incoming.dot(normal) < -0.05:
+				var backward := head.global_basis.z
+				backward.y = 0.0
+				player.velocity = diver.bonk(incoming, helmet_equipped, backward)
+				bonked = true
+				bonked_this_step = true
+				break
+	if not bonked_this_step and player.is_on_floor():
+		if diver.state != DIVER.State.BONK or incoming.y <= 0.0:
+			diver.land()
+			recharge_air_abilities()
+			recharge_flight()
+			if not diver.active():
+				bonked = false
+	move_followers(false, delta)
+	store_velocities(delta)
+
 var lost_hands := [false, false]
 var tracked:= [false, false]
 var grip_held:= [false, false]
@@ -22,6 +137,7 @@ func _ready() -> void :
 	set_process(false)
 
 func reset_motion() -> void :
+	interrupt_dive()
 	spring_step_hands.fill(false)
 	clear_spring_step_pickup()
 	clear_spring_step_ceiling()
@@ -91,6 +207,20 @@ func step(delta: float, quick_drop: bool = false, forward_boost: bool = false, f
 		if not gripping or not active:
 			springer_anchors[i] = null
 			springer_regrab_blocked[i] = false
+	if diver_launch_pending:
+		diver_launch_pending = false
+		quick_dropped = false
+		boost_active_this_step = false
+		player.move_and_slide()
+		move_followers(false, delta)
+		previous_hand_positions = local_hand_positions()
+		store_velocities(delta)
+		return
+	if diver_enabled and diver.active():
+		step_diver(delta, grip_pressed)
+		return
+	if diver_enabled and has_ground_contact():
+		diver.ready = true
 	for input_hand in 2:
 		var target := left_hand if input_hand == 0 else right_hand
 		var gripping: bool = grip_held[input_hand]
@@ -111,6 +241,8 @@ func step(delta: float, quick_drop: bool = false, forward_boost: bool = false, f
 			boost_active_this_step = true
 			return
 	move_player(delta, quick_drop, - head.global_basis.z if forward_boost and not charged_boost else Vector3.ZERO, full_direction, double_jump_enabled, flight_requested and abilities_enabled)
+	if diver_enabled and has_ground_contact():
+		diver.ready = true
 
 
 func start_double_jump_patch(hand_index: int, target: Vector3) -> void:
@@ -157,7 +289,7 @@ func apply_hand_anchors(left_contact: KinematicCollision3D, right_contact: Kinem
 		var follower := left_hand_follower if i == 0 else right_hand_follower
 		var target := left_hand if i == 0 else right_hand
 		var springer := springer_anchors[i]
-		if not tracked[i] or bonked:
+		if not tracked[i] or bonked or diver.active():
 			springer_anchors[i] = null
 			continue
 		var point: Vector3
