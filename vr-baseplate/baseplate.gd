@@ -257,6 +257,7 @@ const RED_MART := preload("res://mart/red/enemy.gd")
 var red_marts: Array[RED_MART] = []
 const VOID_MART := preload("res://mart/voidbound/enemy.gd")
 var voidbound_mart: VOID_MART
+var hunger_player := preload("res://mart/voidbound/player_effect.gd").new()
 var hunger_red_serial := 0
 var hunger_removed_red: Array[int] = []
 var hunger_removed_objects: Array[int] = []
@@ -757,6 +758,7 @@ func _physics_process(delta: float) -> void :
 		quick_drop = false
 		forward_boost = false
 		aimed_boost = false
+	hunger_player.advance(delta)
 	update_tracking(delta, medal_blocks_abilities)
 	var abilities_enabled := can_use_abilities(medal_blocks_abilities)
 	cleanse_cooldown = maxf(0.0, cleanse_cooldown - delta)
@@ -790,7 +792,7 @@ func _physics_process(delta: float) -> void :
 		forward_boost = false
 	port.flight_active_this_step = false
 	var flight_requested := not menu_panel.visible and left.get_float(&"trigger") >= 0.65 and hands[1].get_float(&"trigger") >= 0.65
-	port.hunger_acceleration = voidbound_mart.acceleration_at(head.global_position - Vector3.UP * body_depth * 0.5) if in_level and is_instance_valid(voidbound_mart) else Vector3.ZERO
+	port.hunger_acceleration = voidbound_mart.acceleration_at(head.global_position - Vector3.UP * body_depth * 0.5) if in_level and is_instance_valid(voidbound_mart) and not hunger_player.immune() else Vector3.ZERO
 	if not step_grindrails(delta):
 		port.step(delta, quick_drop, forward_boost or aimed_boost, aimed_boost, abilities_enabled,
 			selected_class == "Booster" and booster_upgrades.has(&"enhancing_thew"), b_pressed, y_pressed, concussion_remaining <= 0.0, flight_requested)
@@ -2726,7 +2728,7 @@ func apply_live_curse(id: StringName) -> void:
 				begin_cadence_encore()
 		&"red_marts":
 			for mart in marts:
-				if mart.water_kind == 0:
+				if mart.water_kind == 0 or (mart.water_kind > 0 and greater_owned.has(&"hunger")):
 					spawn_red_mart(spawn_point())
 
 
@@ -3337,6 +3339,8 @@ func spawn_enemy(kind: StringName, at := Vector3.INF, bell_delay:= 0.0, mart_bod
 			if greater_owned.has(&"water_planet"):
 				spawn_water_mart(at, 1)
 				spawn_water_mart(spawn_point() if use_ring else at + Vector3.RIGHT * 2.0, -1)
+				if greater_owned.has(&"hunger") and normal_stacks.has(&"red_marts"):
+					spawn_red_mart(spawn_point() if use_ring else at)
 				return
 			var mart:= MART.new()
 			mart.bigger_stacks = mart_size_stacks()
@@ -4167,6 +4171,7 @@ func discard_geometry() -> void :
 	confidence_remaining = 0.0
 	red_marts.clear()
 	voidbound_mart = null
+	hunger_player.reset()
 	hunger_red_serial = 0
 	hunger_removed_red.clear()
 	hunger_removed_objects.clear()
@@ -4705,6 +4710,12 @@ func update_tracking(delta: float, medal_blocks_abilities: bool) -> void :
 
 func update_wing_momentum(delta: float, medal_blocks_abilities: bool) -> void:
 	wings_active = false
+	# Both ordinary strafing and Grace Wings are disabled inside the bubble,
+	# even during the one-second post-launch immunity.
+	if in_level and is_instance_valid(voidbound_mart) and voidbound_mart.contains_gravity(head.global_position - Vector3.UP * body_depth * 0.5):
+		air_brake = AirBrake.IDLE
+		previous_strafe_velocity = Vector2.INF
+		return
 	var forced: bool = fire_status.active
 	var controls_allowed: bool = not prisoner and not medal_blocks_abilities and (not port.bonked or port.helmet_equipped) and concussion_remaining <= 0.0
 	if port.has_ground_contact() or (not forced and not controls_allowed):
@@ -4722,7 +4733,7 @@ func update_wing_momentum(delta: float, medal_blocks_abilities: bool) -> void:
 	if not forced and air_brake == AirBrake.IDLE and not stick_steering:
 		previous_strafe_velocity = Vector2.INF
 		return
-	wings_active = not prisoner and booster_upgrades.has(&"grace_wings")
+	wings_active = hunger_player.grace_available(booster_upgrades.has(&"grace_wings"), prisoner)
 	var horizontal := Vector2(rig.velocity.x, rig.velocity.z)
 	var look := -head.global_basis.z
 	var facing := Vector2(look.x, look.z)
@@ -5762,7 +5773,8 @@ func update_hunger(delta: float, waist: Vector3, probes: PackedVector3Array) -> 
 		if online.guest() or not greater_owned.has(&"hunger") or boss_round():
 			return false
 		for blue in marts.duplicate():
-			if blue.water_kind != 0:
+			# Ordinary Blue and Water Planet Blue are both eligible; Pink is not.
+			if blue.water_kind < 0:
 				continue
 			for red in red_marts.duplicate():
 				if red.phase == RED_MART.Phase.RESPAWN:
@@ -5770,7 +5782,7 @@ func update_hunger(delta: float, waist: Vector3, probes: PackedVector3Array) -> 
 				if blue.global_position.distance_to(red.global_position) > blue.radius() + 0.85 * red.growth:
 					continue
 				var bigger: bool = normal_stacks.has(&"bigger_marts")
-				create_voidbound_mart(blue.global_position.lerp(red.global_position, 0.5), blue.size * blue.size_factor() + (3.0 if bigger else 2.0), bigger)
+				create_voidbound_mart(blue.global_position.lerp(red.global_position, 0.5), blue.hunger_size() + red.growth, bigger)
 				consume_hunger_mart(blue)
 				consume_hunger_red(red)
 				break
@@ -5792,7 +5804,7 @@ func update_hunger(delta: float, waist: Vector3, probes: PackedVector3Array) -> 
 		vbm.advance(delta, target)
 		for blue in marts.duplicate():
 			if vbm.touches(blue.global_position, blue.radius()):
-				vbm.grow(blue.size * blue.size_factor())
+				vbm.grow(blue.hunger_size())
 				consume_hunger_mart(blue)
 		for red in red_marts.duplicate():
 			red.advance_hunger(delta, vbm.global_position)
@@ -5810,11 +5822,28 @@ func update_hunger(delta: float, waist: Vector3, probes: PackedVector3Array) -> 
 					vbm.grow(0.1)
 					hunger_removed_rails.append(rail.serial)
 					grindrails.consume_rail(rail)
-	if not online.dead:
+	if not online.dead and not hunger_player.immune():
 		for point in probes:
-			if vbm.touches(point):
+			if not vbm.touches(point):
+				continue
+			if not hunger_player.grace_available(booster_upgrades.has(&"grace_wings"), prisoner):
 				end_run(&"mart_death")
 				return true
+			var launch := hunger_player.slingshot(rig.velocity)
+			# Release traversal anchors so the launch is not immediately cancelled
+			# by a rail or an attached hand. Do not teleport or recharge abilities.
+			if grindrails and grindrails.riding:
+				grindrails.detach()
+			for i in 2:
+				clear_tria(i)
+			port.reset_motion()
+			port.hand_release_time = 0.10
+			port.hunger_acceleration = Vector3.ZERO
+			rig.velocity = launch
+			wings_active = false
+			air_brake = AirBrake.IDLE
+			previous_strafe_velocity = Vector2.INF
+			break
 	return false
 
 
@@ -6593,7 +6622,7 @@ func debug_add_temporary_curse(id: StringName, duration: int) -> void:
 			spawn_enemy(&"mart")
 		elif id == &"red_marts":
 			for mart in marts:
-				if mart.water_kind == 0:
+				if mart.water_kind == 0 or (mart.water_kind > 0 and greater_owned.has(&"hunger")):
 					spawn_red_mart(spawn_point())
 		elif id == &"nothing":
 			temporary_enemies(mini(8, floori(level_number / 5.0)))

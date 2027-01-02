@@ -89,6 +89,10 @@ func advance(delta: float, target: Vector3, grounded: bool, arms_up: bool, just_
 func size_factor() -> float:
 	return body_scale * (1.0 + 0.5 * bigger_stacks)
 
+func hunger_size() -> float:
+	# Water Planet sprites are fixed-size (3 m radius), unlike ordinary Marts.
+	return radius() if water_kind != 0 else size * size_factor()
+
 func max_size() -> float:
 	return 10.0 + progression_growth + 5.0 * bigger_stacks
 
@@ -154,3 +158,4 @@ func setup_water() -> void:
 	ambience.volume_db = -15.0
 	add_child(ambience)
 	ambience.play()
+

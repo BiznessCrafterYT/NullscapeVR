@@ -3,6 +3,8 @@ extends SceneTree
 const VBM := preload("res://mart/voidbound/enemy.gd")
 const Packs := preload("res://modpacks/registry.gd")
 const Rails := preload("res://grindrails.gd")
+const Effect := preload("res://mart/voidbound/player_effect.gd")
+const Blue := preload("res://mart_enemy.gd")
 
 func _initialize() -> void:
 	call_deferred("run")
@@ -11,6 +13,26 @@ func run() -> void:
 	assert(not Packs.allows(&"hunger", {}))
 	assert(Packs.allows(&"hunger", {"community": true}))
 	assert(Packs.PACKS.keys()[1] == "community")
+	var player := Effect.new()
+	assert(not player.grace_available(false, false))
+	assert(not player.grace_available(true, true))
+	assert(player.grace_available(true, false))
+	assert(player.slingshot(Vector3(3, -4, 12)).is_equal_approx(Vector3(6, -8, 24)))
+	assert(player.immune() and not player.grace_available(true, false))
+	player.advance(0.99)
+	assert(player.immune())
+	player.advance(0.02)
+	assert(not player.immune() and not player.grace_available(true, false))
+	player.reset()
+	assert(player.grace_available(true, false))
+	assert(player.slingshot(Vector3.ZERO).is_zero_approx())
+	var blue := Blue.new()
+	blue.size = 4.0
+	blue.bigger_stacks = 2
+	assert(is_equal_approx(blue.hunger_size(), 8.0))
+	blue.water_kind = 1
+	assert(is_equal_approx(blue.hunger_size(), 3.0))
+	blue.free()
 	var mart := VBM.new()
 	mart.size = 3.0
 	root.add_child(mart)
@@ -19,6 +41,9 @@ func run() -> void:
 	assert(is_equal_approx(mart.gravity_radius(), 6.0))
 	mart.advance(1.25, Vector3.ZERO)
 	assert(is_equal_approx(mart.gravity_radius(), 12.0))
+	assert(mart.contains_gravity(Vector3.ZERO))
+	assert(mart.contains_gravity(Vector3(11.99, 0, 0)))
+	assert(not mart.contains_gravity(Vector3(12, 0, 0)))
 	assert(is_equal_approx(mart.acceleration_at(Vector3(6, 0, 0)).x, -3.0))
 	assert(mart.acceleration_at(Vector3(12, 0, 0)).is_zero_approx())
 	assert(mart.touches(Vector3(2.99, 0, 0)))
@@ -31,6 +56,8 @@ func run() -> void:
 	mart.bigger = true
 	mart.advance(1.0, Vector3(20, 0, 0))
 	assert(is_equal_approx(mart.position.x, 5.0))
+	mart.grow(10000.0)
+	assert(is_equal_approx(mart.size, 10005.1))
 	mart.free()
 	var rails := Rails.new()
 	var rail := Rails.Rail.new()
@@ -40,5 +67,5 @@ func run() -> void:
 	assert(rails.overlaps_sphere(rail, Vector3(5, 1, 0), 1.0))
 	assert(not rails.overlaps_sphere(rail, Vector3(5, 2, 0), 1.0))
 	rails.free()
-	print("Hunger: modpack, transformation, gravity falloff, contact, growth, speed and rail overlap passed")
+	print("Hunger: modpack, transformation, gravity falloff, contact, uncapped growth, speed, Grace Wings, slingshot and rail overlap passed")
 	quit()

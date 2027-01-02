@@ -28,6 +28,10 @@ func radius() -> float:
 func gravity_radius() -> float:
 	return 4.0 * radius()
 
+func contains_gravity(point: Vector3) -> bool:
+	var reach := gravity_radius()
+	return reach > 0.0 and global_position.distance_squared_to(point) < reach * reach
+
 func acceleration_at(point: Vector3) -> Vector3:
 	var offset := global_position - point
 	var reach := gravity_radius()
