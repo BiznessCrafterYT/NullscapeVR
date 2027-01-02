@@ -61,7 +61,20 @@ jar cf "$stage/updater.jar" -C "$stage/updater-classes" .
 "$build_tools/d8" --min-api 29 --lib "$android_jar" --classpath "$stage/godot.jar" \
     --output "$stage/updater-dex" "$stage/updater.jar"
 
-"$godot_bin" --headless --xr-mode off --path "$project_dir" --editor --import --quit
+# Godot can occasionally abort on headless editor shutdown after importing.
+# Retry only process crashes, reusing the imported resources. A real import
+# failure or repeated crash is still fatal; all export/signing checks remain.
+for attempt in 1 2 3; do
+    if "$godot_bin" --headless --xr-mode off --path "$project_dir" --import; then
+        break
+    else
+        status=$?
+        if [[ "$status" != 134 && "$status" != 139 ]] || [[ "$attempt" == 3 ]]; then
+            exit "$status"
+        fi
+        echo "Godot import crashed (exit $status); retrying with imported cache."
+    fi
+done
 "$godot_bin" --headless --xr-mode off --path "$project_dir" --quit-after 8
 if [[ -f "$project_dir/online/eos_bridge.gd" ]]; then
     timeout 45 "$godot_bin" --headless --xr-mode off --path "$project_dir" -s "$scripts_dir/tests/eos_export.gd"
@@ -124,3 +137,4 @@ fingerprint="$("$build_tools/apksigner" verify --print-certs "$stage/signed.apk"
 "$build_tools/zipalign" -c -P 16 4 "$stage/signed.apk"
 mkdir -p "$(dirname "$output")"
 mv "$stage/signed.apk" "$output"
+

@@ -32,6 +32,8 @@ func run() -> void:
 	assert(is_equal_approx(blue.hunger_size(), 8.0))
 	blue.water_kind = 1
 	assert(is_equal_approx(blue.hunger_size(), 3.0))
+	blue.sprite.free()
+	blue.bubble.free()
 	blue.free()
 	var mart := VBM.new()
 	mart.size = 3.0
