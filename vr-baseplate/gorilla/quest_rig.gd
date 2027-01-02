@@ -26,7 +26,7 @@ func dive_input(powered: bool, thew: bool, hourglass: bool, shark: bool) -> bool
 		return true
 	if not diver.ready or Vector2(player.velocity.x, player.velocity.z).is_zero_approx():
 		return false
-	player.velocity = diver.start(player.velocity, powered, thew, hourglass, 9.8 * gravity_scale * player_size)
+	player.velocity = diver.start(player.velocity, powered, thew, hourglass, 9.8 * gravity_scale * player_size, -head.global_basis.z)
 	patch_hand = -1
 	patch_grip_index = -1
 	patch_contact = false

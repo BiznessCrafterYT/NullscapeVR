@@ -30,11 +30,12 @@ func finish() -> void:
 	range_clock = 0.0
 	landing_age = INF
 
-func start(current: Vector3, powered: bool, thew: bool, has_hourglass: bool, effective_gravity: float) -> Vector3:
+func start(current: Vector3, powered: bool, thew: bool, has_hourglass: bool, effective_gravity: float, facing := Vector3.ZERO) -> Vector3:
 	var horizontal := Vector3(current.x, 0.0, current.z)
 	if not ready or state == State.BONK or horizontal.is_zero_approx():
 		return current
-	heading = horizontal.normalized()
+	var flat_facing := Vector3(facing.x, 0.0, facing.z)
+	heading = horizontal.normalized() if powered or flat_facing.is_zero_approx() else flat_facing.normalized()
 	speed = 5.0 if not powered else 1.5 * (current.length() if thew else horizontal.length()) + 2.5
 	gravity = effective_gravity
 	state = State.AIR
