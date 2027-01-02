@@ -1,81 +1,60 @@
 extends Node3D
 
-# Ordered from top to bottom; extend this list to add more attributions.
 const LINES := [
 	"NullscapeVR adaptation - Biz",
 	"Nullscape by - MartWaterimp and the Nullscape team",
 	"GO PLAY THE OG!!",
+	"Hunger Icon - u/That-french-magician",
 ]
 const SIZE := Vector2(1.8, 1.2)
-const RESOLUTION := Vector2i(960, 640)
-const PIXELS_PER_METER := 640.0 / 1.2
 const SCROLL_SPEED := 1.0
-const LINE_PITCH := 208.0
+const LINE_PITCH := 0.39
+const TEXT_HEIGHT := 0.13
 var cycle := LINE_PITCH * LINES.size()
-const TEXT_HEIGHT := 100.0
-var scroll_pixels := 0.0
-var strips: Array[Label] = []
-var screen: SubViewport
-
+var scroll_meters := 0.0
+var strips: Array[Label3D] = []
 
 func _ready() -> void:
-	# A clipped world-space display, independent of the lobby's input.
-	screen = SubViewport.new()
-	screen.size = RESOLUTION
-	screen.disable_3d = true
-	screen.gui_disable_input = true
-	screen.render_target_update_mode = SubViewport.UPDATE_WHEN_VISIBLE
-	add_child(screen)
-	var background := ColorRect.new()
-	background.color = Color.WHITE
-	background.size = Vector2(RESOLUTION)
-	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	screen.add_child(background)
-
-	var font := ThemeDB.fallback_font
-	for copy in range(-1, 3):
-		for credit in LINES:
-			var label := Label.new()
-			label.text = credit
-			label.add_theme_font_override(&"font", font)
-			var width := font.get_string_size(credit, HORIZONTAL_ALIGNMENT_LEFT, -1, 48).x
-			label.add_theme_font_size_override(&"font_size", mini(48, floori(48.0 * (RESOLUTION.x - 48.0) / maxf(width, 1.0))))
-			label.add_theme_color_override(&"font_color", Color.BLACK)
-			label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-			label.size = Vector2(RESOLUTION.x, TEXT_HEIGHT)
-			label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			background.add_child(label)
-			strips.append(label)
-
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.albedo_texture = screen.get_texture()
-	# Both faces are readable, including from the far side of the menu.
+	# Native world-space glyphs avoid XR viewport textures entirely.
+	var backing := MeshInstance3D.new()
+	var panel := BoxMesh.new()
+	panel.size = Vector3(SIZE.x, SIZE.y, 0.012)
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.albedo_color = Color.WHITE
+	panel.material = mat
+	backing.mesh = panel
+	add_child(backing)
 	for face in 2:
-		var display := MeshInstance3D.new()
-		var quad := QuadMesh.new()
-		quad.size = SIZE
-		quad.material = material
-		display.mesh = quad
-		if face == 1:
-			display.rotation.y = PI
-			display.position.z = -0.012
-		add_child(display)
+		for copy in range(-1, 3):
+			for credit in LINES:
+				var label := Label3D.new()
+				label.text = credit
+				label.font_size = 48
+				label.outline_size = 0
+				label.modulate = Color.BLACK
+				label.pixel_size = minf(0.0025, (SIZE.x - 0.08) / maxf(1.0, ThemeDB.fallback_font.get_string_size(credit, HORIZONTAL_ALIGNMENT_LEFT, -1, 48).x))
+				label.position.z = 0.009 if face == 0 else -0.009
+				label.rotation.y = 0.0 if face == 0 else PI
+				label.double_sided = false
+				add_child(label)
+				strips.append(label)
 	layout()
-
 
 func _process(delta: float) -> void:
 	advance(delta)
 
-
 func advance(delta: float) -> void:
-	scroll_pixels = fposmod(scroll_pixels + delta * SCROLL_SPEED * PIXELS_PER_METER, cycle)
+	scroll_meters = fposmod(scroll_meters + delta * SCROLL_SPEED, cycle)
 	layout()
-
 
 func layout() -> void:
 	for i in strips.size():
-		var copy := floori(float(i) / LINES.size()) - 1
-		var index := i % LINES.size()
-		strips[i].position.y = copy * cycle + (index + 0.5) * LINE_PITCH - TEXT_HEIGHT * 0.5 - scroll_pixels
+		var slot := i % (4 * LINES.size())
+		var copy := floori(float(slot) / LINES.size()) - 1
+		var index := slot % LINES.size()
+		var y := -copy * cycle - (index + 0.5) * LINE_PITCH + scroll_meters
+		strips[i].position.y = y
+		var edge := (SIZE.y - TEXT_HEIGHT) * 0.5
+		strips[i].visible = absf(y) <= edge
+		strips[i].modulate.a = 1.0 - smoothstep(edge - 0.07, edge, absf(y))

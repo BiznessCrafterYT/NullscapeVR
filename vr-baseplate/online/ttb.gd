@@ -264,6 +264,22 @@ func mart_step(m,delta: float) -> void:
 	var key: String = m.get_meta("ttb")
 	var a: Dictionary = net.rules.assignments.get(key,{})
 	var now := Time.get_ticks_msec()
+	if is_instance_valid(net.game.voidbound_mart):
+		if net.wire.is_host():
+			if not a or a.owner != net.wire.local:
+				if a:
+					m.global_position = a.state.pos
+				a = net.rules.assign(key, net.wire.local, false, mart_state(m))
+				a.owner = net.wire.local
+				publish(key, true)
+			m.advance(delta, net.game.voidbound_mart.global_position, false, false, false)
+			clocks[key] = clocks.get(key, 0.0) + delta
+			if clocks[key] >= 1.0 / 30.0:
+				clocks[key] = fmod(clocks[key], 1.0 / 30.0)
+				a.seq += 1
+				a.state = mart_state(m)
+				publish(key, false)
+		return
 	if net.wire.is_host():
 		var due: bool = now >= boundaries.get(key,0) and not m.dancing
 		if not a or not net.rules.members.has(a.owner) or not net.rules.members[a.owner].alive or due or m.merged_marts != a.state.merged or m.speed_multiplier != a.state.speed:
@@ -304,3 +320,4 @@ func remove_mart(key: String) -> void:
 	net.rules.assignments.erase(key)
 	if net.wire.is_host():
 		net.wire.broadcast({op="merge",round=net.round_id,key=key})
+

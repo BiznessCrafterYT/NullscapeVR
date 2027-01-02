@@ -122,6 +122,19 @@ func advance(delta: float, player: Vector3, probes: PackedVector3Array, contacts
 	return false
 
 
+func advance_hunger(delta: float, target: Vector3) -> void:
+	if phase == Phase.RESPAWN:
+		advance(delta, target, PackedVector3Array())
+		return
+	if phase != Phase.CHASE:
+		phase = Phase.CHASE
+		laugh_remaining = 0.0
+		sprite.scale = Vector3.ONE * growth
+		set_art(IDLE, 10)
+	velocity = velocity.move_toward(global_position.direction_to(target) * 2.0 * growth, 0.55 * growth * delta)
+	global_position += velocity * delta
+
+
 func show_ring() -> void:
 	var ring := MeshInstance3D.new()
 	var mesh := TorusMesh.new()
@@ -137,3 +150,4 @@ func show_ring() -> void:
 	var fade := ring.create_tween()
 	fade.tween_property(material, "albedo_color:a", 0.0, RING_TIME)
 	fade.tween_callback(ring.queue_free)
+

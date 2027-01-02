@@ -273,6 +273,7 @@ func checkpoint() -> void:
 		msg.world_seed = world_seed
 		msg.actors = rules.assignments
 		msg.marts = ttb.mart_nodes.keys()
+		msg.hunger = game.hunger_snapshot()
 	elif is_instance_valid(game.intermission_shop) and not game.intermission_shop.complete:
 		msg.shop = Check.read(game.intermission_shop,Check.SHOP)
 	if is_instance_valid(game.celestial):
@@ -323,6 +324,7 @@ func restore(msg: Dictionary) -> void:
 		if msg.has("celestial_elapsed"):
 			game.restore_celestial_cutscene(float(msg.celestial_elapsed), true)
 		Check.apply_world(game.geometry,msg.world)
+		game.sync_hunger(msg.get("hunger", {}))
 		for key in ttb.mart_nodes.keys():
 			if key not in msg.marts:
 				ttb.remove_mart(key)
@@ -364,6 +366,8 @@ func receive(id: String, m: Dictionary) -> void:
 			for player in m.poses:
 				if player != wire.local:
 					accept_pose(player,m.poses[player])
+			if playing():
+				game.sync_hunger(m.get("hunger", {}))
 			targets = m.groups
 			if playing() and m.has("pylons") and is_instance_valid(game.geometry.pylons):
 				game.geometry.pylons.sync_timers(m.pylons)
@@ -581,6 +585,8 @@ func _process(delta: float) -> void:
 					groups[key] = game.get(key).map(func(n): return n.global_position if is_instance_valid(n) else Vector3.ZERO)
 			frame_seq += 1
 			var frame := {op="frame",seq=frame_seq,poses=poses,round=round_id,groups=groups}
+			if playing():
+				frame.hunger = game.hunger_snapshot()
 			if playing() and is_instance_valid(game.geometry.pylons):
 				frame.pylons = game.geometry.pylons.timing()
 			wire.broadcast(frame,false)
@@ -631,5 +637,6 @@ func check_contacts(key: String, actor, cause: StringName) -> void:
 		next_contact[pair] = now+120
 		hit_sequence += 1
 		wire.send(id,{op="contact",round=round_id,seq=hit_sequence,hits=hits,cause=cause})
+
 
 

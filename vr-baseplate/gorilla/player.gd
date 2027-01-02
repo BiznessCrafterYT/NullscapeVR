@@ -55,6 +55,7 @@ var charge_start_velocity:= Vector3.ZERO
 var charge_origin:= Vector3.ZERO
 var hand_release_time:= 0.0
 var gravity_scale:= 1.0
+var hunger_acceleration := Vector3.ZERO
 const FLIGHT_UPWARD_LIMIT := 10.0
 var flight_capacity := 0.0
 var flight_remaining := 0.0
@@ -318,6 +319,7 @@ func move_player(delta: float, quick_drop: bool = false, boost_direction:= Vecto
 		var previous:= smoothstep(0.0, BOOST_WINDUP, boost_elapsed)
 		boost_elapsed = minf(BOOST_WINDUP, boost_elapsed + delta)
 		player.velocity += boost_impulse * (smoothstep(0.0, BOOST_WINDUP, boost_elapsed) - previous)
+	player.velocity += hunger_acceleration * delta
 	var impact_velocity := player.velocity
 	var start_y := player.global_position.y
 	player.move_and_slide()
@@ -680,4 +682,5 @@ func store_velocities(delta: float, on_ice := false, push := Vector3.ZERO) -> vo
 	velocity_average += (current_velocity - oldest_velocity) / float(velocity_history_size);
 	velocity_history[velocity_index] = current_velocity
 	previous_position = player.global_position
+
 

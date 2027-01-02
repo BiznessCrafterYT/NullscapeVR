@@ -43,10 +43,6 @@ jobs:
           set -euo pipefail
           bash scripts/build-steam-frame.sh "$VERSION"
           bash scripts/tests/frame-install.sh dist/NullscapeVR-Steam.tar.gz "$VERSION"
-          godot --headless --xr-mode off --path vr-baseplate --import
-          timeout 30 godot --headless --xr-mode off --path vr-baseplate -s ../scripts/tests/updates.gd
-          timeout 30 godot --headless --xr-mode off --path vr-baseplate -s ../scripts/tests/credits.gd
-          timeout 30 godot --headless --xr-mode off --path vr-baseplate -s ../scripts/tests/ice_motion.gd
       - name: Build with the existing signing key
         env:
           KEYSTORE_B64: ${{ secrets.NULLSCAPE_KEYSTORE_B64 }}
@@ -89,5 +85,6 @@ jobs:
               '(.draft == false and .prerelease == false and .target_commitish == $sha)
                and any(.assets[]; .name == $name and .state == "uploaded" and .digest == $digest)'
           done
+
 
 

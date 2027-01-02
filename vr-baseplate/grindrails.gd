@@ -8,6 +8,11 @@ const CELL := 2.0
 const TERRAIN_CELL := 10.0
 
 class Rail:
+	var serial: int
+	var bar_start: int
+	var bar_end: int
+	var ring_start: int
+	var ring_end: int
 	var curve: Curve3D
 	var length: float
 	var spacing: float
@@ -21,6 +26,8 @@ class Rail:
 			curve.sample_baked(maxf(0.0, distance - 0.05))).normalized()
 
 var rails: Array[Rail] = []
+var bar_batch: MultiMesh
+var ring_batch: MultiMesh
 var segments := {}
 var terrain := {}
 var riding: Rail
@@ -71,6 +78,9 @@ func populate(level: int, chunks: Node3D) -> void:
 	for i in level:
 		var anchor := anchors[anchors_order[i % anchors_order.size()]]
 		var rail := generate_rail(anchor, level)
+		rail.serial = i
+		rail.bar_start = bars.size()
+		rail.ring_start = rings.size()
 		rails.append(rail)
 		var previous := rail.curve.sample_baked(0.0)
 		for segment in ceili(rail.length / 0.25):
@@ -89,8 +99,10 @@ func populate(level: int, chunks: Node3D) -> void:
 			for side in [-1.0, 1.0]:
 				rings.append(Transform3D(frame.scaled_local(Vector3(0.25, 0.016, 0.018)), point + frame.y * side * 0.117))
 				rings.append(Transform3D(frame.scaled_local(Vector3(0.016, 0.218, 0.018)), point + frame.x * side * 0.117))
-	add_batch(bars, Color("#070707"))
-	add_batch(rings, Color.WHITE)
+		rail.bar_end = bars.size()
+		rail.ring_end = rings.size()
+	bar_batch = add_batch(bars, Color("#070707"))
+	ring_batch = add_batch(rings, Color.WHITE)
 	terrain.clear()
 
 
@@ -149,7 +161,7 @@ func index_segment(rail: Rail, start: float, finish: float, a: Vector3, b: Vecto
 				segments[key].append(entry)
 
 
-func add_batch(transforms: Array[Transform3D], color: Color) -> void:
+func add_batch(transforms: Array[Transform3D], color: Color) -> MultiMesh:
 	var material := StandardMaterial3D.new()
 	material.albedo_color = color
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -166,6 +178,29 @@ func add_batch(transforms: Array[Transform3D], color: Color) -> void:
 	visual.multimesh = batch
 	visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(visual)
+	return batch
+
+
+func overlaps_sphere(rail: Rail, point: Vector3, radius: float) -> bool:
+	var points := rail.curve.get_baked_points()
+	for i in range(1, points.size()):
+		if point.distance_squared_to(Geometry3D.get_closest_point_to_segment(point, points[i - 1], points[i])) <= (radius + 0.125) ** 2:
+			return true
+	return false
+
+
+func consume_rail(rail: Rail) -> void:
+	if riding == rail:
+		detach()
+	rails.erase(rail)
+	for key in segments.keys():
+		segments[key] = segments[key].filter(func(entry): return entry[0] != rail)
+		if segments[key].is_empty():
+			segments.erase(key)
+	for i in range(rail.bar_start, rail.bar_end):
+		bar_batch.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * 0.000001), Vector3.ZERO))
+	for i in range(rail.ring_start, rail.ring_end):
+		ring_batch.set_instance_transform(i, Transform3D(Basis.from_scale(Vector3.ONE * 0.000001), Vector3.ZERO))
 
 
 func is_near_rail(point: Vector3) -> bool:
@@ -271,3 +306,4 @@ func launch_velocity() -> Vector3:
 func release_impulse() -> Vector3:
 	# Pushing the held hand down or back adds the opposite velocity to the rider.
 	return (-hand_velocity).limit_length(8.0)
+

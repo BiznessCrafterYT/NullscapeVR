@@ -35,6 +35,7 @@ var tiles: Array[Node3D] = []
 var spawn_center := Vector3.ZERO
 var placement_offsets := {}
 var entries: Dictionary[Node3D, StringName] = {}
+var hunger_serial := 0
 var cells := {}
 var armed: Dictionary[Node3D, float] = {}
 var touching := {}
@@ -302,6 +303,8 @@ func add_object(kind: StringName, point: Vector3) -> Node3D:
 	visual.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(visual)
 	visual.global_position = point
+	visual.set_meta(&"hunger_id", hunger_serial)
+	hunger_serial += 1
 	entries[visual] = kind
 	var cell := cell_for(point)
 	if not cells.has(cell):
@@ -500,3 +503,4 @@ func release_seahorse_mine(mine: Node3D) -> void:
 	for child in mine.get_meta(&"mine_body").get_children():
 		if child is MeshInstance3D:
 			child.hide()
+

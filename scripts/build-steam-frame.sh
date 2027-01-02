@@ -22,6 +22,11 @@ fi
 sed -i -e 's/^config\/name=.*/config\/name="NullscapeVR"/' \
   -e "s/^config\\/version=.*/config\\/version=\\\"$version-frame\\\"/" "$stage/game/project.godot"
 "$editor" --headless --xr-mode off --path "$stage/game" --import
+# Reuse the imported staging tree for regression tests instead of importing
+# the entire un-staged project a second time.
+for test in updates credits ice_motion hunger; do
+    timeout 45 "$editor" --headless --xr-mode off --path "$stage/game" -s "$root/scripts/tests/$test.gd"
+done
 if [[ -n "${NULLSCAPE_EOS_OVERLAY:-}" ]]; then
     timeout 45 "$editor" --headless --xr-mode off --path "$stage/game" -s "$root/scripts/tests/eos_export.gd"
 fi
@@ -44,3 +49,4 @@ echo "$version-frame" > "$out/VERSION"
  sha256sum NullscapeVR.arm64 NullscapeVR.pck install-update.sh *.so > SHA256SUMS)
 (cd "$stage" && tar -czf "$archive" "$name")
 mv "$stage/$archive" "$root/dist/"
+

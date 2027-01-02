@@ -255,6 +255,12 @@ var altars_used_this_level := 0
 const BEACON_MART := preload("res://mart/beacon/enemy.gd")
 const RED_MART := preload("res://mart/red/enemy.gd")
 var red_marts: Array[RED_MART] = []
+const VOID_MART := preload("res://mart/voidbound/enemy.gd")
+var voidbound_mart: VOID_MART
+var hunger_red_serial := 0
+var hunger_removed_red: Array[int] = []
+var hunger_removed_objects: Array[int] = []
+var hunger_removed_rails: Array[int] = []
 const GUARDIAN := preload("res://guardian/enemy.gd")
 var guardians: Array[GUARDIAN] = []
 var guardian_enraged := false
@@ -784,6 +790,7 @@ func _physics_process(delta: float) -> void :
 		forward_boost = false
 	port.flight_active_this_step = false
 	var flight_requested := not menu_panel.visible and left.get_float(&"trigger") >= 0.65 and hands[1].get_float(&"trigger") >= 0.65
+	port.hunger_acceleration = voidbound_mart.acceleration_at(head.global_position - Vector3.UP * body_depth * 0.5) if in_level and is_instance_valid(voidbound_mart) else Vector3.ZERO
 	if not step_grindrails(delta):
 		port.step(delta, quick_drop, forward_boost or aimed_boost, aimed_boost, abilities_enabled,
 			selected_class == "Booster" and booster_upgrades.has(&"enhancing_thew"), b_pressed, y_pressed, concussion_remaining <= 0.0, flight_requested)
@@ -1550,6 +1557,8 @@ func convert_temporary_curse(id: StringName, live := false) -> void:
 
 func greater_pool(ignore_level := false, defer_enemy_requirement := false) -> Array[Dictionary]:
 	var offers: Array[Dictionary] = []
+	if normal_stacks.has(&"red_marts") and not greater_owned.has(&"hunger"):
+		offers.append({"id": &"hunger", "title": "Hunger", "detail": "Requires Red Marts · A Mart and Red Mart merge into a devouring Voidbound Mart", "icon": preload("res://mart/voidbound/Hunger.png")})
 	if level_number >= 20 and normal_stacks.has(&"bigger_marts") and not greater_owned.has(&"water_planet") and not greater_owned.has(&"mart_slide") and not normal_stacks.has(&"mart_slide"):
 		offers.append({"id": &"water_planet", "title": "Water Planet", "requires_enemy": &"mart", "detail": "Blue and Pink Marts alter gravity by 40% for 15 seconds", "icon": preload("res://mart/water/blue.png")})
 	if level_number >= 10 and enemy_counts[&"husk"] >= 2 and not greater_owned.has(&"ouroboros"):
@@ -2322,6 +2331,10 @@ func enter_level() -> void :
 
 
 func apply_greater(id: StringName) -> void:
+	if id == &"hunger":
+		if MODPACKS.allows(id, active_modpacks) and normal_stacks.has(&"red_marts"):
+			greater_owned[id] = true
+		return
 	if id == &"mart_slide" and greater_owned.has(&"water_planet"):
 		return
 	if id == &"water_planet" and level_number >= 20 and normal_stacks.has(&"bigger_marts") and not greater_owned.has(&"mart_slide") and not normal_stacks.has(&"mart_slide"):
@@ -2823,6 +2836,8 @@ func spawn_red_mart(at: Vector3) -> void:
 	red.position = at
 	geometry.add_child(red)
 	geometry.beacon_opened.connect(red.open_beacon)
+	red.set_meta(&"hunger_id", hunger_red_serial)
+	hunger_red_serial += 1
 	red_marts.append(red)
 
 
@@ -4151,6 +4166,12 @@ func discard_geometry() -> void :
 	hand_panic_remaining.fill(0.0)
 	confidence_remaining = 0.0
 	red_marts.clear()
+	voidbound_mart = null
+	hunger_red_serial = 0
+	hunger_removed_red.clear()
+	hunger_removed_objects.clear()
+	hunger_removed_rails.clear()
+	port.hunger_acceleration = Vector3.ZERO
 	marts.clear()
 	water_gravity_remaining = 0.0
 	water_gravity_multiplier = 1.0
@@ -4843,6 +4864,11 @@ func step_grindrails(delta: float) -> bool:
 	port.boost_bonk_window = maxf(0.0, port.boost_bonk_window - delta)
 	port.player_collision.global_position = head.global_position - Vector3.UP * port.collider_center_depth
 	grindrails.sample_hand_motion(tracking_origin.to_local(target.global_position), tracking_origin.global_basis, delta)
+	var rail_pull: Vector3 = port.hunger_acceleration
+	if not rail_pull.is_zero_approx():
+		grindrails.speed += rail_pull.dot(grindrails.riding.tangent(grindrails.distance)) * delta
+		if absf(grindrails.speed) < 0.05:
+			grindrails.speed = 0.05 if grindrails.speed >= 0.0 else -0.05
 	grindrails.advance(delta, rig, target.global_position)
 	port.left_hand_follower.global_position = port.left_hand.global_position
 	port.right_hand_follower.global_position = port.right_hand.global_position
@@ -5284,6 +5310,8 @@ func update_level(delta: float) -> void :
 		debug_spawn_instrument(waist)
 	if geometry.encore_remaining != remaining_instruments:
 		refresh_wrists()
+	if update_hunger(delta, waist, probes):
+		return
 	if traversal and update_traversal(delta, probes, waist, parts):
 		return
 	for altar in geometry.altars:
@@ -5361,6 +5389,8 @@ func update_level(delta: float) -> void :
 			end_run(&"player_death")
 			return
 	for red in red_marts:
+		if is_instance_valid(voidbound_mart):
+			break
 		var contacts := {}
 		if red.advance(delta, waist, probes, contacts) and damage_is_lethal(contacts, parts):
 			end_run(&"")
@@ -5695,7 +5725,139 @@ func clear_pickup_debuffs() -> void:
 		bell.clear_overtuned()
 
 
+func create_voidbound_mart(at: Vector3, initial_size: float, bigger: bool) -> void:
+	voidbound_mart = VOID_MART.new()
+	voidbound_mart.size = initial_size
+	voidbound_mart.bigger = bigger
+	geometry.add_child(voidbound_mart)
+	voidbound_mart.global_position = at
+
+
+func consume_hunger_mart(mart: MART) -> void:
+	if online.active() and mart.has_meta("ttb"):
+		online.ttb.remove_mart(mart.get_meta("ttb"))
+	else:
+		marts.erase(mart)
+		mart.hide()
+		mart.queue_free()
+
+
+func consume_hunger_red(red: RED_MART) -> void:
+	hunger_removed_red.append(int(red.get_meta(&"hunger_id")))
+	red_marts.erase(red)
+	red.hide()
+	red.queue_free()
+
+
+func consume_hunger_object(object: Node3D) -> void:
+	hunger_removed_objects.append(int(object.get_meta(&"hunger_id")))
+	for i in 2:
+		if port.tria_anchors[i] == object:
+			clear_tria(i)
+	traversal.remove_object(object)
+
+
+func update_hunger(delta: float, waist: Vector3, probes: PackedVector3Array) -> bool:
+	if not is_instance_valid(voidbound_mart):
+		if online.guest() or not greater_owned.has(&"hunger") or boss_round():
+			return false
+		for blue in marts.duplicate():
+			if blue.water_kind != 0:
+				continue
+			for red in red_marts.duplicate():
+				if red.phase == RED_MART.Phase.RESPAWN:
+					continue
+				if blue.global_position.distance_to(red.global_position) > blue.radius() + 0.85 * red.growth:
+					continue
+				var bigger: bool = normal_stacks.has(&"bigger_marts")
+				create_voidbound_mart(blue.global_position.lerp(red.global_position, 0.5), blue.size * blue.size_factor() + (3.0 if bigger else 2.0), bigger)
+				consume_hunger_mart(blue)
+				consume_hunger_red(red)
+				break
+			if is_instance_valid(voidbound_mart):
+				break
+	if not is_instance_valid(voidbound_mart):
+		return false
+	var vbm := voidbound_mart
+	if not online.guest():
+		var target := waist
+		if online.active():
+			var nearest := INF
+			for id in online.rules.eligible():
+				var point: Vector3 = online.waist(id)
+				var dist := point.distance_squared_to(vbm.global_position)
+				if dist < nearest:
+					nearest = dist
+					target = point
+		vbm.advance(delta, target)
+		for blue in marts.duplicate():
+			if vbm.touches(blue.global_position, blue.radius()):
+				vbm.grow(blue.size * blue.size_factor())
+				consume_hunger_mart(blue)
+		for red in red_marts.duplicate():
+			red.advance_hunger(delta, vbm.global_position)
+			if red.phase != RED_MART.Phase.RESPAWN and vbm.touches(red.global_position, 0.85 * red.growth):
+				vbm.grow(red.growth)
+				consume_hunger_red(red)
+		if traversal:
+			for object in traversal.entries.keys():
+				if vbm.touches(object.global_position, traversal.object_size(traversal.entries[object]) * 0.5):
+					vbm.grow(0.1)
+					consume_hunger_object(object)
+		if grindrails:
+			for rail in grindrails.rails.duplicate():
+				if grindrails.overlaps_sphere(rail, vbm.global_position, vbm.radius()):
+					vbm.grow(0.1)
+					hunger_removed_rails.append(rail.serial)
+					grindrails.consume_rail(rail)
+	if not online.dead:
+		for point in probes:
+			if vbm.touches(point):
+				end_run(&"mart_death")
+				return true
+	return false
+
+
+func hunger_snapshot() -> Dictionary:
+	if not is_instance_valid(voidbound_mart):
+		return {}
+	return {pos=voidbound_mart.global_position, size=voidbound_mart.size, elapsed=voidbound_mart.elapsed, bigger=voidbound_mart.bigger,
+		red=hunger_removed_red, objects=hunger_removed_objects, rails=hunger_removed_rails}
+
+
+func sync_hunger(state: Dictionary) -> void:
+	if state.is_empty() or not in_level or not is_instance_valid(geometry):
+		return
+	if not is_instance_valid(voidbound_mart):
+		create_voidbound_mart(state.pos, state.size, state.bigger)
+	voidbound_mart.global_position = state.pos
+	voidbound_mart.size = state.size
+	voidbound_mart.elapsed = state.elapsed
+	voidbound_mart.refresh()
+	for red in red_marts.duplicate():
+		if red.get_meta(&"hunger_id") in state.red:
+			consume_hunger_red(red)
+	if traversal:
+		for object in traversal.entries.keys():
+			if object.get_meta(&"hunger_id") in state.objects:
+				consume_hunger_object(object)
+	if grindrails:
+		for rail in grindrails.rails.duplicate():
+			if rail.serial in state.rails:
+				grindrails.consume_rail(rail)
+	hunger_removed_red.assign(state.red)
+	hunger_removed_objects.assign(state.objects)
+	hunger_removed_rails.assign(state.rails)
+
+
 func update_marts(delta: float, target: Vector3) -> void:
+	if is_instance_valid(voidbound_mart):
+		for mart in marts:
+			if online.active() and mart.has_meta("ttb"):
+				online.ttb.mart_step(mart, delta)
+			elif not online.guest():
+				mart.advance(delta, voidbound_mart.global_position, false, false, false)
+		return
 	for mart in marts:
 		if online.active() and mart.has_meta("ttb"):
 			online.ttb.mart_step(mart,delta)
@@ -6123,7 +6285,7 @@ func spawn_water_mart(at: Vector3, kind: int) -> void:
 # This avoids deleting a live Cadence's instruments, collapsing geometry,
 # or invalidating traversal anchors in the middle of a physics update.
 func debug_queue_edit(category: StringName, id: StringName, delta: int, force := false) -> void:
-	if category == &"upgrade" and delta > 0 and not MODPACKS.allows(id, selected_modpacks if run_start_pending else active_modpacks):
+	if category in [&"upgrade", &"greater"] and delta > 0 and not MODPACKS.allows(id, selected_modpacks if run_start_pending else active_modpacks):
 		return
 	if category == &"event":
 		if delta > 0:
@@ -6273,6 +6435,9 @@ func debug_edit_curse(id: StringName, delta: int, force := false) -> void:
 
 
 func debug_edit_greater(id: StringName, delta: int) -> void:
+	if id == &"hunger" and delta > 0:
+		apply_greater(id)
+		return
 	if id == &"malfunction":
 		malfunction = delta > 0
 		return
@@ -6577,6 +6742,7 @@ func begin_new_run(_selections: Dictionary) -> void:
 
 func modpack_enabled(name: String) -> bool:
 	return bool(active_modpacks.get(MODPACKS.normalize(name), false))
+
 
 
 

@@ -2,13 +2,13 @@ extends RefCounted
 
 # Stable, case-insensitive pack keys. New content is vanilla unless explicitly
 # registered here or its offer declares a modpack.
-const PACKS := {"casual mode": "Casual Mode", "extreme difficulty": "Extreme Difficulty", "vanilla+": "Vanilla+", "vr+": "VR+"}
+const PACKS := {"casual mode": "Casual Mode", "community": "Community", "extreme difficulty": "Extreme Difficulty", "vanilla+": "Vanilla+", "vr+": "VR+"}
 # One active solo run. Set only at Begin Game and cleared on run reset.
 static var extreme := false
 static var casual := false
 const CASUAL_EXCLUDED := [&"more_trihs", &"bigger_trihs", &"barotrauma", &"minefield",
 	&"defuse_kit", &"radar_tripmines", &"war_horse"]
-const CONTENT := {&"enhancing_thew": "vanilla+", &"war_horse": "vanilla+",
+const CONTENT := {&"hunger": "community", &"enhancing_thew": "vanilla+", &"war_horse": "vanilla+",
 	&"high_pain_tolerance": "vr+", &"nano_fiber": "vr+"}
 
 static func excluded(id: StringName) -> bool:
@@ -26,3 +26,4 @@ static func allows(id: StringName, enabled: Dictionary, declared: String = "") -
 
 static func filter_offers(offers: Array[Dictionary], enabled: Dictionary) -> Array[Dictionary]:
 	return offers.filter(func(offer): return allows(offer.id, enabled, String(offer.get("modpack", ""))))
+
