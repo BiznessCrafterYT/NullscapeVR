@@ -503,6 +503,7 @@ func _ready() -> void :
 	base_camera_near = head.near
 	if OS.has_feature("android") or OS.has_feature("steam_frame"):
 		load_player_settings()
+	sync_class_equipment()
 	apply_jump_upgrades()
 	port.air_jump_used.connect(on_air_jump_used)
 	port.boost_launched.connect(start_boost_view)
